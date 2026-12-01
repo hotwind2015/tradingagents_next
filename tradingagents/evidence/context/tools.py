@@ -1,74 +1,51 @@
-"""Run Context Tools - 给 LLM 的上下文访问工具集
-
-基于 EvidenceIndexer 提供字段级查询能力
-"""
+"""当前 run 的本地证据和分析产物工具。"""
 
 from __future__ import annotations
 
+import csv
+import io
+import json
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
-from langchain_core.tools import tool
+
+import yaml
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
+from tradingagents.evidence.indexer import EvidenceIndexer, create_indexer
+from tradingagents.models.evidence import EvidenceManifest
 
-# 全局 loader 实例（由 ReportRole 初始化时设置）
-_loader = None
-_indexer = None
-
-
-def set_loader(loader):
-    """设置全局 loader（ReportRole 初始化时调用）"""
-    global _loader, _indexer
-    _loader = loader
-    # 延迟初始化 indexer
-    _indexer = None
-
-
-def get_loader():
-    """获取 loader 实例"""
-    if _loader is None:
-        raise RuntimeError("RunContextLoader not initialized. Call set_loader() first.")
-    return _loader
-
-
-def get_indexer():
-    """获取 indexer 实例（懒加载）"""
-    global _indexer
-    if _indexer is None:
-        from tradingagents.evidence.indexer import create_indexer
-        from tradingagents.models.evidence import EvidenceManifest
-        from pathlib import Path
-        
-        loader = get_loader()
-        ctx = loader.load()
-        manifest_path = ctx.run_dir / "evidence_manifest.json"
-        manifest = EvidenceManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
-        raw_dir = ctx.run_dir / "raw"
-        _indexer = create_indexer(raw_dir, manifest)
-    return _indexer
-
-
-# === Tool Input Schemas ===
 
 class ListEvidenceInput(BaseModel):
-    evidence_type: Optional[str] = Field(None, description="证据类型过滤，如 market_indicators, fundamentals_raw")
-    provider: Optional[str] = Field(None, description="Provider 过滤，如 yfinance_kline")
+    evidence_type: Optional[str] = Field(
+        None,
+        description="按 canonical evidence type 或原始 evidence_type 过滤",
+    )
+    provider: Optional[str] = Field(None, description="按数据来源 provider 过滤")
 
 
 class GetEvidenceInput(BaseModel):
-    evidence_id: str = Field(..., description="证据 ID，如 ev-0001")
-    fields: Optional[list[str]] = Field(None, description="需要的字段列表，如 ['indicator', 'values', 'as_of_date']，默认返回所有")
+    evidence_id: str = Field(..., description="manifest 中的证据 ID，如 ev-0001")
+
+
+class GetEvidenceFieldsInput(BaseModel):
+    evidence_id: str = Field(..., description="manifest 中的证据 ID，如 ev-0001")
+    fields: list[str] = Field(..., min_length=1, description="要提取的 JSON 字段或 CSV 列")
+    limit: int = Field(100, ge=1, le=500, description="CSV 结果最大行数")
 
 
 class SearchEvidenceInput(BaseModel):
-    query: str = Field(..., description="搜索关键词")
-    evidence_type: Optional[str] = Field(None, description="证据类型过滤")
+    query: str = Field(..., description="搜索证据摘要或描述中的关键词")
+    evidence_type: Optional[str] = Field(None, description="可选 canonical type 过滤")
 
 
 class GetAnalystOutputInput(BaseModel):
-    role: Optional[str] = Field(None, description="分析师角色 ID，如 market_analyst, fundamentals_analyst")
-    role_id: Optional[str] = Field(None, description="分析师角色 ID (别名)")
-    
-    @model_validator(mode='after')
+    role: Optional[str] = Field(None, description="角色 ID")
+    role_id: Optional[str] = Field(None, description="角色 ID (role 的别名)")
+
+    @model_validator(mode="after")
     def check_role(self):
         if not self.role and not self.role_id:
             raise ValueError("必须提供 role 或 role_id 参数")
@@ -76,285 +53,728 @@ class GetAnalystOutputInput(BaseModel):
 
 
 class GetEvidenceSchemaInput(BaseModel):
-    evidence_type: str = Field(..., description="证据类型，如 market_indicators")
+    evidence_type: str = Field(..., description="canonical 或原始 evidence_type")
 
 
-# === Tools ===
+@dataclass(frozen=True)
+class EvidenceAlias:
+    """共享类型配置中，一个 source type 到 canonical type 的映射。"""
 
-@tool
-def list_available_context() -> str:
-    """列出所有可用的上下文类型（证据类型分布、分析师列表、PM决策等）"""
-    from tradingagents.evidence.context import get_loader
-    loader = get_loader()
-    ctx = loader.load()
-    
-    parts = []
-    parts.append(f"=== Run Context: {ctx.run_id} ===")
-    parts.append(f"证据总数: {len(ctx.evidence_summaries)}")
-    parts.append(f"分析师数: {len(ctx.analyst_outputs)}")
-    parts.append(f"PM决策: {'有' if ctx.pm_decision else '无'}")
-    
-    # 证据类型统计
-    type_counts = {}
-    for s in ctx.evidence_summaries:
-        type_counts[s.evidence_type] = type_counts.get(s.evidence_type, 0) + 1
-    parts.append("证据类型分布:")
-    for t, c in sorted(type_counts.items()):
-        parts.append(f"  - {t}: {c}")
-    
-    # 分析师列表
-    parts.append("分析师:")
-    for role_id in ctx.analyst_outputs:
-        parts.append(f"  - {role_id}")
-    
-    return "\n".join(parts)
+    evidence_type: str
+    canonical_type: str
+    provider_id: str | None = None
+    method: str | None = None
+
+    @property
+    def specificity(self) -> int:
+        return int(self.provider_id is not None) + int(self.method is not None)
+
+    def matches(self, entry) -> bool:
+        return (
+            entry.evidence_type == self.evidence_type
+            and (self.provider_id is None or entry.provider == self.provider_id)
+            and (self.method is None or entry.method == self.method)
+        )
 
 
-@tool
-def list_evidence_types() -> str:
-    """列出所有可用的证据类型及其 schema 信息"""
-    from tradingagents.evidence.context import get_indexer
-    indexer = get_indexer()
-    stats = indexer.get_stats()
-    
-    parts = ["=== 证据类型 Schema ==="]
-    for schema_name, schema_info in stats.get("schemas", {}).items():
-        parts.append(f"\n--- {schema_name} ---")
-        parts.append(f"  Providers: {', '.join(schema_info.get('providers', []))}")
-        parts.append(f"  必填字段: {', '.join(schema_info.get('required_fields', [])) or '无'}")
-        parts.append(f"  可选字段: {', '.join(schema_info.get('optional_fields', [])) or '无'}")
-        for field_name, field_info in schema_info.get('fields', {}).items():
-            parts.append(f"  - {field_name}: {field_info['type']} (示例: {field_info['sample']})")
-    
-    return "\n".join(parts)
+@dataclass(frozen=True)
+class EvidenceTypeDefinition:
+    """跨角色共享的数据类型语义和来源映射。"""
+
+    canonical_type: str
+    description: str
+    aliases: tuple[EvidenceAlias, ...]
+    fields: dict[str, Any]
 
 
-@tool
-def list_evidence(evidence_type: Optional[str] = None, provider: Optional[str] = None) -> str:
-    """列出所有可用证据，可按类型和 provider 过滤"""
-    from tradingagents.evidence.context import get_loader
-    loader = get_loader()
-    ctx = loader.load()
-    summaries = ctx.evidence_summaries
-    
-    if evidence_type:
-        summaries = [s for s in summaries if s.evidence_type == evidence_type]
-    if provider:
-        summaries = [s for s in summaries if s.provider == provider]
-    
-    if not summaries:
-        return "未找到匹配的证据"
-    
-    lines = []
-    for s in summaries:
-        lines.append(f"- {s.evidence_id} [{s.evidence_type}] {s.provider}: {s.summary}")
-    return "\n".join(lines)
+class EvidenceToolContext:
+    """为单次角色调用绑定 run-local 索引和共享类型配置。"""
+
+    def __init__(
+        self,
+        indexer: EvidenceIndexer,
+        run_dir: Path,
+        type_definitions: list[EvidenceTypeDefinition] | None = None,
+        pm_decision: Any = None,
+        analyst_outputs: dict[str, Any] | None = None,
+    ):
+        self.indexer = indexer
+        self.run_dir = run_dir
+        self.run_id = run_dir.name
+        self.type_definitions = type_definitions or []
+        self.pm_decision = pm_decision
+        self.analyst_outputs = analyst_outputs or {}
+        self._definitions_by_type = {
+            definition.canonical_type: definition
+            for definition in self.type_definitions
+        }
+
+    def _definitions_for_entry(self, entry) -> list[EvidenceTypeDefinition]:
+        alias_matches = [
+            (definition, alias)
+            for definition in self.type_definitions
+            for alias in definition.aliases
+            if alias.matches(entry)
+        ]
+        if alias_matches:
+            max_specificity = max(
+                alias.specificity for _, alias in alias_matches
+            )
+            matching_definitions = {
+                definition.canonical_type: definition
+                for definition, alias in alias_matches
+                if alias.specificity == max_specificity
+            }
+            if len(matching_definitions) > 1:
+                canonical_types = ", ".join(sorted(matching_definitions))
+                raise ValueError(
+                    f"Ambiguous evidence-type aliases for {entry.evidence_type} "
+                    f"from {entry.provider}/{entry.method}: {canonical_types}"
+                )
+            return list(matching_definitions.values())
+        direct_matches = [
+            definition
+            for definition in self.type_definitions
+            if not definition.aliases
+            and entry.evidence_type == definition.canonical_type
+        ]
+        if direct_matches:
+            return direct_matches
+        return [
+            EvidenceTypeDefinition(
+                canonical_type=entry.evidence_type,
+                description="",
+                aliases=(),
+                fields={},
+            )
+        ]
+
+    def _canonical_types(self, entry) -> list[str]:
+        return [
+            definition.canonical_type
+            for definition in self._definitions_for_entry(entry)
+        ]
+
+    def _entries_by_canonical_type(self) -> dict[str, list[Any]]:
+        result: dict[str, list[Any]] = defaultdict(list)
+        for entry in self.indexer.get_all():
+            for canonical_type in self._canonical_types(entry):
+                result[canonical_type].append(entry)
+        return result
+
+    def _entries_for_type(self, evidence_type: str) -> list[Any]:
+        return [
+            entry
+            for entry in self.indexer.get_all()
+            if entry.evidence_type == evidence_type
+            or evidence_type in self._canonical_types(entry)
+        ]
+
+    def _effective_description(self, evidence_type: str, entries: list[Any]) -> str:
+        definition = self._definitions_by_type.get(evidence_type)
+        if definition and definition.description:
+            return definition.description
+        descriptions = sorted(
+            {
+                f"{entry.provider}/{entry.method}: {entry.raw_description}"
+                for entry in entries
+                if entry.raw_description
+            }
+        )
+        if len(descriptions) == 1:
+            return descriptions[0]
+        if descriptions:
+            return " | ".join(descriptions)
+        return ""
+
+    def _provider_schemas(self, entries: list[Any]) -> list[dict[str, Any]]:
+        schemas = self.indexer.get_schemas()
+        result = []
+        seen = set()
+        for entry in entries:
+            key = (entry.evidence_type, entry.provider, entry.method)
+            if key in seen:
+                continue
+            seen.add(key)
+            source_schema = schemas.get(entry.evidence_type, {})
+            provider_key = f"{entry.provider}::{entry.method}"
+            provider_schema = source_schema.get("provider_schemas", {}).get(
+                provider_key,
+                {
+                    "provider": entry.provider,
+                    "method": entry.method,
+                    "fields": {},
+                    "csv_columns": [],
+                    "payload_format": "unknown",
+                },
+            )
+            result.append(
+                {
+                    "source_evidence_type": entry.evidence_type,
+                    **provider_schema,
+                }
+            )
+        return result
+
+    def _catalog(self) -> str:
+        lines = []
+        for canonical_type, entries in sorted(self._entries_by_canonical_type().items()):
+            providers = sorted({entry.provider for entry in entries})
+            description = self._effective_description(canonical_type, entries)
+            detail = f" — {description}" if description else ""
+            lines.append(
+                f"{canonical_type} (providers: {', '.join(providers)}){detail}"
+            )
+        return "\n".join(lines) if lines else "当前 run 没有已索引证据。"
+
+    def list_available_context(self) -> str:
+        type_counts = {
+            evidence_type: len(entries)
+            for evidence_type, entries in sorted(
+                self._entries_by_canonical_type().items()
+            )
+        }
+        return json.dumps(
+            {
+                "run_id": self.run_id,
+                "evidence_count": len(self.indexer.index),
+                "evidence_types": type_counts,
+                "analyst_roles": sorted(self.analyst_outputs),
+                "pm_decision_available": self.pm_decision is not None,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    def list_evidence_types(self) -> str:
+        result = []
+        for evidence_type, entries in sorted(
+            self._entries_by_canonical_type().items()
+        ):
+            definition = self._definitions_by_type.get(evidence_type)
+            result.append(
+                {
+                    "evidence_type": evidence_type,
+                    "description": self._effective_description(evidence_type, entries),
+                    "count": len(entries),
+                    "source_evidence_types": sorted(
+                        {entry.evidence_type for entry in entries}
+                    ),
+                    "providers": self._provider_schemas(entries),
+                    "fields": definition.fields if definition else {},
+                }
+            )
+        return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+    def list_evidence(
+        self,
+        evidence_type: Optional[str] = None,
+        provider: Optional[str] = None,
+    ) -> str:
+        entries = self.indexer.get_all()
+        if evidence_type:
+            entries = [
+                entry
+                for entry in entries
+                if entry.evidence_type == evidence_type
+                or evidence_type in self._canonical_types(entry)
+            ]
+        if provider:
+            entries = [entry for entry in entries if entry.provider == provider]
+        if not entries:
+            return "未找到匹配的证据"
+
+        lines = []
+        for entry in entries:
+            coverage = entry.coverage
+            range_text = ""
+            if coverage.get("start_date") or coverage.get("end_date"):
+                range_text = (
+                    f", range={coverage.get('start_date') or '?'}"
+                    f"..{coverage.get('end_date') or '?'}"
+                )
+            if coverage.get("frequency") != "unknown":
+                range_text += f", frequency={coverage['frequency']}"
+            canonical_types = self._canonical_types(entry)
+            lines.append(
+                f"- {entry.evidence_id} [{', '.join(canonical_types)}] "
+                f"source={entry.evidence_type} {entry.provider}/{entry.method}"
+                f"{range_text}: {entry.summary}"
+            )
+        return "\n".join(lines)
+
+    def _read_payload(self, evidence_id: str) -> tuple[Any, Any]:
+        entry = self.indexer.get(evidence_id)
+        if entry is None:
+            return None, f"证据 {evidence_id} 不存在"
+        if entry.load_error:
+            return None, f"证据 {evidence_id} 无法读取: {entry.load_error}"
+
+        raw_file = self.indexer.raw_dir / entry.raw_ref
+        try:
+            raw_data = json.loads(raw_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return None, f"证据 {evidence_id} 原始文件读取失败: {exc}"
+        payload = raw_data.get("raw_payload", raw_data)
+        if not isinstance(payload, dict):
+            return None, f"证据 {evidence_id} 的 raw_payload 不是 JSON 对象"
+        return (entry, payload), None
+
+    def _filter_payload(
+        self,
+        payload: dict[str, Any],
+        fields: list[str],
+        limit: int,
+    ) -> dict[str, Any]:
+        requested = {name.casefold() for name in fields}
+        result = {
+            key: value
+            for key, value in payload.items()
+            if key.casefold() in requested and key != "csv"
+        }
+        csv_data = payload.get("csv")
+        if isinstance(csv_data, str):
+            columns, rows, total_rows = _parse_csv(csv_data, limit)
+            selected_columns = [
+                column for column in columns if column.casefold() in requested
+            ]
+            if selected_columns:
+                result["csv_columns"] = selected_columns
+                result["csv_records"] = [
+                    {column: row.get(column) for column in selected_columns}
+                    for row in rows
+                ]
+                result["csv_total_records"] = total_rows
+                result["csv_truncated"] = total_rows > limit
+        return result
+
+    def get_evidence(
+        self,
+        evidence_id: str,
+    ) -> str:
+        entry_payload, error = self._read_payload(evidence_id)
+        if error:
+            return error
+        _, payload = entry_payload
+        return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+
+    def get_evidence_fields(
+        self,
+        evidence_id: str,
+        fields: list[str],
+        limit: int = 100,
+    ) -> str:
+        entry_payload, error = self._read_payload(evidence_id)
+        if error:
+            return error
+        entry, payload = entry_payload
+        filtered = self._filter_payload(payload, fields, limit)
+        return json.dumps(
+            {
+                "evidence_id": evidence_id,
+                "canonical_types": self._canonical_types(entry),
+                "evidence_type": entry.evidence_type,
+                "provider": entry.provider,
+                "method": entry.method,
+                "coverage": entry.coverage,
+                "fields": filtered,
+                "requested_fields": fields,
+            },
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+
+    def search_evidence(
+        self,
+        query: str,
+        evidence_type: Optional[str] = None,
+    ) -> str:
+        query_lower = query.casefold()
+        entries = self.indexer.get_all()
+        if evidence_type:
+            entries = [
+                entry
+                for entry in entries
+                if entry.evidence_type == evidence_type
+                or evidence_type in self._canonical_types(entry)
+            ]
+        matches = [
+            entry
+            for entry in entries
+            if query_lower in entry.summary.casefold()
+            or query_lower in entry.raw_description.casefold()
+        ]
+        if not matches:
+            return f"未找到包含 '{query}' 的证据"
+        return "\n".join(
+            f"- {entry.evidence_id} [{', '.join(self._canonical_types(entry))}] "
+            f"{entry.provider}/{entry.method}: {entry.summary}"
+            for entry in matches
+        )
+
+    def get_evidence_schema(self, evidence_type: str) -> str:
+        entries = self._entries_for_type(evidence_type)
+        if not entries:
+            return f"证据类型 {evidence_type} 不存在或未扫描到"
+
+        canonical_types = sorted(
+            {
+                canonical_type
+                for entry in entries
+                for canonical_type in self._canonical_types(entry)
+            }
+        )
+        definitions = [
+            self._definitions_by_type[canonical_type]
+            for canonical_type in canonical_types
+            if canonical_type in self._definitions_by_type
+        ]
+        return json.dumps(
+            {
+                "requested_type": evidence_type,
+                "canonical_types": canonical_types,
+                "descriptions": {
+                    canonical_type: self._effective_description(
+                        canonical_type,
+                        [
+                            entry
+                            for entry in entries
+                            if canonical_type in self._canonical_types(entry)
+                        ],
+                    )
+                    for canonical_type in canonical_types
+                },
+                "field_semantics": {
+                    definition.canonical_type: definition.fields
+                    for definition in definitions
+                },
+                "source_evidence_types": sorted(
+                    {entry.evidence_type for entry in entries}
+                ),
+                "provider_schemas": self._provider_schemas(entries),
+                "records": [
+                    {
+                        "evidence_id": entry.evidence_id,
+                        "evidence_type": entry.evidence_type,
+                        "canonical_types": self._canonical_types(entry),
+                        "provider": entry.provider,
+                        "method": entry.method,
+                        "coverage": entry.coverage,
+                        "raw_description": entry.raw_description,
+                    }
+                    for entry in entries
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+
+    def list_analyst_outputs(self) -> str:
+        if not self.analyst_outputs:
+            return "无分析师输出"
+        rows = []
+        for role_id, output in self.analyst_outputs.items():
+            narrative = _output_value(output, "narrative", "")
+            cited = _output_value(output, "cited_evidence", [])
+            rows.append(
+                {
+                    "role_id": role_id,
+                    "preview": narrative[:160],
+                    "cited_evidence_count": len(cited),
+                }
+            )
+        return json.dumps(rows, ensure_ascii=False, indent=2)
+
+    def get_analyst_output(
+        self,
+        role: Optional[str] = None,
+        role_id: Optional[str] = None,
+    ) -> str:
+        actual_role = role or role_id
+        output = self.analyst_outputs.get(actual_role)
+        if output is None:
+            return f"分析师 {actual_role} 不存在"
+        return json.dumps(
+            {
+                "role_id": actual_role,
+                "narrative": _output_value(output, "narrative", ""),
+                "fields": _output_value(output, "fields", {}),
+                "cited_evidence": _output_value(output, "cited_evidence", []),
+            },
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+
+    def get_pm_decision(self) -> str:
+        if self.pm_decision is None:
+            return "PM 决策不可用"
+        return json.dumps(
+            {
+                "role_id": _output_value(self.pm_decision, "role_id", "project_manager"),
+                "narrative": _output_value(self.pm_decision, "narrative", ""),
+                "fields": _output_value(self.pm_decision, "fields", {}),
+                "cited_evidence": _output_value(self.pm_decision, "cited_evidence", []),
+            },
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
 
 
-@tool
-def get_evidence(evidence_id: str, fields: Optional[list[str]] = None) -> str:
-    """获取指定证据的数据，支持字段级查询（fields 参数指定需要的字段）"""
-    from tradingagents.evidence.indexer import create_indexer
-    from tradingagents.models.evidence import EvidenceManifest
-    from pathlib import Path
-    from tradingagents.evidence.context import get_loader
-    
-    loader = get_loader()
-    ctx = loader.load()
-    
-    # 从 indexer 获取 raw_ref
-    indexer = get_indexer()
-    entry = indexer.get(evidence_id)
-    if not entry:
-        return f"证据 {evidence_id} 不存在"
-    
-    # 加载 raw 文件
-    raw_file = ctx.run_dir / "raw" / entry.raw_ref
-    if not raw_file.exists():
-        return f"证据原始文件不存在: {entry.raw_ref}"
-    
-    import json
-    raw_data = json.loads(raw_file.read_text(encoding="utf-8"))
-    payload = raw_data.get("raw_payload", raw_data)
-    
-    # 字段过滤
-    if fields and isinstance(payload, dict):
-        filtered = {k: v for k, v in payload.items() if k in fields}
-        payload = filtered
-    
-    result = {
+def create_evidence_tools(
+    evidence_view,
+    run_dir: str,
+    pm_decision=None,
+    analyst_outputs=None,
+    config_dir: str | Path | None = None,
+) -> list[StructuredTool]:
+    """创建绑定当前 run 的工具；只读取 manifest/raw 和共享 evidence-type 配置。"""
+    run_path = Path(run_dir)
+    manifest_path = run_path / "evidence_manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Evidence manifest not found: {manifest_path}")
+    manifest = EvidenceManifest.model_validate_json(
+        manifest_path.read_text(encoding="utf-8")
+    )
+    indexer = create_indexer(run_path / "raw", manifest)
+    config_root = Path(config_dir) if config_dir else _default_config_dir()
+    type_definitions = _load_evidence_type_definitions(config_root)
+    context = EvidenceToolContext(
+        indexer=indexer,
+        run_dir=run_path,
+        type_definitions=type_definitions,
+        pm_decision=pm_decision,
+        analyst_outputs=analyst_outputs,
+    )
+    catalog = context._catalog()
+
+    return [
+        StructuredTool.from_function(
+            func=context.list_available_context,
+            name="list_available_context",
+            description="Summarize this run's available local evidence and analyst outputs.",
+        ),
+        StructuredTool.from_function(
+            func=context.list_evidence_types,
+            name="list_evidence_types",
+            description=(
+                "List canonical evidence types and provider/method-specific payload schemas. "
+                f"Available evidence: {catalog}"
+            ),
+        ),
+        StructuredTool.from_function(
+            func=context.list_evidence,
+            name="list_evidence",
+            description=(
+                "List evidence already stored in the current run. Filter by canonical or "
+                "source evidence type, or provider. Results include source, method and "
+                "available coverage."
+            ),
+            args_schema=ListEvidenceInput,
+        ),
+        StructuredTool.from_function(
+            func=context.get_evidence,
+            name="get_evidence",
+            description=(
+                "Return the complete raw_payload object unchanged from the current run's raw "
+                "directory by evidence_id. No provider is called and the payload is not "
+                "normalized or truncated; use get_evidence_fields only when selective "
+                "extraction is desired."
+            ),
+            args_schema=GetEvidenceInput,
+        ),
+        StructuredTool.from_function(
+            func=context.get_evidence_fields,
+            name="get_evidence_fields",
+            description=(
+                "Extract exact JSON fields or CSV columns from one locally stored evidence "
+                "record. CSV results are row-limited and include total row count."
+            ),
+            args_schema=GetEvidenceFieldsInput,
+        ),
+        StructuredTool.from_function(
+            func=context.search_evidence,
+            name="search_evidence",
+            description="Search local evidence summaries and provider descriptions.",
+            args_schema=SearchEvidenceInput,
+        ),
+        StructuredTool.from_function(
+            func=context.get_evidence_schema,
+            name="get_evidence_schema",
+            description=(
+                "Return shared type semantics and the provider/method-specific schema, "
+                "coverage, raw description and source records."
+            ),
+            args_schema=GetEvidenceSchemaInput,
+        ),
+        StructuredTool.from_function(
+            func=context.list_analyst_outputs,
+            name="list_analyst_outputs",
+            description="List summaries of analyst outputs already saved in this run.",
+        ),
+        StructuredTool.from_function(
+            func=context.get_analyst_output,
+            name="get_analyst_output",
+            description="Read one analyst output already available in the current run.",
+            args_schema=GetAnalystOutputInput,
+        ),
+        StructuredTool.from_function(
+            func=context.get_pm_decision,
+            name="get_pm_decision",
+            description="Read the PM decision already available in the current run.",
+        ),
+    ]
+
+
+def _default_config_dir() -> Path:
+    return Path(__file__).resolve().parents[3] / "config" / "evidence_types"
+
+
+def _load_evidence_type_definitions(
+    config_dir: Path,
+) -> list[EvidenceTypeDefinition]:
+    if not config_dir.is_dir():
+        return []
+
+    definitions = []
+    seen_types = set()
+    for config_file in sorted(config_dir.glob("*.yaml")):
+        try:
+            data = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Invalid evidence-type YAML {config_file}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"Evidence-type config must be a mapping: {config_file}")
+        type_data = data.get("evidence_types", {})
+        if not isinstance(type_data, dict):
+            raise ValueError(f"evidence_types must be a mapping: {config_file}")
+
+        for canonical_type, item in type_data.items():
+            if canonical_type in seen_types:
+                raise ValueError(
+                    f"Duplicate canonical evidence type {canonical_type!r} in {config_file}"
+                )
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"evidence_types.{canonical_type} must be a mapping: {config_file}"
+                )
+            fields = item.get("fields", {})
+            if not isinstance(fields, dict):
+                raise ValueError(
+                    f"evidence_types.{canonical_type}.fields must be a mapping: "
+                    f"{config_file}"
+                )
+            aliases = _parse_evidence_aliases(
+                canonical_type,
+                item.get("aliases", []),
+                config_file,
+            )
+            definitions.append(
+                EvidenceTypeDefinition(
+                    canonical_type=str(canonical_type),
+                    description=str(item.get("description", "")),
+                    aliases=tuple(aliases),
+                    fields=fields,
+                )
+            )
+            seen_types.add(canonical_type)
+    return definitions
+
+
+def _parse_evidence_aliases(
+    canonical_type: str,
+    value: Any,
+    config_file: Path,
+) -> list[EvidenceAlias]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(
+            f"evidence_types.{canonical_type}.aliases must be a list: {config_file}"
+        )
+
+    aliases = []
+    for selector in value:
+        if isinstance(selector, str):
+            aliases.append(
+                EvidenceAlias(
+                    evidence_type=selector,
+                    canonical_type=canonical_type,
+                )
+            )
+            continue
+        if not isinstance(selector, dict):
+            raise ValueError(
+                f"Invalid alias for {canonical_type!r} in {config_file}; "
+                "expected evidence_type or selector mapping"
+            )
+        source_type = selector.get("evidence_type")
+        if not source_type:
+            raise ValueError(
+                f"Alias for {canonical_type!r} must include evidence_type: {config_file}"
+            )
+        aliases.append(
+            EvidenceAlias(
+                evidence_type=str(source_type),
+                canonical_type=canonical_type,
+                provider_id=_optional_string(selector.get("provider_id")),
+                method=_optional_string(selector.get("method")),
+            )
+        )
+    return aliases
+
+
+def _optional_string(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value)
+
+
+def _parse_csv(
+    value: str,
+    limit: int,
+) -> tuple[list[str], list[dict[str, str]], int]:
+    lines = [
+        line
+        for line in value.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not lines:
+        return [], [], 0
+    reader = csv.DictReader(io.StringIO("\n".join(lines)))
+    columns = list(reader.fieldnames or [])
+    rows = []
+    total_rows = 0
+    for row in reader:
+        total_rows += 1
+        if len(rows) < limit:
+            rows.append(row)
+    return columns, rows, total_rows
+
+
+def _entry_metadata(entry) -> dict[str, Any]:
+    return {
         "evidence_id": entry.evidence_id,
         "evidence_type": entry.evidence_type,
         "provider": entry.provider,
+        "method": entry.method,
+        "params": entry.params,
         "summary": entry.summary,
         "fetched_at": entry.fetched_at,
         "lineage": entry.lineage,
+        "metadata": entry.metadata,
+        "coverage": entry.coverage,
+        "raw_description": entry.raw_description,
         "schema_hash": entry.schema_hash,
         "available_fields": entry.available_fields,
+        "csv_columns": entry.csv_columns,
     }
-    if isinstance(payload, dict):
-        # 限制大小
-        result["raw_payload"] = {k: v for k, v in list(payload.items())[:20]}
-    
-    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
-@tool
-def get_evidence_fields(evidence_id: str, fields: list[str]) -> str:
-    """获取指定证据的特定字段（精确字段级查询）"""
-    from tradingagents.evidence.indexer import create_indexer
-    from tradingagents.models.evidence import EvidenceManifest
-    from pathlib import Path
-    from tradingagents.evidence.context import get_loader
-    
-    loader = get_loader()
-    ctx = loader.load()
-    
-    indexer = get_indexer()
-    entry = indexer.get(evidence_id)
-    if not entry:
-        return f"证据 {evidence_id} 不存在"
-    
-    raw_file = ctx.run_dir / "raw" / entry.raw_ref
-    if not raw_file.exists():
-        return f"证据原始文件不存在"
-    
-    import json
-    raw_data = json.loads(raw_file.read_text(encoding="utf-8"))
-    payload = raw_data.get("raw_payload", raw_data)
-    
-    if isinstance(payload, dict):
-        filtered = {k: v for k, v in payload.items() if k in fields}
-        return json.dumps({
-            "evidence_id": evidence_id,
-            "fields": filtered,
-            "requested_fields": fields,
-        }, ensure_ascii=False, indent=2)
-    
-    return f"证据 {evidence_id} 的 payload 不是对象格式"
-
-
-@tool
-def search_evidence(query: str, evidence_type: Optional[str] = None) -> str:
-    """搜索证据摘要"""
-    from tradingagents.evidence.context import get_loader
-    loader = get_loader()
-    ctx = loader.load()
-    summaries = ctx.evidence_summaries
-    
-    if evidence_type:
-        summaries = [s for s in summaries if s.evidence_type == evidence_type]
-    
-    query_lower = query.lower()
-    matches = [s for s in summaries if query_lower in s.summary.lower()]
-    
-    if not matches:
-        return f"未找到包含 '{query}' 的证据"
-    
-    lines = []
-    for s in matches:
-        lines.append(f"- {s.evidence_id} [{s.evidence_type}] {s.provider}: {s.summary}")
-    return "\n".join(lines)
-
-
-@tool
-def get_evidence_schema(evidence_type: str) -> str:
-    """获取指定证据类型的完整 Schema 定义"""
-    from tradingagents.evidence.context import get_indexer
-    indexer = get_indexer()
-    schema = indexer.schema_registry.get_schema(evidence_type)
-    if not schema:
-        return f"证据类型 {evidence_type} 不存在或未扫描到"
-    
-    import json
-    return json.dumps({
-        "evidence_type": schema.evidence_type,
-        "fields": {k: {"type": f.type, "description": f.description, "sample": f.sample} 
-                  for k, f in schema.fields.items()},
-        "required_fields": list(schema.required_fields),
-        "optional_fields": list(schema.optional_fields),
-        "providers": list(schema.providers),
-    }, ensure_ascii=False, indent=2)
-
-
-@tool
-def list_analyst_outputs() -> str:
-    """列出所有可用的分析师输出"""
-    from tradingagents.evidence.context import get_loader
-    loader = get_loader()
-    ctx = loader.load()
-    
-    if not ctx.analyst_outputs:
-        return "无分析师输出"
-    
-    lines = []
-    for role_id, output in ctx.analyst_outputs.items():
-        preview = output.narrative[:100] + "..." if len(output.narrative) > 100 else output.narrative
-        lines.append(f"- {role_id}: {preview} (引用证据: {len(output.cited_evidence)} 条)")
-    return "\n".join(lines)
-
-
-@tool(args_schema=GetAnalystOutputInput)
-def get_analyst_output(role: str = None, role_id: str = None) -> str:
-    """获取指定分析师的完整输出（支持 role 或 role_id 参数）"""
-    actual_role = role or role_id
-    if not actual_role:
-        return "错误：必须提供 role 或 role_id 参数"
-    
-    from tradingagents.evidence.context import get_loader
-    loader = get_loader()
-    ctx = loader.load()
-    
-    output = ctx.analyst_outputs.get(actual_role)
-    if not output:
-        return f"分析师 {actual_role} 不存在"
-    
-    import json
-    return json.dumps({
-        "role_id": output.role_id,
-        "narrative": output.narrative,
-        "fields": output.fields,
-        "cited_evidence": output.cited_evidence,
-    }, ensure_ascii=False, indent=2)
-
-
-@tool
-def get_pm_decision() -> str:
-    """获取 PM 投资决策完整信息"""
-    from tradingagents.evidence.context import get_loader
-    loader = get_loader()
-    ctx = loader.load()
-    
-    pm = ctx.pm_decision
-    if not pm:
-        return "PM 决策不可用"
-    
-    import json
-    return json.dumps({
-        "role_id": pm.role_id,
-        "narrative": pm.narrative,
-        "fields": pm.fields,
-        "cited_evidence": pm.cited_evidence,
-    }, ensure_ascii=False, indent=2)
-
-
-def create_evidence_tools(evidence_view, run_dir: str, pm_decision=None, analyst_outputs=None) -> list:
-    """创建证据工具列表（用于 LangGraph）"""
-    # 这里可以根据需要创建特定的工具
-    # 目前返回默认的 TOOLS 列表
-    return TOOLS
-
-
-# 导出所有 tools
-TOOLS = [
-    list_available_context,
-    list_evidence_types,
-    list_evidence,
-    get_evidence,
-    get_evidence_fields,
-    search_evidence,
-    get_evidence_schema,
-    list_analyst_outputs,
-    get_analyst_output,
-    get_pm_decision,
-]
+def _output_value(output: Any, key: str, default: Any) -> Any:
+    if isinstance(output, dict):
+        return output.get(key, default)
+    return getattr(output, key, default)

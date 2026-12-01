@@ -1,27 +1,19 @@
 from __future__ import annotations
 
-import json
-import tempfile
 from datetime import datetime
-from typing import Any, TYPE_CHECKING, Dict, List
-from tradingagents.evidence.view import EvidenceView
-from tradingagents.roles.base import ProjectManager as ProjectManagerBase, RoleOutput, RoleBase
+from typing import Any, TYPE_CHECKING, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.utils.json_parser import extract_json
-from tradingagents.utils import get_i18n, set_i18n
+from tradingagents.utils import get_i18n
 
 if TYPE_CHECKING:
     from tradingagents.run.context import AnalystContext
 
-# LangGraph imports
-try:
-    from langgraph.graph import StateGraph, START, END
-    from langgraph.checkpoint.memory import MemorySaver
-    from langgraph.prebuilt import ToolNode
-    from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
-    from langchain_core.tools import BaseTool
-    LANGGRAPH_AVAILABLE = True
-except ImportError:
-    LANGGRAPH_AVAILABLE = False
+
+class ProjectManagerWorkflowState(TypedDict, total=False):
+    decision: RoleOutput | None
 
 
 class ProjectManager(RoleBase):
@@ -30,8 +22,7 @@ class ProjectManager(RoleBase):
     template = "project_manager.j2"
 
     def __init__(self):
-        # 纯决策者，内部使用 LangGraph 编排报告生成
-        pass
+        self.args: dict[str, Any] = {}
 
     def configure(self, args: dict[str, Any]) -> None:
         """接收 recipe.args 配置"""
@@ -67,8 +58,6 @@ class ProjectManager(RoleBase):
 
     def parse_output(self, raw_response: str) -> RoleOutput:
         """解析 LLM 输出为 PM 决策"""
-        from tradingagents.roles.base import RoleOutput
-        
         # 尝试提取 JSON
         data = extract_json(raw_response)
         if not data:
@@ -108,145 +97,144 @@ class ProjectManager(RoleBase):
         }
         return names.get(role_id, role_id)
 
-    def _get_reporter_roles(self, ctx) -> list[str]:
-        """从配置中获取 reporter role 列表"""
-        # 优先从 PM args 读取（新配置格式）
-        if self.args and "reporters" in self.args and self.args["reporters"]:
-            return [r.get("role_id", "report_generator") for r in self.args["reporters"]]
-        
-        # 兼容旧配置：从 recipe 配置中获取
-        if hasattr(ctx, 'team'):
-            team = ctx.team
-            if hasattr(team, 'report_generator'):
-                reporters = team.report_generator
-                if isinstance(reporters, list):
-                    return reporters
-                elif isinstance(reporters, str):
-                    return [reporters]
-        return []
+    def run_reporters(self, ctx: "AnalystContext") -> list[RoleOutput]:
+        """Run configured reporters through the injected role runner."""
+        reporter_specs = ctx.shared_state.get("reporter_specs")
+        if reporter_specs is None:
+            reporter_specs = []
+            for reporter_id in ctx.recipe.team.report_generator:
+                reporter_spec = ctx.recipe.roles.get(reporter_id)
+                if reporter_spec is None:
+                    raise ValueError(
+                        f"Configured reporter role {reporter_id!r} is not defined"
+                    )
+                reporter_specs.append(reporter_spec)
+        if not reporter_specs:
+            return []
 
-    def _run_reporter_graph(self, ctx, reporter_roles: list[str]) -> dict:
-        """运行报告生成 LangGraph - 内部实现报告生成逻辑"""
-        # 获取 LLM client
-        llm_client = ctx.shared_state.get("llm_client")
-        if not llm_client:
-            raise RuntimeError("LLM client not found in shared_state")
-        
-        # 初始化 Loader（工具需要）
-        from tradingagents.evidence.context.loader import RunContextLoader
-        from tradingagents.evidence.context import tools as evidence_tools
-        loader = RunContextLoader(ctx.run_dir)
-        evidence_tools.set_loader(loader)
-        
-        # 确定 preset 和 template_dir（默认使用专业版）
-        preset = "us-professional"
-        template_dir = "templates/report/us/professional"
-        
-        # 获取模型配置
-        model_config = ctx.model_config or {}
-        
-        # 初始化 LangGraph 报告生成器
-        from tradingagents.report.langgraph_generator import LangGraphReportGenerator
-        
-        # 从 PM args 读取 reporter 配置
-        reporter_config = None
-        if self.args and "reporters" in self.args and self.args["reporters"]:
-            reporter_config = self.args["reporters"][0]  # 取第一个 reporter 配置
-        
-        # 确定 preset 和 template_dir（优先用 reporter_config，其次回退默认）
-        preset = "us-simple"
-        template_dir = "templates/report/us/simple"
-        if reporter_config:
-            preset = reporter_config.get("preset", preset)
-            template_dir = reporter_config.get("template_dir", template_dir)
-        
-        langgraph_generator = LangGraphReportGenerator(
-            llm_client=ctx.shared_state.get("llm_client"),
-            model_config=ctx.model_config or {},
-            template_dir=template_dir
-        )
-        
-        # 生成报告
-        lang = getattr(ctx, 'lang', 'zh-CN')
-        print(f"[DEBUG] _run_reporter_graph: calling langgraph_generator.generate with lang={lang}, preset={preset}")
-        result = langgraph_generator.generate(
-            ctx=ctx,
-            pm_decision=ctx.prior_outputs.get("project_manager"),
-            lang=lang,
-            preset=preset,
-            reporter_config=reporter_config
-        )
-        
-        print(f"[DEBUG] _run_reporter_graph: result keys = {list(result.keys()) if isinstance(result, dict) else 'not dict'}")
-        if isinstance(result, dict):
-            print(f"[DEBUG] _run_reporter_graph: result keys = {list(result.keys())}")
-            if "content" in result:
-                print(f"[DEBUG] _run_reporter_graph: content keys = {list(result.get('content', {}).keys())}")
-        
-        # 落盘（generate 内部已保存，这里直接返回 generated_files）
-        generated_files = result.get("generated_files", [])
-        
-        return {
-            "generated_files": generated_files,
-            "metadata": result.get("metadata", {})
-        }
+        role_runner = ctx.shared_state.get("role_runner")
+        if not callable(getattr(role_runner, "run", None)):
+            raise RuntimeError("Reporter runner is not available in the PM context")
 
-    def analyze(self, ctx: "AnalystContext") -> RoleOutput:
-        """保存报告文件"""
-        from pathlib import Path
-        import tempfile
-        
-        # 优先使用 shared_state 中的 output_dir，否则用 run_dir
-        output_dir = ctx.shared_state.get("output_dir")
-        if output_dir:
-            run_dir = Path(output_dir)
-        else:
-            run_dir = getattr(ctx, 'run_dir', None)
-            if not run_dir:
-                from pathlib import Path
-                run_dir = Path.cwd() / "runs" / getattr(ctx, 'run_id', 'unknown')
-        
-        run_dir = Path(run_dir)
-        run_dir.mkdir(parents=True, exist_ok=True)
-        
-        suffix = "us-professional"
-        base_name = f"complete_report.{suffix}.{lang}"
-        
-        generated_files = []
-        
-        content = result.get("content", {})
-        print(f"[DEBUG] _save_report_files: result keys = {list(result.keys())}")
-        print(f"[DEBUG] _save_report_files: content keys = {list(result.get('content', {}).keys())}")
-        print(f"[DEBUG] _save_report_files: run_dir = {run_dir}")
-        
-        for fmt, content in result.get("content", {}).items():
-            if fmt == "markdown":
-                ext = "md"
-            elif fmt == "html":
-                ext = "html"
+        state = ctx.shared_state.get("role_execution_state")
+        return [
+            role_runner.run(reporter_spec, ctx, state=state)
+            for reporter_spec in reporter_specs
+        ]
+
+    def run_team(
+        self,
+        ctx: "AnalystContext",
+        cached_decision: RoleOutput | None = None,
+    ) -> RoleOutput:
+        """Run the bounded Team workflow with LangGraph and RoleRunner nodes."""
+        analyst_specs = self._ordered_analyst_specs(ctx.recipe)
+        role_runner = ctx.shared_state.get("role_runner")
+        if analyst_specs and not callable(getattr(role_runner, "run", None)):
+            raise RuntimeError("Role runner is not available in the PM context")
+        state = ctx.shared_state.get("role_execution_state")
+
+        workflow = StateGraph(ProjectManagerWorkflowState)
+
+        for index, analyst_spec in enumerate(analyst_specs):
+            node_name = f"analyst_{index}"
+
+            def run_analyst(
+                workflow_state: ProjectManagerWorkflowState,
+                spec=analyst_spec,
+            ) -> dict:
+                role_runner.run(spec, ctx, state=state)
+                return {}
+
+            workflow.add_node(node_name, run_analyst)
+            if index == 0:
+                workflow.add_edge(START, node_name)
             else:
-                ext = fmt
-            
-            target_path = run_dir / f"complete_report.{ext}"
-            
-            with tempfile.NamedTemporaryFile(
-                mode='w', encoding='utf-8', 
-                dir=run_dir, delete=False, suffix=f'.{ext}'
-            ) as tmp:
-                tmp.write(content)
-                tmp_path = Path(tmp.name)
-            
-            if target_path.exists():
-                target_path.unlink()
-            tmp_path.rename(target_path)
-            generated_files.append(str(target_path))
-            print(f"[DEBUG] Saved report to: {target_path}")
-        
-        return generated_files
+                workflow.add_edge(f"analyst_{index - 1}", node_name)
 
- 
+        def make_pm_decision(
+            workflow_state: ProjectManagerWorkflowState,
+        ) -> dict:
+            decision = workflow_state.get("decision")
+            if decision is None:
+                persist_prompt = getattr(role_runner, "persist_prompt", None)
+                if callable(persist_prompt):
+                    persist_prompt(self, ctx)
+                decision = self.analyze(ctx)
+                persist_output = ctx.shared_state.get("role_output_persister")
+                if not callable(persist_output):
+                    raise RuntimeError(
+                        "Role output persister is not available in PM context"
+                    )
+                persist_output(self.role_id, decision)
+
+            ctx.prior_outputs[self.role_id] = decision
+            return {"decision": decision}
+
+        def run_reporters(
+            workflow_state: ProjectManagerWorkflowState,
+        ) -> dict:
+            self.run_reporters(ctx)
+            return {}
+
+        workflow.add_node("pm_decision", make_pm_decision)
+        workflow.add_node("reporters", run_reporters)
+        if analyst_specs:
+            workflow.add_edge(f"analyst_{len(analyst_specs) - 1}", "pm_decision")
+        else:
+            workflow.add_edge(START, "pm_decision")
+        workflow.add_edge("pm_decision", "reporters")
+        workflow.add_edge("reporters", END)
+
+        final_state = workflow.compile().invoke({"decision": cached_decision})
+        return final_state["decision"]
+
+    @staticmethod
+    def _ordered_analyst_specs(recipe) -> list[Any]:
+        """Order configured analysts by their produces/consumes dependencies."""
+        analyst_ids = list(getattr(recipe.team, "analysts", []))
+        if len(analyst_ids) != len(set(analyst_ids)):
+            raise ValueError("Duplicate analyst role IDs in team.analysts")
+
+        specs = {}
+        for role_id in analyst_ids:
+            spec = recipe.roles.get(role_id)
+            if spec is None:
+                raise ValueError(f"Configured analyst role {role_id!r} is not defined")
+            specs[role_id] = spec
+
+        producers: dict[str, list[str]] = {}
+        for role_id in analyst_ids:
+            for evidence_type in specs[role_id].produces:
+                producers.setdefault(evidence_type, []).append(role_id)
+
+        dependencies = {role_id: set() for role_id in analyst_ids}
+        for role_id in analyst_ids:
+            for evidence_type in specs[role_id].consumes:
+                dependencies[role_id].update(producers.get(evidence_type, []))
+            dependencies[role_id].discard(role_id)
+
+        ordered_ids = []
+        executed = set()
+        while len(executed) < len(analyst_ids):
+            progressed = False
+            for role_id in analyst_ids:
+                if role_id in executed or not dependencies[role_id] <= executed:
+                    continue
+                ordered_ids.append(role_id)
+                executed.add(role_id)
+                progressed = True
+            if not progressed:
+                unresolved = [
+                    role_id for role_id in analyst_ids if role_id not in executed
+                ]
+                raise RuntimeError(
+                    f"Analyst dependency cycle detected: {unresolved}"
+                )
+        return [specs[role_id] for role_id in ordered_ids]
+
     def analyze(self, ctx: "AnalystContext") -> RoleOutput:
-        """完整流程：LLM 决策 -> 内部 LangGraph 编排报告生成"""
+        """Analyze completed role outputs and return the PM decision."""
         # 1. 准备 LLM 上下文
         prompt_ctx = self.prepare_context(ctx)
 
@@ -268,7 +256,6 @@ class ProjectManager(RoleBase):
         # 4. 解析 LLM 输出
         decision = self.parse_output(raw_response)
 
-        # 报告生成由独立的 ReportGenerator 节点处理，PM 只返回决策数据
         return decision
 
 ProjectManager = ProjectManager

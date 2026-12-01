@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +29,18 @@ WRAP_UP = (
 )
 
 DEFAULT_MAX_TOOL_ROUNDS = 2
+DEFAULT_MAX_REPORT_REVISIONS = 1
 DEFAULT_LLM_TIMEOUT_SECONDS = 120
+_CITATION_PATTERN = re.compile(r"\[(ev-[A-Za-z0-9_-]+)\]")
+_HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+
+
+class ReportValidationError(RuntimeError):
+    """Raised when a report remains invalid after its bounded correction pass."""
+
+    def __init__(self, errors: list[str]):
+        self.errors = errors
+        super().__init__("Report validation failed: " + "; ".join(errors))
 
 
 class ReportState(TypedDict):
@@ -133,10 +145,34 @@ class LangGraphReportGenerator:
             preset=preset,
         )
 
+        report = result.get("content", {}).get("report", "")
+        evidence_ids = getattr(ctx.evidence, "evidence_ids", None)
+        if evidence_ids is None:
+            raise TypeError("Report generation requires an EvidenceView with evidence_ids")
+        report, validation = self._review_report(
+            report=report,
+            llm=llm,
+            prompt_template=prompt_template,
+            required_sections=[section.title for section in spec.sections],
+            evidence_ids=evidence_ids,
+        )
+        result["content"]["report"] = report
+        result["metadata"]["model_requests"] += validation["revision_attempts"]
+        result["metadata"]["report_validation"] = validation
+
         output_dir = ctx.shared_state.get("output_dir") or run_dir
         generated_files = self._save_report_files(
             str(output_dir), result, lang, ticker, preset
         )
+        empty_files = [
+            path
+            for path in generated_files
+            if not Path(path).is_file() or Path(path).stat().st_size == 0
+        ]
+        if empty_files:
+            raise RuntimeError(
+                f"Report generator produced missing or empty files: {empty_files}"
+            )
         return {
             "generated_files": generated_files,
             "metadata": result.get("metadata", {}),
@@ -145,21 +181,24 @@ class LangGraphReportGenerator:
         }
 
     def _init_llm(self):
-        """创建超时和重试策略明确的 LangChain ChatOpenAI 客户端。"""
-        from langchain_openai import ChatOpenAI
+        """创建共享限流、显式超时与有界重试的 LangChain 客户端。"""
+        from tradingagents.llm.langchain_client import RateLimitedChatOpenAI
         from tradingagents.config.settings import get_env_settings
 
         env = get_env_settings()
         config = self.model_config or {}
         api_key = env.llm_api_key.get_secret_value() if env.llm_api_key else None
-        return ChatOpenAI(
+        return RateLimitedChatOpenAI(
             base_url=env.llm_base_url,
             api_key=api_key,
             model=config.get("model") or env.llm_model,
             temperature=config.get("temperature", 0.2),
             max_tokens=config.get("max_tokens", 4000),
             timeout=config.get("timeout", DEFAULT_LLM_TIMEOUT_SECONDS),
-            max_retries=config.get("max_retries", 0),
+            max_retries=0,
+            rate_limit_rpm=config.get("rpm", 30),
+            rate_limit_retries=config.get("max_retries", 5),
+            rate_limit_retry_delay=config.get("retry_delay", 30),
         )
 
     def _build_tools(self, ctx, pm_decision) -> List[BaseTool]:
@@ -202,8 +241,8 @@ PM 评级：{pm_rating}
 
 规则：
 - 只使用工具返回的分析输出和证据；关键事实必须引用证据 ID，如 [ev-0001]。
-- 先用 list_available_context、list_analyst_outputs、list_evidence 了解可用数据；若请求互相独立，可在同一轮一起调用。
-- 再按需读取相关分析师全文和证据字段，不要为了完成清单而读取全部数据。
+- 可用分析师输出已列在上方；不要先调用 list_available_context 或 list_analyst_outputs 做目录发现。
+- 直接在同一轮并行调用 get_analyst_output 和 get_pm_decision；需要核实具体事实时再按需读取证据。
 - 信息足够时立即输出报告，不要重复查询、反复规划或延长分析。
 - 最多进行 {DEFAULT_MAX_TOOL_ROUNDS} 轮工具调用；工具结果有限时说明数据限制。
 - 报告结构可参考：
@@ -216,6 +255,86 @@ PM 评级：{pm_rating}
                 MessagesPlaceholder(variable_name="messages"),
             ]
         )
+
+    def _review_report(
+        self,
+        report: str,
+        llm,
+        prompt_template: ChatPromptTemplate,
+        required_sections: list[str],
+        evidence_ids: set[str],
+    ) -> tuple[str, Dict[str, Any]]:
+        """Check structure/citations and permit at most one corrective rewrite."""
+        errors = self._report_validation_errors(
+            report,
+            required_sections,
+            evidence_ids,
+        )
+        revision_attempts = 0
+        while errors and revision_attempts < DEFAULT_MAX_REPORT_REVISIONS:
+            formatted_errors = "\n- ".join(errors)
+            correction_prompt = (
+                "请修订下面的 Markdown 报告，只修复列出的问题，并返回完整报告。"
+                "不要调用工具、编造数据或添加不在允许列表中的证据引用；"
+                "无法支持的事实应删去或明确标注数据不足。\n\n"
+                f"校验问题：\n- {formatted_errors}\n\n"
+                f"允许引用的证据 ID：{', '.join(sorted(evidence_ids)) or '无'}\n\n"
+                f"当前报告：\n{report}"
+            )
+            response = llm.invoke(
+                prompt_template.format_messages(
+                    messages=[HumanMessage(content=correction_prompt)]
+                )
+            )
+            if getattr(response, "tool_calls", None):
+                raise RuntimeError(
+                    "Unbound report correction unexpectedly returned tool calls"
+                )
+            report = self._message_text(
+                getattr(response, "content", response)
+            )
+            revision_attempts += 1
+            errors = self._report_validation_errors(
+                report,
+                required_sections,
+                evidence_ids,
+            )
+
+        if errors:
+            raise ReportValidationError(errors)
+
+        return report, {
+            "status": "passed",
+            "required_sections": required_sections,
+            "cited_evidence_ids": sorted(set(_CITATION_PATTERN.findall(report))),
+            "revision_attempts": revision_attempts,
+            "max_revision_attempts": DEFAULT_MAX_REPORT_REVISIONS,
+        }
+
+    @staticmethod
+    def _report_validation_errors(
+        report: str,
+        required_sections: list[str],
+        evidence_ids: set[str],
+    ) -> list[str]:
+        errors = []
+        headings = [
+            heading.strip().casefold()
+            for heading in _HEADING_PATTERN.findall(report or "")
+        ]
+        for title in required_sections:
+            if title.casefold() not in headings:
+                errors.append(f"missing required section: {title}")
+
+        citations = set(_CITATION_PATTERN.findall(report or ""))
+        invalid_citations = sorted(citations - evidence_ids)
+        if invalid_citations:
+            errors.append(
+                "unknown evidence citations: " + ", ".join(invalid_citations)
+            )
+        if evidence_ids and not citations:
+            errors.append("report has no evidence citations")
+        return errors
 
     def _run_graph(
         self,

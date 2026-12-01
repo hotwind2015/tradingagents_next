@@ -339,6 +339,60 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 - 任意嵌套结构均自动推导 Schema，store 端零配置
 - 可选：在 raw_payload 加入 `_template_hint` 提供额外提示
 
+## 10. Evidence 提取工具规范
+
+- 证据工具只读取当前 run 的 `evidence_manifest.json` 和 `raw/` 文件；工具调用期间禁止重新调用 DataProvider 或联网补数。
+- 显式调用 `get_evidence(evidence_id)` 时，将所指 raw 文件中的完整 `raw_payload` 原样返回，不做结构归一化或默认截断；较大的 payload 会消耗更多上下文/token。只有模型明确需要字段级提取时才调用 `get_evidence_fields`。
+- `evidence_type` 是数据语义类型，`provider`/`method` 是来源信息。同一 evidence type 可有多个 provider，但 schema 必须按 provider 分组展示，不能把某个 provider 独有字段描述成所有来源共有。
+- 共享类型定义放在 `config/evidence_types/`，与运行配置共用根目录、按用途分子目录，按数据领域组织文件（例如 `market.yaml`、`fundamentals.yaml`），由 Analyst、PM 和 Reporter 共用。角色特定的分析视角、`analysis_hint`、`output_schema` 和提示词仍属于角色配置，不得写入共享数据语义。
+- 每个共享类型文件使用 `evidence_types` 根节点；类型键为工具向模型公开的 canonical type，`description` 和 `fields` 提供跨角色成立的数据语义，`aliases` 声明来源 evidence type 到 canonical type 的映射。来源类型有歧义时可以按 `provider_id`/`method` 限定：
+
+```yaml
+evidence_types:
+  market_raw_indicators:
+    description: Technical indicator values calculated from market price data.
+    aliases:
+      - evidence_type: market_indicators
+    fields:
+      rsi: Relative strength index when supplied.
+  fundamentals_raw_income:
+    description: Income statement data.
+    aliases:
+      - evidence_type: financials_raw
+        provider_id: yfinance_fundamentals
+        method: yf_income_statement
+```
+
+- 若同一 source type 有多个 alias selector，工具按 evidence type、provider 和 method 精确匹配；匹配时优先采用限定条件最多的 selector，无法区分的冲突映射会显式报错。provider-specific payload schema 始终独立保留，不因 canonical type 归并而混合。
+- 共享类型配置描述优先于 raw/provider 描述；工具结果仍保留原始 provider 描述。两者都不存在时描述留空，不编造默认业务语义。
+- 工具返回当前证据实际可确认的 `params`、`metadata`、日期范围、频率、单位和记录数；无法确认的值应标记为未知，不得从 provider 名称或配置提示推断。
+- JSON 中嵌入 CSV 的 payload 必须显式报告 CSV 列，并通过字段工具按列提取；不得把 CSV 列误报为 JSON 顶层字段。大数据返回应有行数上限并报告是否截断。
+- DataRouter 只接受 provider 声明 `provides` 的请求类型，并校验返回的 `RawEvidence.evidence_type` 与请求一致；写入 manifest 时保留 provider 返回的 `params`。
+
+## 11. PM / Team 调度边界
+
+- Orchestrator 负责配置、插件、证据采集与上下文准备，随后调用 PM；不得在 Orchestrator 中编排 Analyst 或 Reporter。
+- PM 使用同步 LangGraph `StateGraph` 串联 Analyst、PM 决策和 Reporter 节点；分析师先按 `consumes` / `produces` 稳定拓扑排序，同一批可执行角色遵循 Team 配置顺序。缺少角色配置或存在依赖环时必须显式失败。图内不启用 checkpointer，resume 继续依赖 RoleRunner 的逐角色输出缓存。
+- Reporter 是 PM workflow 的子步骤，不得注册为 Orchestrator 的顶层节点。
+- `team.report_generator` 是首选配置入口，值为 `roles` 中定义的 Reporter role ID。PM 通过 `run_team()` 安排 Reporter，平台 `RoleRunner` 负责实例化、缓存、上下文注入和产物保存。
+- 若 Team 未配置 Reporter，可兼容 PM `args.reporters` / `args.reporter` 中的单个内联配置；多份内联配置必须转换为独立的 Team role 配置，避免共用角色缓存和产物路径。
+- PM 决策先持久化，再进入 Reporter 步骤。resume 命中 PM 缓存时仍应运行或复用 Analyst 和 Reporter 输出，使报告失败后可以只恢复未完成步骤。
+- 标准 Reporter 在写盘前校验配置要求的 Markdown 章节和证据引用 ID，并确认最终产物非空；只允许一次基于校验问题的修订，仍失败时必须显式终止。修订次数和校验结果写入报告元数据，不进行无界自我反思或默认增加独立审核模型调用。
+- PM 决策与 Reporter 通过校验的引用都要写入 manifest 的 citations；先按 evidence ID 校验，再按 `(evidence_id, section)` 去重。
+
+## 12. RoleRunner / RoleOutput 合同
+
+- 角色统一通过同步 `analyze(AnalystContext) -> RoleOutput` 执行。分析师可在此方法内部使用 LangChain 或同步 LangGraph 子流程；Team/RoleRunner 只负责传入上下文并缓存标准输出，不依赖子流程节点。异步 `ainvoke` 暂不属于现有合同。
+- `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
+- PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。
+- 缓存仍按同一 `run_id` 和 `role_id` 复用，不做配置差异检查或自动失效；Reporter 输出独立于 PM 决策保存，便于 resume 时只重试未完成步骤。
+
+## 13. LLM 限流与重试
+
+- `OpenAICompatibleClient` 和 LangChain 的 `RateLimitedChatOpenAI` 必须共享 `tradingagents.llm.rate_limiter` 中的进程内 limiter；新增 LLM 调用入口不得绕过该 limiter。
+- 同步/异步调用均在每次尝试前获取 limiter；429、502、503、504 使用有界指数退避，SDK 自身重试关闭，避免与应用层重试叠加。
+- 进程内 RPM 只能控制本进程发出的请求，无法统计其他进程或共用 API key 的调用，也不能绕过服务端 token/quota 限制；收到 429 时仍须保留明确错误和有限重试。
+
 ---
 
-> **更新规则**：修改架构模式、i18n 用法、目录结构、**模板规范、Evidence Schema** 时，**必须同步更新本文档**。
+> **更新规则**：修改架构模式、i18n 用法、目录结构、**模板规范、Evidence Schema、PM/Reporter 调度边界、角色执行合同、LLM 限流重试**时，**必须同步更新本文档**。

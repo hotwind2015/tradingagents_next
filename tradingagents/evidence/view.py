@@ -96,3 +96,8 @@ class EvidenceView:
 
     def __len__(self) -> int:
         return len(self._items)
+
+    @property
+    def evidence_ids(self) -> set[str]:
+        """Return the IDs available in this run."""
+        return set(self._id_index)

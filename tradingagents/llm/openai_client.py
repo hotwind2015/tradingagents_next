@@ -9,7 +9,10 @@ from openai import OpenAI
 
 from tradingagents.config.settings import get_env_settings
 from tradingagents.llm.base import LLMClient
-from tradingagents.llm.rate_limiter import get_global_limiter, set_global_rpm
+from tradingagents.llm.rate_limiter import (
+    get_global_limiter,
+    is_retryable_llm_error,
+)
 from tradingagents.utils import get_i18n
 
 logger = logging.getLogger("tradingagents.llm")
@@ -109,19 +112,8 @@ class OpenAICompatibleClient(LLMClient):
                 return response.choices[0].message.content or ""
             except Exception as e:
                 last_exception = e
-                error_str = str(e)
                 
-                # 判断是否为可重试的错误
-                is_retryable = (
-                    "429" in error_str or 
-                    "RateLimit" in error_str or 
-                    "rate_limit" in error_str.lower() or
-                    "503" in error_str or
-                    "502" in error_str or
-                    "504" in error_str
-                )
-                
-                if is_retryable and attempt < self.max_retries:
+                if is_retryable_llm_error(e) and attempt < self.max_retries:
                     wait_time = self.retry_delay * (2 ** attempt)  # 指数退避
                     logger.warning(f"LLM 调用限流/错误，等待 {wait_time}s 后重试 (尝试 {attempt + 1}/{self.max_retries}): {e}")
                     time.sleep(wait_time)

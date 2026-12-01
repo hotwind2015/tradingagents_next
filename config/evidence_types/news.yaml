@@ -1,0 +1,25 @@
+evidence_types:
+  news_raw_company:
+    description: Company- or instrument-related news items.
+    aliases:
+      - evidence_type: news_raw
+    fields:
+      title: News headline when supplied.
+      summary: Provider-supplied article summary when available.
+      published_at: Publication time when supplied.
+      publisher: Publisher or source attribution when supplied.
+      ticker: Related ticker when supplied.
+      event_type: Provider-reported event category when supplied.
+      sentiment: Provider-reported sentiment when supplied.
+      key_metrics: Provider-reported metrics associated with the item.
+      category: Provider-reported news category when supplied.
+
+  news_raw_global:
+    description: Global or broad-market news items.
+    aliases:
+      - evidence_type: global_news_raw
+    fields:
+      title: News headline when supplied.
+      summary: Provider-supplied article summary when available.
+      published_at: Publication time when supplied.
+      publisher: Publisher or source attribution when supplied.

@@ -63,12 +63,6 @@ class ReportGenerator(RoleBase):
             from pathlib import Path
             run_dir = Path.cwd() / "runs" / getattr(ctx, 'run_id', 'unknown')
         
-        from tradingagents.evidence.context import set_loader
-        from tradingagents.evidence.context import RunContextLoader
-
-        loader = RunContextLoader(run_dir)
-        set_loader(loader)
-        
         model_config = {
             **(getattr(ctx, "model_config", {}) or {}),
             **self.config.model_config,

@@ -1,0 +1,18 @@
+evidence_types:
+  social_sentiment:
+    description: >-
+      Social-platform posts and messages relevant to a security. Source-specific
+      schemas, platform identity, and time coverage are preserved per evidence.
+    aliases:
+      - evidence_type: sentiment_social_stocktwits
+      - evidence_type: sentiment_social_reddit
+    fields:
+      messages: Platform messages or posts when supplied.
+      sentiment: Provider-reported sentiment label or score when supplied.
+      bullish: Count of bullish messages when supplied.
+      bearish: Count of bearish messages when supplied.
+      unlabeled: Count of unlabeled messages when supplied.
+      sentiment_score: Provider-reported sentiment score when supplied.
+      message_volume: Message count or volume when supplied.
+      subreddit: Reddit community name when supplied.
+      upvotes: Post upvote count when supplied.

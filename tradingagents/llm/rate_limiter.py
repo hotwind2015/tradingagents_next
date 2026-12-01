@@ -55,3 +55,16 @@ def set_global_rpm(rpm: int) -> None:
     global _global_limiter
     with _limiter_lock:
         _global_limiter = RPMLimiter(rpm)
+
+
+def is_retryable_llm_error(error: Exception) -> bool:
+    """Return whether an LLM request error is eligible for a bounded retry."""
+    error_str = str(error)
+    return (
+        "429" in error_str
+        or "RateLimit" in error_str
+        or "rate_limit" in error_str.lower()
+        or "503" in error_str
+        or "502" in error_str
+        or "504" in error_str
+    )
