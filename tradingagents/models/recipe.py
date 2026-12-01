@@ -21,6 +21,7 @@ class TeamSpec(BaseModel):
     # 这里只放角色在 roles 库里的 ID
     analysts: list[str] = Field(default_factory=list)
     project_manager: str
+    report_generator: list[str] = Field(default_factory=list)  # 可选：报告生成器角色
 
 
 class DataSpec(BaseModel):

@@ -223,6 +223,7 @@ report:
     trader: "交易员"
     risk_manager: "风险经理"
     project_manager: "项目经理"
+    report_generator: "报告生成器"
 
   # 风险收益矩阵
   scenario_bullish: "乐观"

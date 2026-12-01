@@ -1,0 +1,79 @@
+name: "US Simple Report"
+description: "简化版美股投资分析报告（测试用）"
+i18n_namespace: "report"
+global_prompt: |
+  你是专业的投资研究报告撰写专家，请用中文撰写报告。
+  核心术语保留英文（如：RSI, MACD, PE Ratio, Bullish, Support/Resistance）。
+  货币单位：USD。数字格式：千分位分隔符，保留 2 位小数。
+
+  ## 重要说明
+  所有所需数据已在下方提供，请直接基于这些数据撰写报告，**严禁调用任何工具**，直接输出最终的 Markdown 报告内容。
+
+sections:
+  - id: executive_summary
+    title: "投资评级与核心观点"
+    order: 1
+    prompt_template: |
+      # 任务：撰写执行摘要章节
+      
+      ## 输入数据
+      **标的**: {{ ticker }}
+      **评级**: {{ pm_decision.fields.final_rating if pm_decision and pm_decision.fields else 'HOLD' }}
+      **PM 叙述**: {{ pm_decision.narrative if pm_decision else '无' }}
+      
+      **分析师核心观点**:
+      {% for role_id, output in analyst_outputs.items() %}
+      - {{ role_id }}: {{ output.narrative[:300] if output.narrative else '无' }}...
+      {% endfor %}
+      
+      **风险收益矩阵**:
+      {{ compiled_sections.risk_reward.risk_reward_matrix if compiled_sections and compiled_sections.risk_reward else '见下文' }}
+      
+      ## 输出要求
+      基于上述数据，直接生成包含以下内容的 Markdown，**不要调用任何工具**：
+      1. **投资评级**: 明确给出 BUY/HOLD/SELL
+      2. **核心投资论点**: 3-5 条要点，每条有数据支撑
+      3. **风险收益矩阵表格**: 乐观/基准/悲观三种情景
+      4. **关键催化剂与风险**: 列表形式
+    needs_context: false
+
+  - id: technical_analysis
+    title: "技术面分析"
+    order: 2
+    prompt_template: |
+      # 任务：撰写技术面分析章节
+      
+      ## 任务说明
+      基于提供的技术指标数据和市场分析师观点，撰写技术分析。
+      必须包含：趋势判断、动量指标解读、支撑阻力位、技术指标汇总表格。
+      
+      ## 输入数据
+      **技术指标数据**:
+      {% for etype, items in evidence.items() %}
+        {% if etype == 'market_indicators' %}
+          {% for item in items %}
+          - **{{ item.indicator }}**: 最新值 {{ item.latest_value }} ({{ item.latest_date }})
+            信号: {{ item.signal }} (强度: {{ item.signal_strength }})
+            原因: {{ item.signal_reason }}
+            说明: {{ item.description }}
+          {% endfor %}
+        {% endif %}
+      {% endfor %}
+      
+      **市场分析师观点**:
+      {{ analyst_outputs.market_analyst.narrative if analyst_outputs.market_analyst else '无' }}
+      {{ analyst_outputs.market_analyst.fields if analyst_outputs.market_analyst else '{}' }}
+      
+      **编译数据**:
+      {{ compiled_sections.technical_analysis if compiled_sections else '{}' }}
+      
+      ## 输出要求
+      生成专业技术分析 Markdown，包含：
+      1. **趋势判断**: 长/中/短期趋势，关键均线位置
+      2. **动量指标**: RSI、MACD、MFI 等信号解读
+      3. **波动率与支撑阻力**: ATR、布林带、关键价位
+      4. **技术指标汇总表格**: 指标 | 最新值 | 信号 | 强度 | 说明
+      5. **交易含义**: 入场/止损/止盈参考
+      
+      **重要**: 直接输出最终的 Markdown 报告内容，**严禁调用任何工具**，所有数据已在上方提供。
+    needs_context: true

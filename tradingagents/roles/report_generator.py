@@ -1,0 +1,108 @@
+"""ReportRole - 报告生成特殊角色
+
+作为 LangGraph 节点，消费证据和分析师输出，生成专业投资报告
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List
+from dataclasses import dataclass
+from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.report.langgraph_generator import LangGraphReportGenerator
+
+
+@dataclass
+class ReportConfig:
+    """报告生成配置"""
+    preset: str = "us-professional"
+    template_dir: str = "report/us/professional"
+    output_formats: List[str] = None
+    model_config: Dict = None
+    
+    def __post_init__(self):
+        if self.output_formats is None:
+            self.output_formats = ["md", "html"]
+        if self.model_config is None:
+            self.model_config = {}
+
+
+class ReportGenerator(RoleBase):
+    """报告生成角色 - 像其他分析师一样消费上下文，产出报告文件"""
+    
+    role_id = "report_generator"
+    consumes = []  # 消费所有分析师输出 + 证据
+    template = "report_generator.j2"  # 不直接用，LangGraph 内部用
+    
+    def __init__(self, config: ReportConfig = None):
+        self.config = config or ReportConfig()
+        self.langgraph_generator = None  # 延迟初始化，需要 llm_client
+    
+    def configure(self, args: Dict[str, Any]) -> None:
+        """从 recipe.args 配置"""
+        if "preset" in args:
+            self.config.preset = args["preset"]
+        if "template_dir" in args:
+            self.config.template_dir = args["template_dir"]
+        if "output_formats" in args:
+            self.config.output_formats = args["output_formats"]
+        if "model_config" in args:
+            self.config.model_config = args["model_config"]
+    
+    def prepare_context(self, ctx: "AnalystContext") -> Dict[str, Any]:
+        """准备上下文 - 不需要，LangGraph 直接用 ctx"""
+        return {}
+    
+    def analyze(self, ctx: "AnalystContext") -> RoleOutput:
+        """生成报告主入口"""
+        llm_client = ctx.shared_state.get("llm_client")
+        if not llm_client:
+            raise RuntimeError("LLM client not found in shared_state")
+        
+        run_dir = getattr(ctx, 'run_dir', None)
+        if not run_dir:
+            from pathlib import Path
+            run_dir = Path.cwd() / "runs" / getattr(ctx, 'run_id', 'unknown')
+        
+        from tradingagents.evidence.context import set_loader
+        from tradingagents.evidence.context import RunContextLoader
+
+        loader = RunContextLoader(run_dir)
+        set_loader(loader)
+        
+        model_config = {
+            **(getattr(ctx, "model_config", {}) or {}),
+            **self.config.model_config,
+        }
+        if self.langgraph_generator is None:
+            self.langgraph_generator = LangGraphReportGenerator(
+                llm_client=llm_client,
+                model_config=model_config,
+                template_dir=self.config.template_dir
+            )
+        
+        lang = getattr(ctx, 'lang', 'zh-CN')
+        result = self.langgraph_generator.generate(
+            ctx=ctx,
+            pm_decision=ctx.prior_outputs.get("project_manager"),
+            lang=lang,
+            preset=self.config.preset
+        )
+        
+        generated_files = result.get("generated_files", [])
+        if not generated_files:
+            raise RuntimeError("Report generator completed without writing report files")
+        
+        return RoleOutput(
+            role_id=self.role_id,
+            narrative=f"报告已生成: {', '.join(generated_files)}",
+            fields={
+                "generated_files": generated_files,
+                "report_metadata": result.get("metadata", {}),
+                "sections": list(result.get("sections", {}).keys()),
+            },
+            cited_evidence=[],
+        )
+    
+    def parse_output(self, raw_response: str) -> RoleOutput:
+        """不直接用 LLM，由 LangGraph 内部处理"""
+        return RoleOutput(role_id=self.role_id, narrative=raw_response)

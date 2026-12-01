@@ -196,6 +196,7 @@ report:
     trading_team: "Trading Team Plan"
     risk_team: "Risk Management Team Decision"
     portfolio_manager: "Portfolio Manager Decision"
+    report_generator: "Report Generator"
     technical_analysis: "Technical Analysis"
     fundamental_analysis: "Fundamental Analysis"
     sentiment_analysis: "Sentiment Analysis"

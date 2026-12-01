@@ -1,20 +1,11 @@
-"""Report Generator Package"""
+"""Report Generator Package - LangGraph 版本"""
 
-from .generator import ReportGenerator, ReportBundle, TemplateEngine, Jinja2Engine
-from .table_renderer import TableRenderer
-from .extractor import EvidenceChainExtractor, create_evidence_extractor
-from .reporter import BaseReporter, ReporterFactory
-from .renderer import render_report
+from .langgraph_generator import LangGraphReportGenerator
+from .llm_generator import LLMReportGenerator, ReportSpec, SectionSpec
 
 __all__ = [
-    "ReportGenerator",
-    "ReportBundle",
-    "TemplateEngine",
-    "Jinja2Engine",
-    "TableRenderer",
-    "EvidenceChainExtractor",
-    "create_evidence_extractor",
-    "BaseReporter",
-    "ReporterFactory",
-    "render_report",
+    "LangGraphReportGenerator",
+    "LLMReportGenerator",
+    "ReportSpec",
+    "SectionSpec",
 ]

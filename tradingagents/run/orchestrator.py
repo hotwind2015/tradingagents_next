@@ -221,6 +221,13 @@ class Orchestrator:
             raise ValueError(i18n.t("run.manager_role_not_found", role_id=pm_id))
         actual_pm = self.recipe.roles[pm_id]
         
+        # 解析 report_generator（可选）
+        actual_reporters = []
+        for rg_id in self.recipe.team.report_generator:
+            if rg_id not in self.recipe.roles:
+                raise ValueError(i18n.t("run.reporter_role_not_found", role_id=rg_id))
+            actual_reporters.append(self.recipe.roles[rg_id])
+        
         # 校验合并后的配置
         from tradingagents.recipe.validator import validate_recipe
         val_res = validate_recipe(self.recipe)
@@ -273,7 +280,7 @@ class Orchestrator:
         nodes, edges = [], []
         produced_map: dict[str, list[str]] = {}  
         
-        all_roles = actual_analysts + [actual_pm]
+        all_roles = actual_analysts + [actual_pm] + actual_reporters
         
         # 如果 project_manager 的 consumes 为空，默认消费所有 analyst 的输出
         pm_role = next((r for r in all_roles if r.role_id == self.recipe.team.project_manager), None)
@@ -285,8 +292,19 @@ class Orchestrator:
             pm_role.consumes = list(all_analyst_produces)
             logger.info(f"ProjectManager 默认消费所有分析师输出: {pm_role.consumes}")
         
+        # 如果 report_generator 的 consumes 为空，默认消费 PM 输出
+        for rg_role in actual_reporters:
+            if not rg_role.consumes:
+                rg_role.consumes = [actual_pm.produces[0]] if actual_pm.produces else []
+                logger.info(f"ReportGenerator 默认消费 PM 输出: {rg_role.consumes}")
+        
         for role in all_roles:
-            nodes.append(NodeIR(id=role.role_id, kind="project_manager" if role.role_id == self.recipe.team.project_manager else "analyst"))
+            kind = "analyst"
+            if role.role_id == self.recipe.team.project_manager:
+                kind = "project_manager"
+            elif role in actual_reporters:
+                kind = "report_generator"
+            nodes.append(NodeIR(id=role.role_id, kind=kind))
             for out in role.produces:
                 produced_map.setdefault(out, []).append(role.role_id)
 
@@ -301,7 +319,8 @@ class Orchestrator:
             if e.src != e.dst and e not in unique_edges:
                 unique_edges.append(e)
 
-        ir = GraphIR(nodes=nodes, edges=unique_edges, entry="start", terminals=[actual_pm.role_id])
+        terminals = [actual_pm.role_id] + [r.role_id for r in actual_reporters]
+        ir = GraphIR(nodes=nodes, edges=unique_edges, entry="start", terminals=terminals)
 
         # 5. 执行层：绑定执行函数
         state = {"role_outputs": [], "final_report": None}
@@ -502,6 +521,76 @@ class Orchestrator:
         for role in actual_analysts:
             executor.add_node(role.role_id, make_analyst_fn(role))
         executor.add_node(actual_pm.role_id, run_pm_fn)
+        
+        # 添加 Reporter 节点执行函数
+        def make_reporter_fn(reporter_spec):
+            def inner(s):
+                cached_output = state_mgr.load_output(reporter_spec.role_id)
+                if cached_output:
+                    logger.info(
+                        i18n.t("run.cached_role_output", role_id=reporter_spec.role_id)
+                    )
+                    s["role_outputs"].append(cached_output)
+                    base_ctx.prior_outputs[reporter_spec.role_id] = cached_output
+                    return s
+                
+                role_cls = plugin_manager.get("role", reporter_spec.role_id)
+                role = role_cls()
+                if hasattr(role, "configure"):
+                    role.configure(reporter_spec.args)
+                
+                logger.info(i18n.t("run.analyst_started", role_id=role.role_id))
+                
+                # Reporter 上下文：消费 PM 决策 + 所有分析师输出 + 证据
+                reporter_ctx = AnalystContext(
+                    run_id=base_ctx.run_id,
+                    run_dir=base_ctx.run_dir,
+                    ticker=base_ctx.ticker,
+                    lang=base_ctx.lang,
+                    recipe=base_ctx.recipe,
+                    evidence=base_ctx.evidence,
+                    prior_outputs=dict(base_ctx.prior_outputs),  # 包含 PM + 所有分析师
+                    shared_state=base_ctx.shared_state,
+                    role_args=reporter_spec.args,
+                    model_tier="deep",
+                    model_config=self.recipe.models.deep,
+                    consumes=reporter_spec.consumes,
+                )
+                
+                prompt_ctx = _call_prepare_context(role, reporter_ctx)
+                prompt_ctx["output_language"] = output_language
+                prompt_ctx["ticker"] = self.ticker
+                
+                try:
+                    renderer.validate_variables(role.template, set(prompt_ctx.keys()))
+                except Exception as e:
+                    logger.error(
+                        i18n.t(
+                            "run.template_validation_failed",
+                            role_id=reporter_spec.role_id,
+                            error=e,
+                        )
+                    )
+                    raise
+                
+                prompt_text = renderer.render(role.template, prompt_ctx)
+                persister.save(reporter_spec.role_id, 1, prompt_text, {"template": role.template})
+                
+                reporter_ctx.shared_state = {
+                    **base_ctx.shared_state,
+                    "prompt_renderer": renderer,
+                    "llm_client": llm,
+                }
+                
+                out = role.analyze(reporter_ctx)
+                state_mgr.save_output(reporter_spec.role_id, out)
+                base_ctx.prior_outputs[reporter_spec.role_id] = out
+                s["role_outputs"].append(out)
+                return s
+            return inner
+        
+        for reporter in actual_reporters:
+            executor.add_node(reporter.role_id, make_reporter_fn(reporter))
 
         # 6. 执行图
         final_state = executor.execute()

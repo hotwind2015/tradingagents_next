@@ -13,6 +13,12 @@ dependencies = [
     "yfinance>=0.2.40",
     "akshare>=1.12.0",
     "stockstats>=0.5.0",
+    "python-dotenv>=1.0",
+    "pytz>=2024.1",
+    "python-dateutil>=2.9",
+    "pandas>=2.2",
+    "langgraph>=0.2",
+    "langchain-core>=0.3",
 ]
 
 [project.entry-points."tradingagents.llms"]
@@ -45,6 +51,7 @@ research_manager = "tradingagents.roles.research_manager:ResearchManager"
 trader = "tradingagents.roles.trader:Trader"
 risk_manager = "tradingagents.roles.risk_manager:RiskManager"
 sentiment_analyst = "tradingagents.roles.sentiment_analyst:SentimentAnalyst"
+report_generator = "tradingagents.roles.report_generator:ReportGenerator"
 
 [build-system]
 requires = ["setuptools>=68"]
