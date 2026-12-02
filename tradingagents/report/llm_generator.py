@@ -28,6 +28,10 @@ class ReportSpec:
     sections: list[SectionSpec]
     global_prompt: str = ""        # 全局系统提示词
     i18n_namespace: str = "report"
+    reporter_prompts: dict[str, str] = field(default_factory=dict)
+    max_tool_rounds: int = 2
+    max_report_revisions: int = 1
+    required_sections: list[str] = field(default_factory=list)
 
 
 class LLMReportGenerator:
@@ -42,16 +46,62 @@ class LLMReportGenerator:
     def load_spec(self, preset: str) -> ReportSpec:
         """加载报告规格"""
         # template_dir 已经是完整路径如 report/us/professional
-        spec_path = self.template_dir / "report_spec.yaml"
-        # 转为绝对路径
-        spec_path = spec_path.resolve()
+        spec_path = (self.template_dir / "report_spec.yaml").resolve()
         if not spec_path.exists():
-            # 回退到默认
-            spec_path = Path("templates") / "report" / "shared" / "professional" / "report_spec.yaml"
-            spec_path = spec_path.resolve()
+            spec_path = self._default_spec_path()
             
         with open(spec_path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
+        if not isinstance(data, dict):
+            raise ValueError(f"Report spec must be a YAML mapping: {spec_path}")
+
+        reporter_config = data.get("reporter")
+        if reporter_config is None and spec_path != self._default_spec_path():
+            with self._default_spec_path().open(encoding="utf-8") as f:
+                default_data = yaml.safe_load(f)
+            if not isinstance(default_data, dict):
+                raise ValueError(
+                    f"Default report spec must be a YAML mapping: "
+                    f"{self._default_spec_path()}"
+                )
+            reporter_config = default_data.get("reporter")
+        if not isinstance(reporter_config, dict):
+            raise ValueError(
+                f"Report spec must define a reporter mapping: {spec_path}"
+            )
+        prompts = reporter_config.get("prompts")
+        required_prompts = ("system", "user", "forced_final", "revision")
+        if not isinstance(prompts, dict):
+            raise ValueError(
+                f"reporter.prompts must be a mapping: {spec_path}"
+            )
+        missing_prompts = set(required_prompts) - prompts.keys()
+        if missing_prompts:
+            raise ValueError(
+                f"reporter.prompts is missing {sorted(missing_prompts)}: {spec_path}"
+            )
+        if any(
+            not isinstance(prompts[key], str) or not prompts[key].strip()
+            for key in required_prompts
+        ):
+            raise ValueError(
+                f"reporter.prompts values must be non-empty strings: {spec_path}"
+            )
+
+        max_tool_rounds = reporter_config.get("max_tool_rounds", 2)
+        max_report_revisions = reporter_config.get("max_report_revisions", 1)
+        for key, value in (
+            ("max_tool_rounds", max_tool_rounds),
+            ("max_report_revisions", max_report_revisions),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    f"reporter.{key} must be a non-negative integer: {spec_path}"
+                )
+        if max_report_revisions > 1:
+            raise ValueError(
+                f"reporter.max_report_revisions cannot exceed 1: {spec_path}"
+            )
             
         sections = [
             SectionSpec(
@@ -65,6 +115,20 @@ class LLMReportGenerator:
             for s in data.get("sections", [])
         ]
         sections.sort(key=lambda x: x.order)
+
+        required_sections = reporter_config.get("required_sections")
+        if required_sections is None:
+            required_sections = [section.title for section in sections]
+        elif not isinstance(required_sections, list) or any(
+            not isinstance(title, str) or not title.strip()
+            for title in required_sections
+        ):
+            raise ValueError(
+                f"reporter.required_sections must be a list of non-empty strings: "
+                f"{spec_path}"
+            )
+        else:
+            required_sections = [title.strip() for title in required_sections]
         
         return ReportSpec(
             name=data.get("name", preset),
@@ -72,6 +136,21 @@ class LLMReportGenerator:
             sections=sections,
             global_prompt=data.get("global_prompt", ""),
             i18n_namespace=data.get("i18n_namespace", "report"),
+            reporter_prompts={key: prompts[key] for key in required_prompts},
+            max_tool_rounds=max_tool_rounds,
+            max_report_revisions=max_report_revisions,
+            required_sections=required_sections,
+        )
+
+    @staticmethod
+    def _default_spec_path() -> Path:
+        return (
+            Path(__file__).resolve().parents[2]
+            / "templates"
+            / "report"
+            / "us"
+            / "professional"
+            / "report_spec.yaml"
         )
     
     def generate_section(self, section: SectionSpec, context: dict) -> str:
@@ -79,7 +158,7 @@ class LLMReportGenerator:
         from tradingagents.prompt.renderer import PromptRenderer
         
         # 渲染 section prompt
-        renderer = PromptRenderer(str(self.template_dir))
+        renderer = PromptRenderer(self.template_dir)
         prompt_text = renderer.render_string(section.prompt_template, context)
         
         # 组装完整 prompt

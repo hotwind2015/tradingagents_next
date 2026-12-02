@@ -28,8 +28,8 @@ tradingagents/cli/
 ### 示例：`run.py`
 ```python
 def add_run_subparser(subparsers, i18n):
-    parser = subparsers.add_parser("run", help=i18n.t("cli.run_help"))
-    parser.add_argument("--ticker", required=True, help=i18n.t("cli.ticker_help"))
+    parser = subparsers.add_parser("run", help=i18n.t("cli.subcommands.run.help"))
+    parser.add_argument("--ticker", required=True, help=i18n.t("cli.subcommands.run.ticker_help"))
     ...
 
 def run_run_command(args, i18n):
@@ -65,18 +65,18 @@ i18n/
 ### Key 命名规范
 | 场景 | Key 格式 | 示例 |
 |------|----------|------|
-| CLI 顶层 | `cli.xxx_help` | `cli.run_help` |
-| 子命令帮助 | `cli.evidence_xxx_help` | `cli.evidence_list_help` |
-| 参数帮助 | `cli.xxx_help` | `cli.evidence_task_id_help` |
-| 表格列标题 | `cli.evidence_col_xxx` | `cli.evidence_col_id` |
-| 运行时消息 | `run.xxx` / `evidence_cli.xxx` | `run.started` |
+| CLI 全局 | `cli.xxx` | `cli.description` |
+| 顶层命令 | `cli.subcommands.<command>.*` | `cli.subcommands.run.help` |
+| 子命令与参数 | `cli.subcommands.<group>.*` | `cli.subcommands.evidence.list_help` |
+| 表格列标题 | `cli.subcommands.<group>.col_*` | `cli.subcommands.evidence.col_id` |
+| 运行时消息 | `run.xxx` / `cli.subcommands.evidence.*` | `run.started` |
 
 ### 使用规则
 | 场景 | 正确做法 | ❌ 禁止 |
 |------|----------|---------|
-| 命令注册时 | `help=i18n.t("cli.evidence_help")` | 硬编码中文/英文 |
-| 运行时打印 | `print(i18n.t("cli.evidence_verify_ok", task_id=...))` | 直接 `print("OK...")` |
-| 表格表头 | `i18n.t("cli.evidence_col_id")` | 硬编码 "ID" |
+| 命令注册时 | `help=i18n.t("cli.subcommands.evidence.help")` | 硬编码中文/英文 |
+| 运行时打印 | `print(i18n.t("cli.subcommands.evidence.verify_ok", task_id=...))` | 直接 `print("OK...")` |
+| 表格表头 | `i18n.t("cli.subcommands.evidence.col_id")` | 硬编码 "ID" |
 
 ### 语言切换
 - 全局 `--lang` 参数放在**主 parser**，不在子命令下
@@ -212,20 +212,25 @@ Closes #123
 
 | 层级 | 工具 | 运行命令 |
 |------|------|----------|
-| 单元/冒烟 | pytest / 内置 smoke | `.venv/Scripts/python.exe tests/smoke_batch*.py` |
-| CLI 集成 | 直接调用 CLI | `python -m tradingagents.cli.main evidence list ...` |
+| 单元/回归 | pytest | `.venv/Scripts/python.exe -m pytest -q tests/<相关测试文件>.py` |
+| 独立 smoke 脚本 | Python 直接执行 | `.venv/Scripts/python.exe tests/<具体 smoke 文件>.py` |
+| 语法检查 | py_compile | `.venv/Scripts/python.exe -m py_compile <修改的 Python 文件>` |
+| CLI 集成 | 直接调用 CLI | `.venv/Scripts/python.exe -m tradingagents.cli.main --lang zh-CN evidence ...` |
+
+优先运行覆盖改动的最小测试集；只有定向测试暴露问题或改动范围较大时再扩大验证范围。独立 smoke 脚本应指定具体文件，不要把通配符路径直接传给 Python。`tests/` 在本项目中被 Git 忽略，里面的测试可用于本地验证，但 Agent 不得为提交测试而修改忽略策略或强制添加测试文件；确需调整测试资产管理方式时应先与用户确认。
 
 ---
 
 ## 7. 提交前检查清单
 
 - [ ] 代码通过 `py_compile` 语法检查
-- [ ] 所有 smoke tests 通过
-- [ ] CLI `--lang en-US/zh-CN` 双语言验证通过
-- [ ] 无硬编码中文/英文字符串（均通过 `i18n.t()`）
+- [ ] 运行与改动直接相关的定向测试；确无可运行测试时说明原因
+- [ ] CLI 或用户可见消息变更时，验证 `--lang en-US` 和 `--lang zh-CN`
+- [ ] CLI 帮助、错误和状态消息通过 `i18n.t()`；角色提示词及报告内容放在相应 prompt/config 中，不要求逐句做 CLI i18n
 - [ ] 新增 i18n key 已同步添加到 `zh-CN.yaml` 和 `en-US.yaml`
 - [ ] 新文件有模块级 docstring（中文）
 - [ ] 新命令遵循 `commands/` 目录结构和注册模式
+- [ ] 不擅自修改 `.gitignore` 中对 `tests/` 的忽略，也不强制添加该目录文件
 
 ---
 
@@ -251,8 +256,8 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 
 - **插件模板目录优先**（`--plugin-dir` 下的 `templates/`）
 - **主框架模板目录兜底** (`templates/`)
-
-这与 `report/renderer.py` 的行为保持一致，确保用户自定义模板生效。
+- 该优先级由 Orchestrator 按顺序构造 `PromptRenderer` 搜索路径；渲染器使用列表中先匹配到的模板。
+- 当前统一实现位于 `tradingagents/prompt/renderer.py`；Report、PM 和 Analyst 的文件模板都应复用它，不要引用不存在的 `report/renderer.py`。
 
 ### Jinja2 语法禁忌（极易踩坑）
 
@@ -266,14 +271,16 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 
 ### 自定义 Filter 注册规范
 
-`report/renderer.py` 中注册 filter 时：
+在 `tradingagents/prompt/renderer.py` 中注册自定义 filter 时：
 
 | 规则 | 说明 | 示例 |
 |------|------|------|
-| **覆盖内置同名 filter** | 模板若用 `map('tojson')`，需 `env.filters['tojson'] = ...` | `tojson_safe` 替代内置 `tojson` |
-| **透传 `**kwargs`** | 模板可能传 `indent=2` 等参数 | `def tojson_safe(obj, **kwargs): return json.dumps(obj, **kwargs)` |
-| **异常兜底返回字符串** | 防止序列化失败导致模板渲染崩溃 | `except Exception: return str(obj)` |
+| **有意覆盖内置 filter** | 只有确实需要项目特定行为时才覆盖，避免无意改变 Jinja2 语义 | `env.filters["tojson"] = tojson_filter` |
+| **透传明确支持的参数** | 模板若需 `indent` 等选项，filter 应接收并传递这些参数 | `def tojson_filter(obj, **kwargs): return json.dumps(obj, **kwargs)` |
+| **让错误显式可见** | 序列化或渲染失败应明确报错，不要用宽泛异常捕获返回看似成功的字符串 | 不要 `except Exception: return str(obj)` |
 | **补充缺失内置 filter** | Jinja2 无 `zip`、`groupby` 等，需自行注册 | `env.filters['zip'] = lambda *it: list(zip(*it))` |
+
+当前 `tojson` filter 支持 `ensure_ascii`；如新增模板选项，需同步扩展实现并添加覆盖测试。
 
 ### i18n Key 管理规范
 
@@ -289,35 +296,26 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 
 ### 9.1 证据文件结构
 
-运行结束后，每条证据保存为 `runs/<run_id>/raw/ev-XXXX.json`，包含：
+每条证据保存在 `runs/<run_id>/raw/ev-XXXX.json`。当前文件由 `EvidenceStore` 写入，顶层包含标准 `EvidenceItem` 元数据和 `raw_payload`：
 
 | 字段 | 说明 |
 |------|------|
-| 业务字段 | Provider 返回的原始 `raw_payload` |
-| `_template_meta` | 自动生成的模板编写指引（Schema + jinja_paths） |
-| `_evidence_meta` | 完整证据元数据（ID、类型、provider、summary、lineage、质量评分等） |
+| `evidence_id`、`evidence_type`、`provider`、`method` | 证据身份和来源 |
+| `params`、`metadata`、`summary`、`lineage` 等 | 证据元数据；具体字段以 EvidenceItem schema 为准 |
+| `raw_payload` | Provider 返回的原始业务载荷，结构随 provider 和 method 而异 |
 
-### 9.2 `_template_meta` 关键字段
+当前 `EvidenceStore` **不会**生成 `_template_meta`、`jinja_paths` 或 `_evidence_meta`。不要要求模板作者依赖这些字段，也不要把它们描述成当前 raw 文件格式。
 
-```json
-"_template_meta": {
-  "raw_payload_schema": { ... },   // 递归 Schema，每字段含 jinja_path
-  "jinja_paths": [...],             // 扁平路径列表，**可直接复制到模板**
-  "top_level_keys": [...]           // 根键快览
-}
-```
+### 9.2 Schema 与字段发现
 
-| 字段 | 用途 |
-|------|------|
-| `raw_payload_schema` | 递归 JSON Schema，每字段含 `jinja_path` 与 `example` |
-| `jinja_paths` | 所有叶子字段的访问路径，**直接复制进模板** |
-| `top_level_keys` | 根层级键名快览 |
+- 使用 Evidence 的 `list_evidence_types` / `get_evidence_schema` 工具查看当前 run 中实际存在的 provider、method、字段结构及共享语义配置状态。
+- `tradingagents evidence type-report --task-id <run_id>` 用于审阅共享类型配置对当前 run 的覆盖情况；它会报告候选草稿，但不自动写入或覆盖正式配置。
+- 实际 provider schema 必须按 provider/method 分开展示。共享 `fields` 是通用语义提示，不代表所有 provider 都实际提供这些字段，也不是 raw payload 的校验清单。
+- JSON 中嵌入 CSV 时，CSV 列不属于 JSON 顶层键；需要明确识别并报告 CSV 格式和列名。只有实际解析/读取到的字段才能作为可用字段呈现。
 
 ### 9.3 模板取值规范
 
-1. **跑一次**生成证据：`tradingagents run --ticker AAPL ...`
-2. **打开** `runs/<run_id>/raw/ev-XXXX.json` → 看 `_template_meta.jinja_paths`
-3. **复制路径**到模板，**用括号语法**避免 dict 方法冲突：
+按实际 provider schema 或 raw 文件确认字段后，在 Jinja 模板中使用括号语法访问可能与 dict 方法冲突的键：
 
 ```jinja2
 {% for ev in evidence %}
@@ -335,9 +333,9 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 
 ### 9.4 Provider 合规要求
 
-- `RawEvidence.raw_payload` 必须是可 JSON 序列化的 dict
-- 任意嵌套结构均自动推导 Schema，store 端零配置
-- 可选：在 raw_payload 加入 `_template_hint` 提供额外提示
+- `RawEvidence.raw_payload` 必须是可 JSON 序列化的 dict。
+- Provider payload 保持来源结构；索引/schema 工具反映实际字段，不得假设 EvidenceStore 会添加模板元数据或改写 payload。
+- 新增 provider 专属字段说明时，应通过 provider schema 或对应的共享 evidence-type 配置明确表达；共享配置只放跨角色成立的数据语义。
 
 ## 10. Evidence 提取工具规范
 
@@ -365,6 +363,8 @@ evidence_types:
 
 - 若同一 source type 有多个 alias selector，工具按 evidence type、provider 和 method 精确匹配；匹配时优先采用限定条件最多的 selector，无法区分的冲突映射会显式报错。provider-specific payload schema 始终独立保留，不因 canonical type 归并而混合。
 - 共享类型配置描述优先于 raw/provider 描述；工具结果仍保留原始 provider 描述。两者都不存在时描述留空，不编造默认业务语义。
+- `list_evidence_types` 和 `get_evidence_schema` 必须显式标注共享语义配置状态；缺少配置时继续暴露实际 provider/method schema，并提醒模型不要推断未配置的字段含义。
+- 使用 `tradingagents evidence type-report --task-id <run_id>` 检查当前 run 的类型配置覆盖情况。报告可列出未映射的 source type、provider/method 选择器缺项、映射冲突和观察到的实际字段，并给出候选草稿；它不得自动写入或覆盖 `config/evidence_types/`。报告中的 provider 字段不能直接视为跨来源共享语义。
 - 工具返回当前证据实际可确认的 `params`、`metadata`、日期范围、频率、单位和记录数；无法确认的值应标记为未知，不得从 provider 名称或配置提示推断。
 - JSON 中嵌入 CSV 的 payload 必须显式报告 CSV 列，并通过字段工具按列提取；不得把 CSV 列误报为 JSON 顶层字段。大数据返回应有行数上限并报告是否截断。
 - DataRouter 只接受 provider 声明 `provides` 的请求类型，并校验返回的 `RawEvidence.evidence_type` 与请求一致；写入 manifest 时保留 provider 返回的 `params`。
@@ -377,12 +377,15 @@ evidence_types:
 - `team.report_generator` 是首选配置入口，值为 `roles` 中定义的 Reporter role ID。PM 通过 `run_team()` 安排 Reporter，平台 `RoleRunner` 负责实例化、缓存、上下文注入和产物保存。
 - 若 Team 未配置 Reporter，可兼容 PM `args.reporters` / `args.reporter` 中的单个内联配置；多份内联配置必须转换为独立的 Team role 配置，避免共用角色缓存和产物路径。
 - PM 决策先持久化，再进入 Reporter 步骤。resume 命中 PM 缓存时仍应运行或复用 Analyst 和 Reporter 输出，使报告失败后可以只恢复未完成步骤。
-- 标准 Reporter 在写盘前校验配置要求的 Markdown 章节和证据引用 ID，并确认最终产物非空；只允许一次基于校验问题的修订，仍失败时必须显式终止。修订次数和校验结果写入报告元数据，不进行无界自我反思或默认增加独立审核模型调用。
+- 标准 Reporter 在写盘前校验证据引用 ID 和非空产物；仅当 `reporter.required_sections` 配置为非空列表时才校验固定 Markdown 章节标题。只允许一次基于校验问题的修订，仍不合格时必须显式终止；修订次数和校验结果写入报告元数据，不进行无界自我反思或默认增加独立审核模型调用。
+- Reporter preset 的 `report_spec.yaml` 是该 preset 的配置入口，集中定义 Jinja2 system/user/forced-final/revision 提示词、有界工具轮次/修订次数及可选的 `required_sections`；未配置固定章节时由模型根据资料组织结构，提示词仍应要求覆盖适用的分析维度并明确披露缺失数据。先用 Jinja2 渲染，再交给 LangChain `ChatPromptTemplate`，不得在 Python 中维护平行的提示词正文。修订次数最多为 1。
+- Reporter 详细执行日志由 `roles.report_generator.args.verbose` 控制，默认 `false`；启用后记录模型请求、工具调用和耗时。警告与错误不受此开关影响，始终写入 run 日志；不要用全局 LangChain debug 或 `print()` 输出运行诊断。
 - PM 决策与 Reporter 通过校验的引用都要写入 manifest 的 citations；先按 evidence ID 校验，再按 `(evidence_id, section)` 去重。
 
 ## 12. RoleRunner / RoleOutput 合同
 
 - 角色统一通过同步 `analyze(AnalystContext) -> RoleOutput` 执行。分析师可在此方法内部使用 LangChain 或同步 LangGraph 子流程；Team/RoleRunner 只负责传入上下文并缓存标准输出，不依赖子流程节点。异步 `ainvoke` 暂不属于现有合同。
+- 当前仅标准 Reporter 使用 preset `report_spec.yaml` 拆分配置 system/user 等消息并通过 LangChain `ChatPromptTemplate` 构造提示；Analyst 和 PM 仍使用现有 Jinja2 `.j2` 提示词路径。不要假设三类角色已完成统一迁移；后续迁移应作为独立改动验证并同步更新本规范。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
 - PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。
 - 缓存仍按同一 `run_id` 和 `role_id` 复用，不做配置差异检查或自动失效；Reporter 输出独立于 PM 决策保存，便于 resume 时只重试未完成步骤。
@@ -393,6 +396,23 @@ evidence_types:
 - 同步/异步调用均在每次尝试前获取 limiter；429、502、503、504 使用有界指数退避，SDK 自身重试关闭，避免与应用层重试叠加。
 - 进程内 RPM 只能控制本进程发出的请求，无法统计其他进程或共用 API key 的调用，也不能绕过服务端 token/quota 限制；收到 429 时仍须保留明确错误和有限重试。
 
+## 14. Agent 工作与计划管理
+
+### 复杂任务主动维护计划
+
+- 对涉及多文件/多阶段实现、架构调整或需要连续沟通决策的任务，Agent 应主动创建或更新仓库根目录 `plan.md`，不必等待用户单独要求“写计划”。简单问答、单点小修和纯检索任务不强制创建计划。
+- 开始前检查现有 `plan.md` 和工作区状态；若已有计划仍对应当前工作，应在原计划上持续更新。不得覆盖其他仍在进行的任务计划；确需并行时使用有清晰主题的独立计划文件，并注明与主计划的关系。
+- 计划应简洁记录问题与目标、范围/排除项、已确认的决策和假设、分阶段工作项、验收/验证标准及当前状态；不写时间估算，也不把尚未确认的猜测写成用户决策。
+- 在讨论和实施过程中，遇到用户澄清、范围变化、重要发现或实现方案调整时，及时同步更新计划；已完成项、验证结果、剩余工作和阻塞原因也应准确反映。继续工作前重读计划，避免按过期方案实施。
+- 计划用于协作和交接，不构成额外审批门槛：用户已明确要求实现时，可在形成并记录可执行方案后继续；只有关键行为选择仍有实质歧义时才先向用户确认。
+- 根目录 `plan.md` 和 `plan-*.md` 默认是本地任务工作稿，不纳入 Git；需要长期共享的决策应整理到本文件、`docs/`、Issue 或 PR。只有明确需要团队共同维护的路线图才提交计划文档。
+
+### 实施与交接
+
+- 修改前阅读本规范及相关代码，检查 `git status`；保留用户已有的工作区改动，不回滚或覆盖无关内容。
+- 采用与请求匹配的最小改动，复用现有架构；运行覆盖改动的定向测试或检查。无法验证时明确说明限制，不得把未验证的工作表述为已通过。
+- 最终交接简洁列出主要改动、验证结果和未完成/阻塞项；计划文件需与实际实现状态一致。
+
 ---
 
-> **更新规则**：修改架构模式、i18n 用法、目录结构、**模板规范、Evidence Schema、PM/Reporter 调度边界、角色执行合同、LLM 限流重试**时，**必须同步更新本文档**。
+> **更新规则**：修改架构模式、i18n 用法、目录结构、**模板规范、Evidence Schema、PM/Reporter 调度边界、角色执行合同、LLM 限流重试或 Agent 协作规范**时，**必须同步更新本文档**。

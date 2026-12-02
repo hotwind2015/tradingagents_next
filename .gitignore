@@ -229,3 +229,8 @@ runs/
 .zed/
 .vscode/
 .opencode/
+
+# Local agent configuration and task plans
+/opencode.json
+/plan.md
+/plan-agent-guidance-review.md

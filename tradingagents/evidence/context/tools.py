@@ -109,7 +109,7 @@ class EvidenceToolContext:
             for definition in self.type_definitions
         }
 
-    def _definitions_for_entry(self, entry) -> list[EvidenceTypeDefinition]:
+    def resolve_type_definitions(self, entry) -> list[EvidenceTypeDefinition]:
         alias_matches = [
             (definition, alias)
             for definition in self.type_definitions
@@ -152,7 +152,7 @@ class EvidenceToolContext:
     def _canonical_types(self, entry) -> list[str]:
         return [
             definition.canonical_type
-            for definition in self._definitions_for_entry(entry)
+            for definition in self.resolve_type_definitions(entry)
         ]
 
     def _entries_by_canonical_type(self) -> dict[str, list[Any]]:
@@ -186,6 +186,28 @@ class EvidenceToolContext:
         if descriptions:
             return " | ".join(descriptions)
         return ""
+
+    def documentation_metadata(self, evidence_type: str) -> dict[str, str]:
+        definition = self._definitions_by_type.get(evidence_type)
+        if definition is None:
+            return {
+                "status": "missing",
+                "notice": (
+                    "No shared evidence-type semantics are configured for this type. "
+                    "Use the provider/method-specific schema as the observed payload "
+                    "shape; do not assume undocumented fields or meanings."
+                ),
+            }
+        if not definition.description:
+            return {
+                "status": "partial",
+                "notice": (
+                    "The shared evidence-type description is missing or incomplete. "
+                    "Provider/method schemas show observed fields, not guaranteed "
+                    "cross-provider equivalence."
+                ),
+            }
+        return {"status": "documented", "notice": ""}
 
     def _provider_schemas(self, entries: list[Any]) -> list[dict[str, Any]]:
         schemas = self.indexer.get_schemas()
@@ -262,6 +284,7 @@ class EvidenceToolContext:
                     ),
                     "providers": self._provider_schemas(entries),
                     "fields": definition.fields if definition else {},
+                    "documentation": self.documentation_metadata(evidence_type),
                 }
             )
         return json.dumps(result, ensure_ascii=False, indent=2, default=str)
@@ -445,6 +468,10 @@ class EvidenceToolContext:
                     )
                     for canonical_type in canonical_types
                 },
+                "documentation": {
+                    canonical_type: self.documentation_metadata(canonical_type)
+                    for canonical_type in canonical_types
+                },
                 "field_semantics": {
                     definition.canonical_type: definition.fields
                     for definition in definitions
@@ -540,8 +567,8 @@ def create_evidence_tools(
         manifest_path.read_text(encoding="utf-8")
     )
     indexer = create_indexer(run_path / "raw", manifest)
-    config_root = Path(config_dir) if config_dir else _default_config_dir()
-    type_definitions = _load_evidence_type_definitions(config_root)
+    config_root = Path(config_dir) if config_dir else default_evidence_type_config_dir()
+    type_definitions = load_evidence_type_definitions(config_root)
     context = EvidenceToolContext(
         indexer=indexer,
         run_dir=run_path,
@@ -606,7 +633,9 @@ def create_evidence_tools(
             name="get_evidence_schema",
             description=(
                 "Return shared type semantics and the provider/method-specific schema, "
-                "coverage, raw description and source records."
+                "coverage, raw description and source records. The result marks missing "
+                "shared documentation explicitly; observed provider fields are not "
+                "guaranteed across providers."
             ),
             args_schema=GetEvidenceSchemaInput,
         ),
@@ -629,11 +658,16 @@ def create_evidence_tools(
     ]
 
 
-def _default_config_dir() -> Path:
+def default_evidence_type_config_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "config" / "evidence_types"
 
 
-def _load_evidence_type_definitions(
+def _default_config_dir() -> Path:
+    """Backward-compatible alias for existing integrations."""
+    return default_evidence_type_config_dir()
+
+
+def load_evidence_type_definitions(
     config_dir: Path,
 ) -> list[EvidenceTypeDefinition]:
     if not config_dir.is_dir():

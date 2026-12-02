@@ -18,6 +18,7 @@ class ReportConfig:
     template_dir: str = "report/us/professional"
     output_formats: List[str] = None
     model_config: Dict = None
+    verbose: bool = False
     
     def __post_init__(self):
         if self.output_formats is None:
@@ -47,6 +48,10 @@ class ReportGenerator(RoleBase):
             self.config.output_formats = args["output_formats"]
         if "model_config" in args:
             self.config.model_config = args["model_config"]
+        if "verbose" in args:
+            if not isinstance(args["verbose"], bool):
+                raise ValueError("report_generator.args.verbose must be a boolean")
+            self.config.verbose = args["verbose"]
     
     def prepare_context(self, ctx: "AnalystContext") -> Dict[str, Any]:
         """准备上下文 - 不需要，LangGraph 直接用 ctx"""
@@ -79,7 +84,8 @@ class ReportGenerator(RoleBase):
             ctx=ctx,
             pm_decision=ctx.prior_outputs.get("project_manager"),
             lang=lang,
-            preset=self.config.preset
+            preset=self.config.preset,
+            reporter_config={"verbose": self.config.verbose},
         )
         
         generated_files = result.get("generated_files", [])

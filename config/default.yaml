@@ -79,12 +79,31 @@ roles:
     model_tier: "deep"
     args: {}
 
+  report_generator:
+    role_id: "report_generator"
+    display_name_key: "report.sections.report_generator"
+    consumes: []
+    produces: ["report_files"]
+    template: "report_generator.j2"
+    model_tier: "deep"
+    args:
+      preset: "us-simple"
+      template_dir: "templates/report/us/simple"
+      output_formats: ["md", "html"]
+      verbose: false
+      model_config:
+        timeout: 300
+
 team:
   analysts: [
     "market_analyst", "sentiment_analyst", "news_analyst", "fundamentals_analyst",
     "research_manager", "trader", "risk_manager"
   ]
   project_manager: "project_manager"
+  report_generator: ["report_generator"]
+
+output:
+  lang: "zh-CN"
 
 data:
   provider_chain:
@@ -130,4 +149,5 @@ models:
   quick: {temperature: 0.1}
   deep: {temperature: 0.2}
   provider_args:
-    openai: {}
+    openai:
+      request_timeout: 300

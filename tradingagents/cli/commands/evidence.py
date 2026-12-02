@@ -50,6 +50,24 @@ def add_evidence_subparser(subparsers: argparse._SubParsersAction, i18n: I18n) -
     p_verify.add_argument("--task-id", required=True, help=i18n.t(n("task_id_help")))
     p_verify.add_argument("--runs-dir", default="runs", help=i18n.t(n("runs_dir_help")))
 
+    # type configuration coverage report
+    p_type_report = sub.add_parser(
+        "type-report",
+        help=i18n.t(n("type_report_help")),
+    )
+    p_type_report.add_argument("--task-id", required=True, help=i18n.t(n("task_id_help")))
+    p_type_report.add_argument("--runs-dir", default="runs", help=i18n.t(n("runs_dir_help")))
+    p_type_report.add_argument("--config-dir", help=i18n.t(n("config_dir_help")))
+    p_type_report.add_argument(
+        "--format",
+        choices=["markdown", "json"],
+        default="markdown",
+        help=i18n.t(n("format_help")),
+    )
+    p_type_report.add_argument(
+        "--output",
+        help=i18n.t(n("type_report_output_help")),
+    )
 
 def _load_manifest(runs_dir: str, task_id: str):
     """加载指定任务的 manifest"""
@@ -86,7 +104,42 @@ def run_evidence_command(args: argparse.Namespace, i18n: I18n) -> int:
     action = args.evidence_action
     n = lambda k: f"cli.subcommands.evidence.{k}"
 
-    if action == "list":
+    if action == "type-report":
+        from tradingagents.evidence.context.tools import (
+            default_evidence_type_config_dir,
+        )
+        from tradingagents.evidence.indexer import create_indexer
+        from tradingagents.evidence.type_audit import (
+            audit_evidence_type_config,
+            render_evidence_type_audit,
+        )
+
+        run_dir = Path(args.runs_dir) / args.task_id
+        config_dir = (
+            Path(args.config_dir)
+            if args.config_dir
+            else default_evidence_type_config_dir()
+        )
+        indexer = create_indexer(run_dir / "raw", manifest)
+        report = audit_evidence_type_config(indexer, config_dir)
+        output_path = Path(args.output) if args.output else (
+            run_dir / (
+                "evidence_type_config_report.md"
+                if args.format == "markdown"
+                else "evidence_type_config_report.json"
+            )
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        rendered = (
+            render_evidence_type_audit(report, i18n)
+            if args.format == "markdown"
+            else json.dumps(report, ensure_ascii=False, indent=2)
+        )
+        output_path.write_text(rendered, encoding="utf-8")
+        print(i18n.t(n("type_report_saved"), path=output_path))
+        return 0
+
+    elif action == "list":
         rows = []
         for item in manifest.items:
             meta = item.metadata

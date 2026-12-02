@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -19,20 +20,16 @@ from langgraph.prebuilt import ToolNode
 
 from tradingagents.evidence.context import create_evidence_tools
 from tradingagents.report.llm_generator import LLMReportGenerator, ReportSpec
+from tradingagents.prompt.renderer import PromptRenderer
 from tradingagents.utils import set_i18n
 
-
-WRAP_UP = (
-    "现在停止调用工具。仅根据已有工具结果撰写完整的中文 Markdown 投资报告。"
-    "报告需包含执行摘要、技术面、基本面、情绪面、风险提示和结论建议；"
-    "关键事实必须引用已有证据 ID，不得补造数据。若数据不足，明确说明限制。"
-)
 
 DEFAULT_MAX_TOOL_ROUNDS = 2
 DEFAULT_MAX_REPORT_REVISIONS = 1
 DEFAULT_LLM_TIMEOUT_SECONDS = 120
 _CITATION_PATTERN = re.compile(r"\[(ev-[A-Za-z0-9_-]+)\]")
 _HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+logger = logging.getLogger(__name__)
 
 
 class ReportValidationError(RuntimeError):
@@ -56,6 +53,10 @@ class ReportState(TypedDict):
 class SafeToolNode(ToolNode):
     """记录工具执行耗时，并将工具异常作为结果交还给模型。"""
 
+    def __init__(self, *args, verbose: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.verbose = verbose
+
     def _execute_tool_sync(self, tool_request, input_type, config):
         tool_call = getattr(tool_request, "tool_call", {})
         tool_name = getattr(tool_request, "name", None) or tool_call.get(
@@ -65,15 +66,17 @@ class SafeToolNode(ToolNode):
             "id", "unknown"
         )
         started = time.monotonic()
-        print(f"[REPORTER][TOOL] start {tool_name}", flush=True)
+        if self.verbose:
+            logger.info("[REPORTER][TOOL] start %s", tool_name)
         try:
             result = super()._execute_tool_sync(tool_request, input_type, config)
         except Exception as exc:
             error_msg = f"TOOL_ERROR: {type(exc).__name__}: {exc}"
-            print(
-                f"[REPORTER][TOOL] failed {tool_name} "
-                f"after {time.monotonic() - started:.1f}s: {error_msg}",
-                flush=True,
+            logger.warning(
+                "[REPORTER][TOOL] failed %s after %.1fs: %s",
+                tool_name,
+                time.monotonic() - started,
+                error_msg,
             )
             return ToolMessage(
                 content=error_msg,
@@ -81,11 +84,12 @@ class SafeToolNode(ToolNode):
                 name=tool_name,
             )
 
-        print(
-            f"[REPORTER][TOOL] done {tool_name} "
-            f"after {time.monotonic() - started:.1f}s",
-            flush=True,
-        )
+        if self.verbose:
+            logger.info(
+                "[REPORTER][TOOL] done %s after %.1fs",
+                tool_name,
+                time.monotonic() - started,
+            )
         return result
 
 
@@ -101,6 +105,7 @@ class LangGraphReportGenerator:
         self.llm_generator = LLMReportGenerator(
             self.llm_client, self.model_config, self.template_dir
         )
+        self.prompt_renderer = PromptRenderer(Path(self.template_dir))
 
     def generate(
         self,
@@ -117,10 +122,15 @@ class LangGraphReportGenerator:
         ticker = getattr(ctx, "ticker", "UNKNOWN")
         run_dir = Path(getattr(ctx, "run_dir", "."))
         template_dir = self.template_dir
+        reporter_config = reporter_config or {}
+        verbose = reporter_config.get("verbose", False)
+        if not isinstance(verbose, bool):
+            raise ValueError("reporter_config.verbose must be a boolean")
 
         if reporter_config:
             preset = reporter_config.get("preset", preset)
             template_dir = reporter_config.get("template_dir", template_dir)
+        self.prompt_renderer = PromptRenderer(Path(template_dir))
 
         spec_loader = self.llm_generator
         if str(spec_loader.template_dir) != str(Path(template_dir)):
@@ -132,8 +142,9 @@ class LangGraphReportGenerator:
         tools = self._build_tools(ctx, pm_decision)
         llm = self._init_llm()
         llm_with_tools = llm.bind_tools(tools)
+        prompt_context = self._prompt_context(ticker, spec, pm_decision, ctx, lang)
         prompt_template = self._build_prompt_template(
-            ticker, spec, pm_decision, ctx, lang
+            ticker, spec, pm_decision, ctx, lang, prompt_context
         )
 
         result = self._run_graph(
@@ -143,6 +154,16 @@ class LangGraphReportGenerator:
             prompt_template=prompt_template,
             ticker=ticker,
             preset=preset,
+            max_tool_rounds=getattr(
+                spec, "max_tool_rounds", DEFAULT_MAX_TOOL_ROUNDS
+            ),
+            initial_user_prompt=self.prompt_renderer.render_string(
+                self._reporter_prompts(spec)["user"], prompt_context
+            ),
+            forced_final_prompt=self.prompt_renderer.render_string(
+                self._reporter_prompts(spec)["forced_final"], prompt_context
+            ),
+            verbose=verbose,
         )
 
         report = result.get("content", {}).get("report", "")
@@ -153,8 +174,14 @@ class LangGraphReportGenerator:
             report=report,
             llm=llm,
             prompt_template=prompt_template,
-            required_sections=[section.title for section in spec.sections],
+            required_sections=getattr(
+                spec, "required_sections", [section.title for section in spec.sections]
+            ),
             evidence_ids=evidence_ids,
+            max_revisions=getattr(
+                spec, "max_report_revisions", DEFAULT_MAX_REPORT_REVISIONS
+            ),
+            revision_prompt_template=self._reporter_prompts(spec)["revision"],
         )
         result["content"]["report"] = report
         result["metadata"]["model_requests"] += validation["revision_attempts"]
@@ -210,6 +237,53 @@ class LangGraphReportGenerator:
             analyst_outputs=ctx.prior_outputs,
         )
 
+    @staticmethod
+    def _prompt_context(
+        ticker: str,
+        spec: ReportSpec,
+        pm_decision,
+        ctx,
+        lang: str,
+    ) -> dict[str, Any]:
+        pm_fields = getattr(pm_decision, "fields", {}) or {}
+        analyst_roles = sorted(
+            role_id
+            for role_id in getattr(ctx, "prior_outputs", {})
+            if role_id not in {"project_manager", "report_generator"}
+        )
+        return {
+            "ticker": ticker,
+            "output_language": {"zh-CN": "中文", "en-US": "English"}.get(lang, "中文"),
+            "pm_rating": pm_fields.get(
+                "final_rating", pm_fields.get("rating", "HOLD")
+            ),
+            "analyst_roles": ", ".join(analyst_roles) or "通过工具查询",
+            "sections": spec.sections,
+            "required_sections": getattr(
+                spec, "required_sections", [section.title for section in spec.sections]
+            ),
+            "max_tool_rounds": getattr(
+                spec, "max_tool_rounds", DEFAULT_MAX_TOOL_ROUNDS
+            ),
+        }
+
+    def _reporter_prompts(self, spec: ReportSpec) -> dict[str, str]:
+        prompts = getattr(spec, "reporter_prompts", None)
+        if prompts:
+            return prompts
+        default_dir = (
+            Path(__file__).resolve().parents[2]
+            / "templates"
+            / "report"
+            / "us"
+            / "professional"
+        )
+        return LLMReportGenerator(
+            self.llm_client,
+            self.model_config,
+            str(default_dir),
+        ).load_spec("us-professional").reporter_prompts
+
     def _build_prompt_template(
         self,
         ticker: str,
@@ -217,41 +291,22 @@ class LangGraphReportGenerator:
         pm_decision,
         ctx,
         lang: str,
+        prompt_context: dict[str, Any] | None = None,
     ) -> ChatPromptTemplate:
-        """构建简短提示，鼓励合并独立工具调用并尽早综合。"""
-        pm_fields = getattr(pm_decision, "fields", {}) or {}
-        pm_rating = pm_fields.get("final_rating", pm_fields.get("rating", "HOLD"))
-        lang_name = {"zh-CN": "中文", "en-US": "English"}.get(lang, "中文")
-        analyst_roles = sorted(
-            role_id
-            for role_id in getattr(ctx, "prior_outputs", {})
-            if role_id not in {"project_manager", "report_generator"}
+        """Render the configured Jinja2 system prompt into a LangChain template."""
+        context = prompt_context or self._prompt_context(
+            ticker, spec, pm_decision, ctx, lang
         )
-        analyst_list = ", ".join(analyst_roles) or "通过工具查询"
-        section_hints = [
-            f"- {section.title} ({section.id})"
-            for section in spec.sections
-        ]
-        sections_text = "\n".join(section_hints) or "根据数据选择合适章节"
-
-        system_message = f"""你是专业的投资研究报告撰写专家，请用 {lang_name} 为 {ticker} 撰写报告。
-
-PM 评级：{pm_rating}
-已有分析师：{analyst_list}
-
-规则：
-- 只使用工具返回的分析输出和证据；关键事实必须引用证据 ID，如 [ev-0001]。
-- 可用分析师输出已列在上方；不要先调用 list_available_context 或 list_analyst_outputs 做目录发现。
-- 直接在同一轮并行调用 get_analyst_output 和 get_pm_decision；需要核实具体事实时再按需读取证据。
-- 信息足够时立即输出报告，不要重复查询、反复规划或延长分析。
-- 最多进行 {DEFAULT_MAX_TOOL_ROUNDS} 轮工具调用；工具结果有限时说明数据限制。
-- 报告结构可参考：
-{sections_text}
-- 报告必须是完整 Markdown，包含执行摘要、技术面、基本面、情绪面、风险提示和结论建议。"""
+        system_message = self.prompt_renderer.render_string(
+            self._reporter_prompts(spec)["system"], context
+        )
 
         return ChatPromptTemplate.from_messages(
             [
-                ("system", system_message),
+                (
+                    "system",
+                    system_message.replace("{", "{{").replace("}", "}}"),
+                ),
                 MessagesPlaceholder(variable_name="messages"),
             ]
         )
@@ -263,23 +318,29 @@ PM 评级：{pm_rating}
         prompt_template: ChatPromptTemplate,
         required_sections: list[str],
         evidence_ids: set[str],
+        max_revisions: int = DEFAULT_MAX_REPORT_REVISIONS,
+        revision_prompt_template: str | None = None,
     ) -> tuple[str, Dict[str, Any]]:
-        """Check structure/citations and permit at most one corrective rewrite."""
+        """Check report structure/citations and allow bounded corrective rewrites."""
+        if revision_prompt_template is None:
+            revision_prompt_template = self._reporter_prompts(
+                self.llm_generator.load_spec("us-professional")
+            )["revision"]
         errors = self._report_validation_errors(
             report,
             required_sections,
             evidence_ids,
         )
         revision_attempts = 0
-        while errors and revision_attempts < DEFAULT_MAX_REPORT_REVISIONS:
-            formatted_errors = "\n- ".join(errors)
-            correction_prompt = (
-                "请修订下面的 Markdown 报告，只修复列出的问题，并返回完整报告。"
-                "不要调用工具、编造数据或添加不在允许列表中的证据引用；"
-                "无法支持的事实应删去或明确标注数据不足。\n\n"
-                f"校验问题：\n- {formatted_errors}\n\n"
-                f"允许引用的证据 ID：{', '.join(sorted(evidence_ids)) or '无'}\n\n"
-                f"当前报告：\n{report}"
+        while errors and revision_attempts < max_revisions:
+            correction_prompt = self.prompt_renderer.render_string(
+                revision_prompt_template,
+                {
+                    "errors": errors,
+                    "required_sections": required_sections,
+                    "allowed_evidence_ids": sorted(evidence_ids),
+                    "report": report,
+                },
             )
             response = llm.invoke(
                 prompt_template.format_messages(
@@ -308,7 +369,7 @@ PM 评级：{pm_rating}
             "required_sections": required_sections,
             "cited_evidence_ids": sorted(set(_CITATION_PATTERN.findall(report))),
             "revision_attempts": revision_attempts,
-            "max_revision_attempts": DEFAULT_MAX_REPORT_REVISIONS,
+            "max_revision_attempts": max_revisions,
         }
 
     @staticmethod
@@ -344,52 +405,64 @@ PM 评级：{pm_rating}
         prompt_template: ChatPromptTemplate,
         ticker: str,
         preset: str,
+        max_tool_rounds: int | None = None,
+        initial_user_prompt: str = "",
+        forced_final_prompt: str = "",
+        verbose: bool = False,
     ) -> Dict:
         """运行有限轮次的工具图，并用未绑定工具的模型收尾。"""
-        max_tool_rounds = DEFAULT_MAX_TOOL_ROUNDS
-        tool_node = SafeToolNode(tools, handle_tool_errors=False)
+        max_tool_rounds = (
+            DEFAULT_MAX_TOOL_ROUNDS if max_tool_rounds is None else max_tool_rounds
+        )
+        tool_node = SafeToolNode(
+            tools, handle_tool_errors=False, verbose=verbose
+        )
         model_requests = 0
 
         def invoke_model(model, messages, purpose):
             nonlocal model_requests
             model_requests += 1
             started = time.monotonic()
-            print(
-                f"[REPORTER][LLM] request #{model_requests} start "
-                f"({purpose}, tool_rounds={max_tool_rounds})",
-                flush=True,
-            )
+            if verbose:
+                logger.info(
+                    "[REPORTER][LLM] request #%s start (%s, tool_rounds=%s)",
+                    model_requests,
+                    purpose,
+                    max_tool_rounds,
+                )
             try:
                 response = model.invoke(
                     prompt_template.format_messages(messages=messages)
                 )
             except Exception as exc:
-                print(
-                    f"[REPORTER][LLM] request #{model_requests} failed "
-                    f"after {time.monotonic() - started:.1f}s: "
-                    f"{type(exc).__name__}: {exc}",
-                    flush=True,
+                logger.exception(
+                    "[REPORTER][LLM] request #%s failed after %.1fs",
+                    model_requests,
+                    time.monotonic() - started,
                 )
                 raise
-            print(
-                f"[REPORTER][LLM] request #{model_requests} done "
-                f"after {time.monotonic() - started:.1f}s",
-                flush=True,
-            )
+            if verbose:
+                logger.info(
+                    "[REPORTER][LLM] request #%s done after %.1fs",
+                    model_requests,
+                    time.monotonic() - started,
+                )
             return response
 
         def llm_node(state: ReportState) -> Dict:
             tool_rounds = state.get("tool_rounds", 0)
             messages = state["messages"]
             if tool_rounds >= state.get("max_tool_rounds", max_tool_rounds):
-                print(
-                    f"[REPORTER][WRAP_UP] tool round limit reached "
-                    f"({tool_rounds}/{max_tool_rounds}); invoking without tools",
-                    flush=True,
-                )
+                if verbose:
+                    logger.info(
+                        "[REPORTER][WRAP_UP] tool round limit reached (%s/%s); "
+                        "invoking without tools",
+                        tool_rounds,
+                        max_tool_rounds,
+                    )
                 response = invoke_model(
                     llm,
-                    messages + [HumanMessage(content=WRAP_UP)],
+                    messages + [HumanMessage(content=forced_final_prompt)],
                     "forced final synthesis",
                 )
                 if response.tool_calls:
@@ -411,18 +484,20 @@ PM 评级：{pm_rating}
                 llm_with_tools, messages, f"tool round {tool_rounds + 1}"
             )
             if response.tool_calls:
-                print(
-                    f"[REPORTER][TOOLS] model requested "
-                    f"{len(response.tool_calls)} tool(s)",
-                    flush=True,
-                )
-                for tool_call in response.tool_calls:
-                    args = json.dumps(tool_call.get("args", {}), ensure_ascii=False)
-                    print(
-                        f"[REPORTER][TOOLS] {tool_call.get('name', 'unknown')}"
-                        f"({args[:240]})",
-                        flush=True,
+                if verbose:
+                    logger.info(
+                        "[REPORTER][TOOLS] model requested %s tool(s)",
+                        len(response.tool_calls),
                     )
+                    for tool_call in response.tool_calls:
+                        args = json.dumps(
+                            tool_call.get("args", {}), ensure_ascii=False
+                        )
+                        logger.info(
+                            "[REPORTER][TOOLS] %s(%s)",
+                            tool_call.get("name", "unknown"),
+                            args[:240],
+                        )
                 return {
                     "messages": [response],
                     "tool_rounds": tool_rounds + 1,
@@ -449,14 +524,7 @@ PM 评级：{pm_rating}
             return END
 
         initial_state: ReportState = {
-            "messages": [
-                HumanMessage(
-                    content=(
-                        f"请为 {ticker} 生成完整分析报告。先从可用工具获取必要的"
-                        "分析师输出和证据，信息足够后尽快完成。"
-                    )
-                )
-            ],
+            "messages": [HumanMessage(content=initial_user_prompt)],
             "tool_rounds": 0,
             "max_tool_rounds": max_tool_rounds,
             "final_report": None,
@@ -477,11 +545,13 @@ PM 评级：{pm_rating}
             "configurable": {"thread_id": f"report-{time.monotonic_ns()}"},
             "recursion_limit": max_tool_rounds * 2 + 5,
         }
-        print(
-            f"[REPORTER][START] ticker={ticker} preset={preset} "
-            f"max_tool_rounds={max_tool_rounds}",
-            flush=True,
-        )
+        if verbose:
+            logger.info(
+                "[REPORTER][START] ticker=%s preset=%s max_tool_rounds=%s",
+                ticker,
+                preset,
+                max_tool_rounds,
+            )
 
         final_report = None
         final_state = {}
@@ -499,18 +569,21 @@ PM 评级：{pm_rating}
 
         metadata = {
             "tool_rounds": final_state.get("tool_rounds", 0),
+            "max_tool_rounds": max_tool_rounds,
             "model_requests": model_requests,
             "ticker": ticker,
             "preset": preset,
             "was_truncated": final_state.get("was_truncated", False),
         }
-        print(
-            f"[REPORTER][DONE] model_requests={model_requests} "
-            f"tool_rounds={metadata['tool_rounds']} "
-            f"report_chars={len(final_report)} "
-            f"forced_final={metadata['was_truncated']}",
-            flush=True,
-        )
+        if verbose:
+            logger.info(
+                "[REPORTER][DONE] model_requests=%s tool_rounds=%s "
+                "report_chars=%s forced_final=%s",
+                model_requests,
+                metadata["tool_rounds"],
+                len(final_report),
+                metadata["was_truncated"],
+            )
         return {"content": {"report": final_report}, "metadata": metadata}
 
     @staticmethod
@@ -573,7 +646,7 @@ PM 评级：{pm_rating}
             html_file.write_text(html_template, encoding="utf-8")
             generated.append(str(html_file))
         except ImportError as exc:
-            print(f"[REPORTER][WARN] HTML generation skipped: {exc}", flush=True)
+            logger.warning("[REPORTER][WARN] HTML generation skipped: %s", exc)
 
         return generated
 
