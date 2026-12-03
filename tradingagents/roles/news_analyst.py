@@ -1,40 +1,59 @@
+"""基于当前 run 新闻证据执行有界 LangChain 分析的角色。"""
+
 from __future__ import annotations
+
 from typing import Any
-from tradingagents.roles.base import AnalystRole, RoleOutput, RoleBase
-from tradingagents.run.analyst_context import AnalystContext
+
+from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
+from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
 
 
-class NewsAnalyst(RoleBase, AnalystRole):
+class NewsAnalyst(RoleBase, AnalystRole, LangChainAnalystMixin):
     role_id = "news_analyst"
     consumes = {"news_raw", "global_news_raw", "macro_raw"}
     produces = {"news_impact"}
-    template = "analysts/news.j2"
-
-    def prepare_context(self, ctx: AnalystContext) -> dict[str, Any]:
-        items = ctx.evidence.to_prompt_items(self.consumes, include_raw=True)
-        evidence_text = self._format_evidence(items)
-        
-        return {
-            "ticker": ctx.ticker,
-            "evidence": evidence_text,
-            "output_language": ctx.lang,
-        }
+    template = "analysts/news_spec.yaml"
+    verbose = False
 
     def parse_output(self, raw_response: str) -> RoleOutput:
         data = extract_json(raw_response)
-        if data:
-            return RoleOutput(
-                role_id=self.role_id,
-                fields={
-                    "news_impact": data.get("news_impact", "neutral"),
-                    "core_signals": data.get("core_signals", {}),
-                    "data_suggestions": data.get("data_suggestions", []),
-                },
-                narrative=data.get("narrative", ""),
-                cited_evidence=data.get("cited_evidence", []),
-            )
-        return RoleOutput(role_id=self.role_id, narrative=raw_response)
+        if not isinstance(data, dict):
+            raise ValueError("News Analyst response did not contain a valid JSON object")
+
+        news_impact = data.get("news_impact")
+        if not isinstance(news_impact, str) or news_impact not in {"positive", "negative", "neutral"}:
+            raise ValueError("News Analyst news_impact must be positive, negative, or neutral")
+
+        narrative = data.get("narrative")
+        if not isinstance(narrative, str) or not narrative.strip():
+            raise ValueError("News Analyst response is missing a non-empty narrative")
+
+        core_signals = data.get("core_signals")
+        if not isinstance(core_signals, dict):
+            raise ValueError("News Analyst core_signals must be a JSON object")
+
+        cited_evidence = data.get("cited_evidence")
+        if not isinstance(cited_evidence, list) or not all(
+            isinstance(evidence_id, str) for evidence_id in cited_evidence
+        ):
+            raise ValueError("News Analyst cited_evidence must be a list of IDs")
+
+        data_suggestions = data.get("data_suggestions")
+        if not isinstance(data_suggestions, list):
+            raise ValueError("News Analyst data_suggestions must be a list")
+
+        return RoleOutput(
+            role_id=self.role_id,
+            stance=news_impact,
+            fields={
+                "news_impact": news_impact,
+                "core_signals": core_signals,
+                "data_suggestions": data_suggestions,
+            },
+            narrative=narrative,
+            cited_evidence=cited_evidence,
+        )
 
 
 NewsAnalyst = NewsAnalyst

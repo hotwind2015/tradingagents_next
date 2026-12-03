@@ -8,7 +8,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import yaml
 from langchain_core.tools import StructuredTool
@@ -97,6 +97,7 @@ class EvidenceToolContext:
         type_definitions: list[EvidenceTypeDefinition] | None = None,
         pm_decision: Any = None,
         analyst_outputs: dict[str, Any] | None = None,
+        allowed_evidence_types: Iterable[str] | None = None,
     ):
         self.indexer = indexer
         self.run_dir = run_dir
@@ -104,6 +105,20 @@ class EvidenceToolContext:
         self.type_definitions = type_definitions or []
         self.pm_decision = pm_decision
         self.analyst_outputs = analyst_outputs or {}
+        self.allowed_evidence_types = (
+            None
+            if allowed_evidence_types is None
+            else frozenset(allowed_evidence_types)
+        )
+        self._allowed_type_scope = self.allowed_evidence_types
+        if self.allowed_evidence_types is not None:
+            scope = set(self.allowed_evidence_types)
+            for definition in self.type_definitions:
+                if definition.canonical_type in scope or any(
+                    alias.evidence_type in scope for alias in definition.aliases
+                ):
+                    scope.add(definition.canonical_type)
+            self._allowed_type_scope = frozenset(scope)
         self._definitions_by_type = {
             definition.canonical_type: definition
             for definition in self.type_definitions
@@ -155,9 +170,25 @@ class EvidenceToolContext:
             for definition in self.resolve_type_definitions(entry)
         ]
 
+    def _entry_is_allowed(self, entry) -> bool:
+        if self._allowed_type_scope is None:
+            return True
+        if entry.evidence_type in self._allowed_type_scope:
+            return True
+        return bool(
+            self._allowed_type_scope.intersection(self._canonical_types(entry))
+        )
+
+    def _allowed_entries(self) -> list[Any]:
+        return [
+            entry
+            for entry in self.indexer.get_all()
+            if self._entry_is_allowed(entry)
+        ]
+
     def _entries_by_canonical_type(self) -> dict[str, list[Any]]:
         result: dict[str, list[Any]] = defaultdict(list)
-        for entry in self.indexer.get_all():
+        for entry in self._allowed_entries():
             for canonical_type in self._canonical_types(entry):
                 result[canonical_type].append(entry)
         return result
@@ -165,7 +196,7 @@ class EvidenceToolContext:
     def _entries_for_type(self, evidence_type: str) -> list[Any]:
         return [
             entry
-            for entry in self.indexer.get_all()
+            for entry in self._allowed_entries()
             if entry.evidence_type == evidence_type
             or evidence_type in self._canonical_types(entry)
         ]
@@ -259,7 +290,7 @@ class EvidenceToolContext:
         return json.dumps(
             {
                 "run_id": self.run_id,
-                "evidence_count": len(self.indexer.index),
+                "evidence_count": len(self._allowed_entries()),
                 "evidence_types": type_counts,
                 "analyst_roles": sorted(self.analyst_outputs),
                 "pm_decision_available": self.pm_decision is not None,
@@ -294,7 +325,7 @@ class EvidenceToolContext:
         evidence_type: Optional[str] = None,
         provider: Optional[str] = None,
     ) -> str:
-        entries = self.indexer.get_all()
+        entries = self._allowed_entries()
         if evidence_type:
             entries = [
                 entry
@@ -330,6 +361,8 @@ class EvidenceToolContext:
         entry = self.indexer.get(evidence_id)
         if entry is None:
             return None, f"证据 {evidence_id} 不存在"
+        if not self._entry_is_allowed(entry):
+            return None, f"证据 {evidence_id} 不在当前角色允许访问的类型范围内"
         if entry.load_error:
             return None, f"证据 {evidence_id} 无法读取: {entry.load_error}"
 
@@ -414,7 +447,7 @@ class EvidenceToolContext:
         evidence_type: Optional[str] = None,
     ) -> str:
         query_lower = query.casefold()
-        entries = self.indexer.get_all()
+        entries = self._allowed_entries()
         if evidence_type:
             entries = [
                 entry
@@ -557,8 +590,10 @@ def create_evidence_tools(
     pm_decision=None,
     analyst_outputs=None,
     config_dir: str | Path | None = None,
+    allowed_evidence_types: Iterable[str] | None = None,
+    include_analysis_outputs: bool = True,
 ) -> list[StructuredTool]:
-    """创建绑定当前 run 的工具；只读取 manifest/raw 和共享 evidence-type 配置。"""
+    """创建绑定当前 run 的本地工具，可选限制证据类型和分析产物访问。"""
     run_path = Path(run_dir)
     manifest_path = run_path / "evidence_manifest.json"
     if not manifest_path.is_file():
@@ -575,14 +610,15 @@ def create_evidence_tools(
         type_definitions=type_definitions,
         pm_decision=pm_decision,
         analyst_outputs=analyst_outputs,
+        allowed_evidence_types=allowed_evidence_types,
     )
     catalog = context._catalog()
 
-    return [
+    tools = [
         StructuredTool.from_function(
             func=context.list_available_context,
             name="list_available_context",
-            description="Summarize this run's available local evidence and analyst outputs.",
+            description="Summarize the local evidence and analysis context available to this role.",
         ),
         StructuredTool.from_function(
             func=context.list_evidence_types,
@@ -639,23 +675,29 @@ def create_evidence_tools(
             ),
             args_schema=GetEvidenceSchemaInput,
         ),
-        StructuredTool.from_function(
-            func=context.list_analyst_outputs,
-            name="list_analyst_outputs",
-            description="List summaries of analyst outputs already saved in this run.",
-        ),
-        StructuredTool.from_function(
-            func=context.get_analyst_output,
-            name="get_analyst_output",
-            description="Read one analyst output already available in the current run.",
-            args_schema=GetAnalystOutputInput,
-        ),
-        StructuredTool.from_function(
-            func=context.get_pm_decision,
-            name="get_pm_decision",
-            description="Read the PM decision already available in the current run.",
-        ),
     ]
+    if include_analysis_outputs:
+        tools.extend(
+            [
+                StructuredTool.from_function(
+                    func=context.list_analyst_outputs,
+                    name="list_analyst_outputs",
+                    description="List summaries of analyst outputs already saved in this run.",
+                ),
+                StructuredTool.from_function(
+                    func=context.get_analyst_output,
+                    name="get_analyst_output",
+                    description="Read one analyst output already available in the current run.",
+                    args_schema=GetAnalystOutputInput,
+                ),
+                StructuredTool.from_function(
+                    func=context.get_pm_decision,
+                    name="get_pm_decision",
+                    description="Read the PM decision already available in the current run.",
+                ),
+            ]
+        )
+    return tools
 
 
 def default_evidence_type_config_dir() -> Path:

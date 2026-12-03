@@ -90,3 +90,29 @@ class RateLimitedChatOpenAI(ChatOpenAI):
                 await asyncio.sleep(wait_time)
 
         raise RuntimeError("Async LLM retry loop exited unexpectedly")
+
+
+def create_rate_limited_chat_openai(
+    model_config: dict[str, Any] | None = None,
+    *,
+    default_max_tokens: int = 1500,
+    default_timeout: int = 120,
+) -> RateLimitedChatOpenAI:
+    """Create the shared LangChain client using the configured provider settings."""
+    from tradingagents.config.settings import get_env_settings
+
+    env = get_env_settings()
+    config = model_config or {}
+    api_key = env.llm_api_key.get_secret_value() if env.llm_api_key else None
+    return RateLimitedChatOpenAI(
+        base_url=env.llm_base_url,
+        api_key=api_key,
+        model=config.get("model") or env.llm_model,
+        temperature=config.get("temperature", 0.2),
+        max_tokens=config.get("max_tokens", default_max_tokens),
+        timeout=config.get("timeout", default_timeout),
+        max_retries=0,
+        rate_limit_rpm=config.get("rpm", 30),
+        rate_limit_retries=config.get("max_retries", 5),
+        rate_limit_retry_delay=config.get("retry_delay", 30),
+    )

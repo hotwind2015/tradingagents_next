@@ -367,6 +367,7 @@ evidence_types:
 - 使用 `tradingagents evidence type-report --task-id <run_id>` 检查当前 run 的类型配置覆盖情况。报告可列出未映射的 source type、provider/method 选择器缺项、映射冲突和观察到的实际字段，并给出候选草稿；它不得自动写入或覆盖 `config/evidence_types/`。报告中的 provider 字段不能直接视为跨来源共享语义。
 - 工具返回当前证据实际可确认的 `params`、`metadata`、日期范围、频率、单位和记录数；无法确认的值应标记为未知，不得从 provider 名称或配置提示推断。
 - JSON 中嵌入 CSV 的 payload 必须显式报告 CSV 列，并通过字段工具按列提取；不得把 CSV 列误报为 JSON 顶层字段。大数据返回应有行数上限并报告是否截断。
+- Analyst 构造证据工具时应传入该角色的 `consumes` 作为 `allowed_evidence_types`，并默认关闭 `include_analysis_outputs`；证据类型范围必须由工具运行时对列表、搜索、schema 和 raw 提取一并执行，不能只依赖提示词约束。Reporter 等确需跨角色读取的场景保留显式宽范围配置。
 - DataRouter 只接受 provider 声明 `provides` 的请求类型，并校验返回的 `RawEvidence.evidence_type` 与请求一致；写入 manifest 时保留 provider 返回的 `params`。
 
 ## 11. PM / Team 调度边界
@@ -380,12 +381,16 @@ evidence_types:
 - 标准 Reporter 在写盘前校验证据引用 ID 和非空产物；仅当 `reporter.required_sections` 配置为非空列表时才校验固定 Markdown 章节标题。只允许一次基于校验问题的修订，仍不合格时必须显式终止；修订次数和校验结果写入报告元数据，不进行无界自我反思或默认增加独立审核模型调用。
 - Reporter preset 的 `report_spec.yaml` 是该 preset 的配置入口，集中定义 Jinja2 system/user/forced-final/revision 提示词、有界工具轮次/修订次数及可选的 `required_sections`；未配置固定章节时由模型根据资料组织结构，提示词仍应要求覆盖适用的分析维度并明确披露缺失数据。先用 Jinja2 渲染，再交给 LangChain `ChatPromptTemplate`，不得在 Python 中维护平行的提示词正文。修订次数最多为 1。
 - Reporter 详细执行日志由 `roles.report_generator.args.verbose` 控制，默认 `false`；启用后记录模型请求、工具调用和耗时。警告与错误不受此开关影响，始终写入 run 日志；不要用全局 LangChain debug 或 `print()` 输出运行诊断。
+- Market Analyst 的详细执行日志由 `roles.market_analyst.args.verbose` 控制，默认 `false`；启用后记录模型请求、工具名/参数和耗时。警告与错误始终记录，不受 verbose 开关影响。
 - PM 决策与 Reporter 通过校验的引用都要写入 manifest 的 citations；先按 evidence ID 校验，再按 `(evidence_id, section)` 去重。
 
 ## 12. RoleRunner / RoleOutput 合同
 
 - 角色统一通过同步 `analyze(AnalystContext) -> RoleOutput` 执行。分析师可在此方法内部使用 LangChain 或同步 LangGraph 子流程；Team/RoleRunner 只负责传入上下文并缓存标准输出，不依赖子流程节点。异步 `ainvoke` 暂不属于现有合同。
-- 当前仅标准 Reporter 使用 preset `report_spec.yaml` 拆分配置 system/user 等消息并通过 LangChain `ChatPromptTemplate` 构造提示；Analyst 和 PM 仍使用现有 Jinja2 `.j2` 提示词路径。不要假设三类角色已完成统一迁移；后续迁移应作为独立改动验证并同步更新本规范。
+- Reporter 与 `market_analyst` 使用 YAML/Jinja2 模板拆分 system/user 消息，再通过 LangChain `ChatPromptTemplate` 构造消息；Market Analyst 的参考配置为 `templates/analysts/market_spec.yaml`。它用同步、有界的工具调用循环按需读取当前 run 的市场证据，不使用 LangGraph，也不在分析时调用 Provider。其他 Analyst 和 PM 仍可能使用旧 `.j2`/单次客户端路径；不要假设全角色迁移已完成。
+- 单阶段 Analyst 不因采用 LangChain 就额外引入 LangGraph；仅当角色确有多步分支/辩论流程时才实现内部同步图。工具轮次必须由提示配置或代码明确设上限；耗尽后执行无工具的最终综合，工具错误应记录并明确反馈，未知工具/越界证据访问必须失败或返回明确错误。
+- 若 Analyst 的最终结构化输出无法解析，最多执行一次 YAML/Jinja 配置的无工具格式修复；仍不符合合同必须显式失败，不得用空字段或默认结论伪装成功。
+- Analyst 的 YAML/Jinja 模板应同时作为 RoleRunner 校验和持久化的 `role.template`，`analyze()` 使用同一份渲染配置生成实际消息；不得在 Python 中维护另一套提示正文。配置至少拆分 system/user，并对工具轮次等运行边界进行校验。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
 - PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。
 - 缓存仍按同一 `run_id` 和 `role_id` 复用，不做配置差异检查或自动失效；Reporter 输出独立于 PM 决策保存，便于 resume 时只重试未完成步骤。
@@ -393,6 +398,7 @@ evidence_types:
 ## 13. LLM 限流与重试
 
 - `OpenAICompatibleClient` 和 LangChain 的 `RateLimitedChatOpenAI` 必须共享 `tradingagents.llm.rate_limiter` 中的进程内 limiter；新增 LLM 调用入口不得绕过该 limiter。
+- 新 LangChain 角色应复用 `create_rate_limited_chat_openai()` 工厂和当前 shared client 的 timeout 设置；不要直接构造 `ChatOpenAI` 或关闭共享 limiter。
 - 同步/异步调用均在每次尝试前获取 limiter；429、502、503、504 使用有界指数退避，SDK 自身重试关闭，避免与应用层重试叠加。
 - 进程内 RPM 只能控制本进程发出的请求，无法统计其他进程或共用 API key 的调用，也不能绕过服务端 token/quota 限制；收到 429 时仍须保留明确错误和有限重试。
 

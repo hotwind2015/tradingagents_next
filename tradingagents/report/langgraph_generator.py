@@ -209,23 +209,14 @@ class LangGraphReportGenerator:
 
     def _init_llm(self):
         """创建共享限流、显式超时与有界重试的 LangChain 客户端。"""
-        from tradingagents.llm.langchain_client import RateLimitedChatOpenAI
-        from tradingagents.config.settings import get_env_settings
+        from tradingagents.llm.langchain_client import (
+            create_rate_limited_chat_openai,
+        )
 
-        env = get_env_settings()
-        config = self.model_config or {}
-        api_key = env.llm_api_key.get_secret_value() if env.llm_api_key else None
-        return RateLimitedChatOpenAI(
-            base_url=env.llm_base_url,
-            api_key=api_key,
-            model=config.get("model") or env.llm_model,
-            temperature=config.get("temperature", 0.2),
-            max_tokens=config.get("max_tokens", 4000),
-            timeout=config.get("timeout", DEFAULT_LLM_TIMEOUT_SECONDS),
-            max_retries=0,
-            rate_limit_rpm=config.get("rpm", 30),
-            rate_limit_retries=config.get("max_retries", 5),
-            rate_limit_retry_delay=config.get("retry_delay", 30),
+        return create_rate_limited_chat_openai(
+            self.model_config or {},
+            default_max_tokens=4000,
+            default_timeout=DEFAULT_LLM_TIMEOUT_SECONDS,
         )
 
     def _build_tools(self, ctx, pm_decision) -> List[BaseTool]:
