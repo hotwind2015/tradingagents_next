@@ -16,6 +16,10 @@ class FundamentalsAnalyst(RoleBase, AnalystRole, LangChainAnalystMixin):
     template = "analysts/fundamentals_spec.yaml"
     verbose = False
 
+    # Use LangChainAnalystMixin's analyze and prepare_context (MRO puts RoleBase first)
+    analyze = LangChainAnalystMixin.analyze
+    prepare_context = LangChainAnalystMixin.prepare_context
+
     def parse_output(self, raw_response: str) -> RoleOutput:
         data = extract_json(raw_response)
         if not isinstance(data, dict):

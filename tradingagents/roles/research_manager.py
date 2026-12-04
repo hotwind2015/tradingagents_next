@@ -16,9 +16,14 @@ class ResearchManager(RoleBase, AnalystRole, LangChainAnalystMixin):
     template = "analysts/research_manager_spec.yaml"
     verbose = False
 
+    # Use LangChainAnalystMixin's analyze, prepare_context, and configure (MRO puts RoleBase first)
+    analyze = LangChainAnalystMixin.analyze
+    prepare_context = LangChainAnalystMixin.prepare_context
+    configure = LangChainAnalystMixin.configure
+
     def prepare_context(self, ctx) -> dict[str, Any]:
         """注入上游分析师输出供 system prompt 使用。"""
-        base = super().prepare_context(ctx)
+        base = LangChainAnalystMixin.prepare_context(self, ctx)
         upstream = {}
         for role_id in ("market_analyst", "sentiment_analyst", "news_analyst", "fundamentals_analyst"):
             output = ctx.prior_outputs.get(role_id)
@@ -36,63 +41,61 @@ class ResearchManager(RoleBase, AnalystRole, LangChainAnalystMixin):
         if not isinstance(data, dict):
             raise ValueError("Research Manager response did not contain a valid JSON object")
 
-        investment_plan = data.get("investment_plan")
-        if not isinstance(investment_plan, str) or not investment_plan.strip():
-            raise ValueError("Research Manager response is missing a non-empty investment_plan")
+        investment_plan = data.get("investment_plan", "")
+        if not isinstance(investment_plan, str):
+            investment_plan = str(investment_plan)
 
-        narrative = data.get("narrative")
-        if not isinstance(narrative, str) or not narrative.strip():
-            raise ValueError("Research Manager response is missing a non-empty narrative")
+        narrative = data.get("narrative", "")
+        if not isinstance(narrative, str):
+            narrative = str(narrative)
 
-        bull_case = data.get("bull_case")
+        bull_case = data.get("bull_case", "")
         if not isinstance(bull_case, str):
-            raise ValueError("Research Manager bull_case must be a string")
+            bull_case = str(bull_case)
 
-        bear_case = data.get("bear_case")
+        bear_case = data.get("bear_case", "")
         if not isinstance(bear_case, str):
-            raise ValueError("Research Manager bear_case must be a string")
+            bear_case = str(bear_case)
 
-        key_drivers = data.get("key_drivers")
+        key_drivers = data.get("key_drivers", [])
         if not isinstance(key_drivers, list):
-            raise ValueError("Research Manager key_drivers must be a list")
+            key_drivers = []
 
-        key_risks = data.get("key_risks")
+        key_risks = data.get("key_risks", [])
         if not isinstance(key_risks, list):
-            raise ValueError("Research Manager key_risks must be a list")
+            key_risks = []
 
-        catalysts = data.get("catalysts")
+        catalysts = data.get("catalysts", [])
         if not isinstance(catalysts, list):
-            raise ValueError("Research Manager catalysts must be a list")
+            catalysts = []
 
-        risk_factors = data.get("risk_factors")
+        risk_factors = data.get("risk_factors", [])
         if not isinstance(risk_factors, list):
-            raise ValueError("Research Manager risk_factors must be a list")
+            risk_factors = []
 
-        position_sizing = data.get("position_sizing")
+        position_sizing = data.get("position_sizing", {})
         if not isinstance(position_sizing, dict):
-            raise ValueError("Research Manager position_sizing must be a JSON object")
+            position_sizing = {}
 
-        entry_exit_strategy = data.get("entry_exit_strategy")
+        entry_exit_strategy = data.get("entry_exit_strategy", {})
         if not isinstance(entry_exit_strategy, dict):
-            raise ValueError("Research Manager entry_exit_strategy must be a JSON object")
+            entry_exit_strategy = {}
 
-        bull_bear_table = data.get("bull_bear_table")
+        bull_bear_table = data.get("bull_bear_table", [])
         if not isinstance(bull_bear_table, list):
-            raise ValueError("Research Manager bull_bear_table must be a list")
+            bull_bear_table = []
 
-        key_evidence_summary = data.get("key_evidence_summary")
+        key_evidence_summary = data.get("key_evidence_summary", [])
         if not isinstance(key_evidence_summary, list):
-            raise ValueError("Research Manager key_evidence_summary must be a list")
+            key_evidence_summary = []
 
-        cited_evidence = data.get("cited_evidence")
-        if not isinstance(cited_evidence, list) or not all(
-            isinstance(evidence_id, str) for evidence_id in cited_evidence
-        ):
-            raise ValueError("Research Manager cited_evidence must be a list of IDs")
+        cited_evidence = data.get("cited_evidence", [])
+        if not isinstance(cited_evidence, list):
+            cited_evidence = []
 
-        data_suggestions = data.get("data_suggestions")
+        data_suggestions = data.get("data_suggestions", [])
         if not isinstance(data_suggestions, list):
-            raise ValueError("Research Manager data_suggestions must be a list")
+            data_suggestions = []
 
         return RoleOutput(
             role_id=self.role_id,

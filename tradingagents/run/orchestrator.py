@@ -13,6 +13,7 @@ from tradingagents.config.snapshot import write_snapshot
 from tradingagents.evidence.store import EvidenceStore
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.llm import OpenAICompatibleClient
+from tradingagents.llm.langchain_client import create_rate_limited_chat_openai
 from tradingagents.logging import setup_logging
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
 from tradingagents.models.evidence import Citation, EvidenceManifest
@@ -294,6 +295,14 @@ class Orchestrator:
                 i18n.t("run.llm_provider_not_found", provider_id=llm_provider_id)
             )
             raise
+
+        # 创建共享的 LangChain ChatOpenAI（供 LangChain 分析师使用），复用全局限流器
+        langchain_llm = create_rate_limited_chat_openai(
+            model_config=self.recipe.models.deep,  # 使用 deep tier 作为默认配置
+            default_max_tokens=self.recipe.models.deep.get("max_tokens", 8000),
+            default_timeout=llm.request_timeout if hasattr(llm, "request_timeout") else 300,
+        )
+        logger.info("Shared RateLimitedChatOpenAI created for LangChain analysts")
         # =====================
         # === 解析 Team 实际配置 ===
         actual_analysts = []
@@ -369,7 +378,7 @@ class Orchestrator:
             lang=final_lang,
             recipe=self.recipe,
             evidence=evidence_view,
-            shared_state={},  # 可预置：如共享 HTTP 客户端、缓存等
+            shared_state={"langchain_llm": langchain_llm},  # 共享 LangChain LLM 实例
         )
 
         role_runner = RoleRunner(

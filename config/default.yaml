@@ -153,8 +153,8 @@ data:
 
 models:
   provider: openai
-  quick: {temperature: 0.1}
-  deep: {temperature: 0.2}
+  quick: {temperature: 0.1, max_tokens: 2000}
+  deep: {temperature: 0.2, max_tokens: 8000}
   provider_args:
     openai:
       request_timeout: 300

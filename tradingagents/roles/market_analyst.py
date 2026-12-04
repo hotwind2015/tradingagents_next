@@ -29,6 +29,8 @@ class MarketAnalyst(RoleBase, AnalystRole):
 
     def configure(self, args: dict[str, Any]) -> None:
         verbose = args.get("verbose", False)
+        if isinstance(verbose, str):
+            verbose = verbose.lower() in ("true", "1", "yes", "on")
         if not isinstance(verbose, bool):
             raise ValueError("market_analyst.args.verbose must be a boolean")
         self.verbose = verbose

@@ -128,6 +128,7 @@ class RoleRunner:
             role_cls = self.plugin_manager.get("role", role_spec.role_id)
             role = role_cls()
             if hasattr(role, "configure"):
+                print(f"DEBUG: Configuring {role_spec.role_id} with args: {role_spec.args}")
                 role.configure(role_spec.args)
             self._role_instances[role_spec.role_id] = role
         return role

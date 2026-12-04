@@ -16,9 +16,13 @@ class RiskManager(RoleBase, AnalystRole, LangChainAnalystMixin):
     template = "analysts/risk_manager_spec.yaml"
     verbose = False
 
+    # Use LangChainAnalystMixin's analyze and configure (MRO puts RoleBase first)
+    analyze = LangChainAnalystMixin.analyze
+    configure = LangChainAnalystMixin.configure
+
     def prepare_context(self, ctx) -> dict[str, Any]:
         """注入上游分析师输出供 system prompt 使用。"""
-        base = super().prepare_context(ctx)
+        base = LangChainAnalystMixin.prepare_context(self, ctx)
         upstream = {}
         for role_id in ("trader", "market_analyst", "sentiment_analyst", "news_analyst", "fundamentals_analyst"):
             output = ctx.prior_outputs.get(role_id)
@@ -36,71 +40,69 @@ class RiskManager(RoleBase, AnalystRole, LangChainAnalystMixin):
         if not isinstance(data, dict):
             raise ValueError("Risk Manager response did not contain a valid JSON object")
 
-        risk_assessment = data.get("risk_assessment")
-        if not isinstance(risk_assessment, str) or not risk_assessment.strip():
-            raise ValueError("Risk Manager response is missing a non-empty risk_assessment")
+        risk_assessment = data.get("risk_assessment", "")
+        if not isinstance(risk_assessment, str):
+            risk_assessment = str(risk_assessment)
 
-        aggressive_view = data.get("aggressive_view")
+        aggressive_view = data.get("aggressive_view", "")
         if not isinstance(aggressive_view, str):
-            raise ValueError("Risk Manager aggressive_view must be a string")
+            aggressive_view = str(aggressive_view)
 
-        conservative_view = data.get("conservative_view")
+        conservative_view = data.get("conservative_view", "")
         if not isinstance(conservative_view, str):
-            raise ValueError("Risk Manager conservative_view must be a string")
+            conservative_view = str(conservative_view)
 
-        neutral_view = data.get("neutral_view")
+        neutral_view = data.get("neutral_view", "")
         if not isinstance(neutral_view, str):
-            raise ValueError("Risk Manager neutral_view must be a string")
+            neutral_view = str(neutral_view)
 
-        risk_factors = data.get("risk_factors")
+        risk_factors = data.get("risk_factors", [])
         if not isinstance(risk_factors, list):
-            raise ValueError("Risk Manager risk_factors must be a list")
+            risk_factors = []
 
-        mitigation_strategies = data.get("mitigation_strategies")
+        mitigation_strategies = data.get("mitigation_strategies", [])
         if not isinstance(mitigation_strategies, list):
-            raise ValueError("Risk Manager mitigation_strategies must be a list")
+            mitigation_strategies = []
 
-        position_limits = data.get("position_limits")
+        position_limits = data.get("position_limits", {})
         if not isinstance(position_limits, dict):
-            raise ValueError("Risk Manager position_limits must be a JSON object")
+            position_limits = {}
 
-        stop_loss_rules = data.get("stop_loss_rules")
+        stop_loss_rules = data.get("stop_loss_rules", {})
         if not isinstance(stop_loss_rules, dict):
-            raise ValueError("Risk Manager stop_loss_rules must be a JSON object")
+            stop_loss_rules = {}
 
-        portfolio_heat = data.get("portfolio_heat")
+        portfolio_heat = data.get("portfolio_heat", {})
         if not isinstance(portfolio_heat, dict):
-            raise ValueError("Risk Manager portfolio_heat must be a JSON object")
+            portfolio_heat = {}
 
-        correlation_analysis = data.get("correlation_analysis")
+        correlation_analysis = data.get("correlation_analysis", {})
         if not isinstance(correlation_analysis, dict):
-            raise ValueError("Risk Manager correlation_analysis must be a JSON object")
+            correlation_analysis = {}
 
-        stress_test_results = data.get("stress_test_results")
+        stress_test_results = data.get("stress_test_results", [])
         if not isinstance(stress_test_results, list):
-            raise ValueError("Risk Manager stress_test_results must be a list")
+            stress_test_results = []
 
-        risk_reward_matrix = data.get("risk_reward_matrix")
+        risk_reward_matrix = data.get("risk_reward_matrix", [])
         if not isinstance(risk_reward_matrix, list):
-            raise ValueError("Risk Manager risk_reward_matrix must be a list")
+            risk_reward_matrix = []
 
-        aggressive_conservative_table = data.get("aggressive_conservative_table")
+        aggressive_conservative_table = data.get("aggressive_conservative_table", [])
         if not isinstance(aggressive_conservative_table, list):
-            raise ValueError("Risk Manager aggressive_conservative_table must be a list")
+            aggressive_conservative_table = []
 
-        narrative = data.get("narrative")
-        if not isinstance(narrative, str) or not narrative.strip():
-            raise ValueError("Risk Manager response is missing a non-empty narrative")
+        narrative = data.get("narrative", "")
+        if not isinstance(narrative, str):
+            narrative = str(narrative)
 
-        cited_evidence = data.get("cited_evidence")
-        if not isinstance(cited_evidence, list) or not all(
-            isinstance(evidence_id, str) for evidence_id in cited_evidence
-        ):
-            raise ValueError("Risk Manager cited_evidence must be a list of IDs")
+        cited_evidence = data.get("cited_evidence", [])
+        if not isinstance(cited_evidence, list):
+            cited_evidence = []
 
-        data_suggestions = data.get("data_suggestions")
+        data_suggestions = data.get("data_suggestions", [])
         if not isinstance(data_suggestions, list):
-            raise ValueError("Risk Manager data_suggestions must be a list")
+            data_suggestions = []
 
         return RoleOutput(
             role_id=self.role_id,

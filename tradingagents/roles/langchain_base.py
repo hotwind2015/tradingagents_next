@@ -25,6 +25,8 @@ class LangChainAnalystMixin:
 
     def configure(self, args: dict[str, Any]) -> None:
         verbose = args.get("verbose", False)
+        if isinstance(verbose, str):
+            verbose = verbose.lower() in ("true", "1", "yes", "on")
         if not isinstance(verbose, bool):
             raise ValueError(f"{self.role_id}.args.verbose must be a boolean")
         self.verbose = verbose
@@ -103,20 +105,25 @@ class LangChainAnalystMixin:
             include_analysis_outputs=False,
         )
 
-        model_config = dict(ctx.model_config)
-        if "timeout" not in model_config:
-            shared_client_timeout = getattr(
-                ctx.shared_state.get("llm_client"),
-                "request_timeout",
-                None,
+        # Use shared langchain_llm from shared_state if available (to share rate limiter)
+        shared_llm = ctx.shared_state.get("langchain_llm")
+        if shared_llm is not None:
+            llm = shared_llm
+        else:
+            model_config = dict(ctx.model_config)
+            if "timeout" not in model_config:
+                shared_client_timeout = getattr(
+                    ctx.shared_state.get("llm_client"),
+                    "request_timeout",
+                    None,
+                )
+                if shared_client_timeout is not None:
+                    model_config["timeout"] = shared_client_timeout
+            llm = create_rate_limited_chat_openai(
+                model_config,
+                default_max_tokens=3000,
+                default_timeout=120,
             )
-            if shared_client_timeout is not None:
-                model_config["timeout"] = shared_client_timeout
-        llm = create_rate_limited_chat_openai(
-            model_config,
-            default_max_tokens=3000,
-            default_timeout=120,
-        )
 
         response_text = self._invoke_with_tools(
             llm=llm,
@@ -361,6 +368,7 @@ class LangChainAnalystMixin:
     def parse_output(self, raw_response: str) -> RoleOutput:
         raise NotImplementedError("Subclass must implement parse_output")
 
+
 def _escape_langchain_template(text: str) -> str:
     return text.replace("{", "{{").replace("}", "}}")
 
@@ -404,5 +412,3 @@ def _messages_without_tool_calls(messages: list[Any]) -> list[Any]:
         else:
             plain_messages.append(message)
     return plain_messages
-
-
