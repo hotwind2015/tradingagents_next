@@ -29,7 +29,7 @@ class RoleBase:
         默认分析流程：prepare_context -> render -> llm -> parse_output
         
         子类可重写此方法实现完全自定义的分析逻辑（如使用 LangChain、多轮对话、工具调用等）。
-        编排器仅负责调用此方法，不关心内部实现细节。
+        RoleRunner 仅负责调用此方法，不关心内部实现细节。
         """
         # 1. 构建提示词上下文
         prompt_ctx = self.prepare_context(ctx)
@@ -42,7 +42,7 @@ class RoleBase:
         if not renderer or not llm:
             raise RuntimeError(
                 "Missing 'prompt_renderer' or 'llm_client' in AnalystContext.shared_state. "
-                "Orchestrator must inject these before calling analyze()."
+                "RoleRunner must inject these before calling analyze()."
             )
         
         # 3. 渲染模板

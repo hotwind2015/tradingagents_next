@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class RoleSpec(BaseModel):
@@ -21,6 +21,7 @@ class TeamSpec(BaseModel):
     # 这里只放角色在 roles 库里的 ID
     analysts: list[str] = Field(default_factory=list)
     project_manager: str
+    report_generator: list[str] = Field(default_factory=list)  # 可选：报告生成器角色
 
 
 class DataSpec(BaseModel):
@@ -29,10 +30,44 @@ class DataSpec(BaseModel):
     provider_args: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
+class ModelTierConfig(BaseModel):
+    """单个模型档位（quick/deep）的运行时配置。
+
+    只负责声明配置结构；环境变量、provider 默认值和最终优先级由
+    ``tradingagents.llm.config.resolve_llm_config`` 统一解析。
+    """
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    provider: str | None = None
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+    api_key_env: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
+    timeout: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("timeout", "request_timeout"),
+    )
+    rpm: int | None = None
+    max_retries: int | None = None
+    retry_delay: float | None = None
+
+    def as_runtime_dict(self) -> dict[str, Any]:
+        """返回给旧调用方使用的扁平运行时参数。"""
+        data = self.model_dump(exclude_none=True)
+        data.update(self.model_extra or {})
+        return data
+
+
 class ModelRouting(BaseModel):
     provider: str = "openai"
-    quick: dict[str, Any] = Field(default_factory=dict)
-    deep: dict[str, Any] = Field(default_factory=dict)
+    base_url: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+    api_key_env: str | None = None
+    quick: ModelTierConfig = Field(default_factory=ModelTierConfig)
+    deep: ModelTierConfig = Field(default_factory=ModelTierConfig)
     provider_args: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 

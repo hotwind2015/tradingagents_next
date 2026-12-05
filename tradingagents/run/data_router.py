@@ -30,11 +30,29 @@ class DataRouter:
                 # 透传 provider_args 给 provider 实例化
                 args = self.provider_args.get(provider_id, {})
                 provider = provider_obj(**args) if args else (provider_obj() if isinstance(provider_obj, type) else provider_obj)
+
+                provided_types = getattr(provider, "provides", None)
+                if not provided_types or ev_type not in provided_types:
+                    raise ValueError(
+                        f"Provider {provider_id} does not declare support for {ev_type}"
+                    )
                 
                 req = DataRequest(evidence_type=ev_type, ticker=ticker, as_of=datetime.now().date())
                 raw_evs = provider.fetch(req)
                 
                 if raw_evs:
+                    for raw_ev in raw_evs:
+                        if raw_ev.evidence_type != ev_type:
+                            raise ValueError(
+                                f"Provider {provider_id} returned {raw_ev.evidence_type} "
+                                f"for requested evidence type {ev_type}"
+                            )
+                        if raw_ev.evidence_type not in provided_types:
+                            raise ValueError(
+                                f"Provider {provider_id} returned undeclared evidence type "
+                                f"{raw_ev.evidence_type}"
+                            )
+
                     for raw_ev in raw_evs:
                         # 组装元数据
                         metadata = EvidenceMetadata(
@@ -54,6 +72,7 @@ class DataRouter:
                             evidence_type=raw_ev.evidence_type,
                             provider=raw_ev.provider,
                             method=raw_ev.method,
+                            params=dict(raw_ev.params),
                             summary=raw_ev.summary,
                             raw_ref=f"raw/ev-{len(self.store.manifest.items)+1:04d}.json",
                             fetched_at=datetime.now(timezone.utc),

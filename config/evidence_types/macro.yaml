@@ -1,0 +1,15 @@
+evidence_types:
+  macro_raw:
+    description: Macroeconomic observations and indicators from configured providers.
+
+  macro_raw_fred:
+    description: Macroeconomic observations specifically sourced from FRED.
+    aliases:
+      - evidence_type: macro_raw
+        provider_id: fred_macro
+    fields:
+      fed_funds_rate: Federal funds rate when supplied.
+      yield_curve: Yield-curve measure when supplied.
+      vix: VIX observation when supplied.
+      dollar_index: Dollar-index observation when supplied.
+      yield_10y: Ten-year Treasury yield when supplied.

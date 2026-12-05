@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 class NodeIR(BaseModel):
     id: str
-    kind: Literal["analyst", "project_manager", "join"]
+    kind: Literal["analyst", "project_manager", "report_generator", "join"]
     role_ref: str | None = None
 
 

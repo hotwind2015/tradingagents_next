@@ -12,7 +12,7 @@ The project supports three plugin types. The configuration concept `dataprovider
 | --- | --- | --- | --- |
 | Analyst role or project manager | `role` | `role_id` | `prepare_context()`, `parse_output()` |
 | Evidence data provider (`DataProvider`) | `provider` | `provider_id` | `fetch(DataRequest)` |
-| Large language model | `llm` | `llm_id` | `invoke(prompt, model_config)` |
+| Large language model | `llm` | `llm_id` | `get_chat_model()` |
 
 At runtime, pass one or more plugin directories with `--plugin-dir`. Python files are scanned recursively. Plugin classes must be constructible without arguments and declare the appropriate `plugin_type` and ID. A custom plugin overrides an already registered plugin of the same type and ID.
 
@@ -74,31 +74,42 @@ class MockProvider(DataProvider):
 
 ## 4. LLM Provider Example
 
-An LLM plugin receives a prompt and model configuration and returns a string. A common pattern is to return JSON and have the role's `parse_output()` convert it into a `RoleOutput`.
+An LLM plugin must implement `get_chat_model()` and return a LangChain `BaseChatModel`. The framework selects the `quick` or `deep` client from the role's `model_tier` and injects the same model into analysis, PM, and reporting. `BaseLLMClient` provides a compatibility `invoke()` implementation, so plugins do not need to write one.
 
 ```python
 import json
-from typing import Any
 
-from tradingagents.llm.base import LLMClient
+from tradingagents.llm.base import BaseLLMClient
+from tradingagents.llm.mock_client import MockChatModel
 
 
-class MockLLM(LLMClient):
+class MockLLM(BaseLLMClient):
     plugin_type = "llm"
     llm_id = "mock"
 
-    def invoke(self, prompt: str, model_config: dict[str, Any]) -> str:
-        return json.dumps(
-            {
-                "fundamental_score": 0.8,
-                "narrative": "This is a mock analysis; no real model is called.",
-                "cited_evidence": [],
-            },
-            ensure_ascii=False,
+    def get_chat_model(self):
+        return MockChatModel(
+            responses=[
+                json.dumps(
+                    {
+                        "fundamental_score": 0.8,
+                        "narrative": "This is a mock analysis; no real model is called.",
+                        "cited_evidence": [],
+                    },
+                    ensure_ascii=False,
+                )
+            ]
         )
 ```
 
-This Mock implementation is useful for testing the workflow and plugin wiring, but it does not analyze the input prompt.
+Plugin constructors receive `provider`, `model`, `base_url`, `api_key`, `temperature`, `max_tokens`, `timeout`, `rpm`, and any extra keys from `models.provider_args`. Legacy plugins that only implement `invoke()` now receive an explicit migration error instead of failing mysteriously at runtime.
+
+Built-in providers include the OpenAI-compatible family (`openai`, `deepseek`, `qwen`, `glm`, `minimax`, `openrouter`, `ollama`, and others), `anthropic`, `google`, and `mock` for local validation. API keys come from `.env` or environment variables; endpoints and runtime parameters come from `models.quick`, `models.deep`, and `models.provider_args`. Anthropic and Google require optional dependencies:
+
+```bash
+pip install tradingagents[anthropic]
+pip install tradingagents[google]
+```
 
 ## 5. Analyst Role and Project Manager Examples
 
@@ -219,8 +230,8 @@ data:
 
 models:
   provider: mock
-  quick: {temperature: 0.1}
-  deep: {temperature: 0.2}
+  quick: {model: mock-quick, temperature: 0.1}
+  deep: {model: mock-deep, temperature: 0.2}
 
 roles:
   mock_fundamentals:
@@ -407,126 +418,37 @@ This convention ensures **mock tests are first-class citizens**, not afterthough
 
 ## 11. Evidence Schema & Template Value Paths
 
-When a run executes, every piece of evidence fetched by data providers is saved as a JSON file under `runs/<run_id>/raw/ev-XXXX.json`. These files contain not only the raw payload but also auto-generated metadata that helps template authors discover the correct value access paths.
+When a run executes, fetched evidence is saved under `runs/<run_id>/raw/ev-XXXX.json`. The file contains the serialized `EvidenceItem` fields and the provider's `raw_payload`.
 
 ### 11.1 Evidence JSON Structure
 
-Each `ev-XXXX.json` contains:
+The top level contains evidence identity/provenance fields (such as `evidence_id`, `evidence_type`, `provider`, and `method`), available parameters and metadata, and `raw_payload`. The payload shape is provider- and method-specific.
 
-| Field | Description |
-|-------|-------------|
-| `indicator`, `values`, ... | Provider-specific raw payload |
-| `_template_meta` | Auto-generated template guidance (see below) |
-| `_evidence_meta` | Complete evidence metadata (evidence_id, type, provider, summary, lineage, quality scores, etc.) |
+The current `EvidenceStore` does **not** generate `_template_meta`, `jinja_paths`, or `_evidence_meta`. Do not rely on or document those as part of the current file format.
 
-### 11.2 `_template_meta` — Template Author's Guide
+### 11.2 Discovering the Actual Schema
 
-```json
-"_template_meta": {
-  "raw_payload_schema": {
-    "type": "object",
-    "jinja_path": "raw_payload",
-    "properties": {
-      "indicator": { "type": "string", "jinja_path": "raw_payload.indicator", "example": "rsi" },
-      "values": {
-        "type": "object",
-        "jinja_path": "raw_payload.values",
-        "properties": {
-          "2026-11-24": { "type": "string", "jinja_path": "raw_payload.values.2026-11-24", "example": "56.85" }
-        },
-        "keys": ["2026-11-25", "2026-11-24", ...],
-        "example": { "2026-11-25": "N/A", "2026-11-24": "56.85" }
-      },
-      "as_of_date": { "type": "string", "jinja_path": "raw_payload.as_of_date", "example": "2026-11-25" },
-      "look_back_days": { "type": "integer", "jinja_path": "raw_payload.look_back_days", "example": 30 }
-    }
-  },
-  "jinja_paths": [
-    "raw_payload.indicator",
-    "raw_payload.values",
-    "raw_payload.values.2026-11-24",
-    "raw_payload.as_of_date",
-    "raw_payload.look_back_days",
-    "raw_payload.description"
-  ],
-  "top_level_keys": ["indicator", "values", "as_of_date", "look_back_days", "description"]
-}
+- Use the Evidence tools `list_evidence_types` and `get_evidence_schema` to inspect evidence available in the current run, including provider/method-specific fields and shared documentation status.
+- Run `tradingagents evidence type-report --task-id <run_id>` to review shared evidence-type configuration coverage. It can report candidate configuration but does not write or overwrite the official configuration.
+- Keep provider schemas separate. Shared `fields` describe cross-provider semantics when available; they are not a required-field list and do not imply every provider returns every field.
+- If JSON contains embedded CSV, identify its CSV columns explicitly. CSV columns are not JSON top-level fields, and should only be reported as available when actually parsed or inspected.
+
+### 11.3 Using Payloads in Jinja2 Templates
+
+Inspect the actual provider schema or raw file before referencing fields. Use bracket notation for dictionary keys that may conflict with methods such as `values`, `keys`, or `items`:
+
+```jinja2
+{% for ev in evidence %}
+- [{{ ev.evidence_id }}] {{ ev.summary }}
+{% if ev.raw_payload["values"] is mapping %}
+  **Key Values (last 5 days):**
+  {% for k, v in (ev.raw_payload["values"].items() | list)[-5:] %}
+  - {{ k }}: {{ v }}
+  {% endfor %}
+{% endif %}
+{% endfor %}
 ```
 
-#### Key Fields
+### 11.4 Provider Best Practice
 
-| Field | Purpose |
-|-------|---------|
-| `raw_payload_schema` | Recursive JSON Schema of the entire payload with `jinja_path` for every field |
-| `jinja_paths` | Flat list of all leaf-level access paths — **copy-paste ready for templates** |
-| `top_level_keys` | Quick overview of root-level keys |
-
-### 11.3 How to Use in Templates
-
-1. **Run once** to generate evidence files:
-   ```bash
-   tradingagents run --ticker AAPL --config config/default.yaml --lang en-US
-   ```
-
-2. **Open any `runs/<run_id>/raw/ev-XXXX.json`** and look at `_template_meta.jinja_paths`
-
-3. **Copy the path** and use it in your Jinja2 template with `ev.raw_payload.` prefix:
-   ```jinja2
-   {% for ev in evidence %}
-   - [{{ ev.evidence_id }}] {{ ev.summary }}
-   {% if ev.raw_payload.values is mapping %}
-     **Key Values (last 5 days):**
-     {% for k, v in (ev.raw_payload.values.items() | list)[-5:] %}
-     - {{ k }}: {{ v }}
-     {% endfor %}
-   {% endif %}
-   {% endfor %}
-   ```
-
-   > **Important**: Use bracket notation `ev.raw_payload["values"]` instead of dot notation `ev.raw_payload.values` when the key might conflict with Python dict methods (like `values()`, `keys()`, `items()`).
-
-### 11.4 `_evidence_meta` — Complete Evidence Context
-
-```json
-"_evidence_meta": {
-  "evidence_id": "ev-0001",
-  "evidence_type": "market_indicators",
-  "provider": "yfinance_kline",
-  "method": "stockstats",
-  "summary": "rsi values from 2026-10-26 to 2026-11-25",
-  "fetched_at": "2026-11-25T14:00:38.853340+00:00",
-  "fallback_hit": false,
-  "metadata": {
-    "source_provider": "yfinance_kline",
-    "source_method": "stockstats",
-    "processing_level": "raw",
-    "processing_chain": ["fetch"],
-    "quality_scores": { "completeness": 1.0, "freshness": 1.0 }
-  },
-  "lineage": []
-}
-```
-
-Use this for debugging, audit trails, or displaying provenance in reports.
-
-### 11.5 Provider Best Practice
-
-When implementing a new `DataProvider`, ensure `RawEvidence.raw_payload` is a **JSON-serializable dict**. The schema inference works automatically for any structure (objects, arrays, nested). No code changes needed in the store — it's fully generic.
-
-If your provider has special fields that template authors should know about, consider adding a `"_template_hint"` key in the raw payload (optional, merged into `_template_meta`):
-```python
-RawEvidence(
-    ...
-    raw_payload={
-        "my_custom_field": [...],
-        "_template_hint": {
-            "category": "technical",
-            "description": "Custom volatility metric, iterate with ev.raw_payload.my_custom_field"
-        }
-    }
-)
-```
-
----
-
-This convention ensures **template authors never need to read provider code** — just run once, open the evidence JSON, copy `jinja_paths`, and paste into templates.
+When implementing a new `DataProvider`, ensure `RawEvidence.raw_payload` is a **JSON-serializable dict**. Preserve the provider's payload structure. Describe provider-specific fields in that provider's schema; use `config/evidence_types/` only for semantics that are valid across roles and providers. The Evidence index/schema tools should reflect the fields actually present rather than assuming a uniform payload.

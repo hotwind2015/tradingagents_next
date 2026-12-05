@@ -1,72 +1,159 @@
 from __future__ import annotations
 
-import inspect
 import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
-
 import yaml
 from omegaconf import OmegaConf
 
-from tradingagents.config.loader import flatten, load_effective_config
-from tradingagents.config.settings import explicit_env_overrides, get_env_settings
+from tradingagents.config.loader import flatten
+from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
 from tradingagents.evidence.store import EvidenceStore
 from tradingagents.evidence.view import EvidenceView
-from tradingagents.llm import OpenAICompatibleClient
+from tradingagents.llm.service import LLMService
 from tradingagents.logging import setup_logging
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
 from tradingagents.models.evidence import Citation, EvidenceManifest
-from tradingagents.models.graph import EdgeIR, GraphIR, NodeIR
-from tradingagents.models.recipe import Recipe
+from tradingagents.models.recipe import Recipe, RoleSpec
 from tradingagents.prompt.persistence import PromptPersister
 from tradingagents.prompt.renderer import PromptRenderer
-from tradingagents.report.renderer import render_report
-from tradingagents.run.context import RunContext
+
+# Reporter execution is scheduled by the PM workflow.
 
 # 引入重构后的组件
 from tradingagents.run.analyst_context import AnalystContext
+from tradingagents.run.context import RunContext
 from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
+from tradingagents.run.role_runner import RoleRunner
 from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
 
 logger = logging.getLogger("tradingagents.orchestrator")
 
 
-class DynamicGraphExecutor:
-    """基于 consumes/produces 依赖的自动执行器"""
-    def __init__(self, ir: GraphIR, initial_state: dict):
-        self.ir = ir
-        self.state = initial_state
-        self.node_fns = {}
+def _resolve_reporter_specs(recipe: Recipe, i18n) -> list[RoleSpec]:
+    reporter_specs = []
+    seen_reporters = set()
+    for reporter_id in recipe.team.report_generator:
+        if reporter_id in seen_reporters:
+            raise ValueError(
+                i18n.t("run.duplicate_reporter_role", role_id=reporter_id)
+            )
+        seen_reporters.add(reporter_id)
+        reporter_spec = recipe.roles.get(reporter_id)
+        if reporter_spec is None:
+            raise ValueError(
+                i18n.t("run.reporter_role_not_found", role_id=reporter_id)
+            )
+        reporter_specs.append(reporter_spec)
+    if reporter_specs:
+        return reporter_specs
 
-    def add_node(self, node_id: str, fn: Callable):
-        self.node_fns[node_id] = fn
+    project_manager = recipe.roles.get(recipe.team.project_manager)
+    if project_manager is None:
+        return []
+    reporter_configs = (
+        project_manager.args.get("reporters")
+        or project_manager.args.get("reporter")
+        or []
+    )
+    if isinstance(reporter_configs, dict):
+        reporter_configs = [reporter_configs]
+    if not reporter_configs:
+        return []
+    if not isinstance(reporter_configs, list) or len(reporter_configs) != 1:
+        raise ValueError(i18n.t("run.multiple_inline_reporters_unsupported"))
 
-    def execute(self):
-        executed = set()
-        while len(executed) < len(self.ir.nodes):
-            progressed = False
-            for node in self.ir.nodes:
-                if node.id in executed:
-                    continue
-                
-                incoming = [e.src for e in self.ir.edges if e.dst == node.id]
-                if all(src in executed for src in incoming):
-                    if node.id not in self.node_fns:
-                        raise ValueError(f"No function for node {node.id}")
-                    self.state = self.node_fns[node.id](self.state)
-                    executed.add(node.id)
-                    progressed = True
-            
-            if not progressed:
-                missing = [n.id for n in self.ir.nodes if n.id not in executed]
-                raise RuntimeError(f"Graph stalled. Unresolved dependencies for nodes: {missing}")
+    reporter_config = reporter_configs[0]
+    if not isinstance(reporter_config, dict):
+        raise ValueError(i18n.t("run.inline_reporter_config_invalid"))
 
-        return self.state
+    reporter_id = reporter_config.get("role_id", "report_generator")
+    reporter_spec = recipe.roles.get(reporter_id)
+    reporter_args = {
+        key: value
+        for key, value in reporter_config.items()
+        if key not in {"role_id", "model_tier"}
+    }
+    if reporter_spec is None:
+        reporter_spec = RoleSpec(
+            role_id=reporter_id,
+            display_name_key="report.sections.report_generator",
+            consumes=[],
+            produces=["report_files"],
+            template="report_generator.j2",
+            model_tier=reporter_config.get("model_tier", "deep"),
+            args=reporter_args,
+        )
+    else:
+        reporter_spec = RoleSpec.model_validate(
+            {
+                **reporter_spec.model_dump(),
+                "args": {**reporter_spec.args, **reporter_args},
+                "model_tier": reporter_config.get(
+                    "model_tier",
+                    reporter_spec.model_tier,
+                ),
+            }
+        )
+    return [reporter_spec]
+
+
+def _collect_citation_records(
+    pm_output,
+    reporter_outputs,
+    valid_evidence_ids: set[str],
+    logger,
+    i18n,
+) -> list[tuple[str, str]]:
+    citations = []
+    if pm_output and pm_output.cited_evidence:
+        valid_citations = [
+            evidence_id
+            for evidence_id in pm_output.cited_evidence
+            if evidence_id in valid_evidence_ids
+        ]
+        if len(valid_citations) < len(pm_output.cited_evidence):
+            fake_ids = set(pm_output.cited_evidence) - set(valid_citations)
+            logger.warning(
+                i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
+            )
+            pm_output.cited_evidence = valid_citations
+        citations.extend((evidence_id, "conclusion") for evidence_id in valid_citations)
+
+    for reporter_output in reporter_outputs:
+        report_metadata = reporter_output.fields.get("report_metadata") or {}
+        if not isinstance(report_metadata, dict):
+            raise TypeError("Reporter report_metadata must be a mapping")
+        validation = report_metadata.get("report_validation")
+        if validation is None:
+            continue
+        if not isinstance(validation, dict):
+            raise TypeError("Reporter report_validation must be a mapping")
+        cited_ids = validation.get("cited_evidence_ids", [])
+        if not isinstance(cited_ids, list) or not all(
+            isinstance(evidence_id, str) for evidence_id in cited_ids
+        ):
+            raise TypeError("Reporter cited_evidence_ids must be a list of strings")
+
+        valid_citations = [
+            evidence_id
+            for evidence_id in cited_ids
+            if evidence_id in valid_evidence_ids
+        ]
+        if len(valid_citations) < len(cited_ids):
+            fake_ids = set(cited_ids) - set(valid_citations)
+            logger.warning(
+                i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
+            )
+        citations.extend(
+            (evidence_id, reporter_output.role_id)
+            for evidence_id in valid_citations
+        )
+    return citations
 
 
 class Orchestrator:
@@ -192,21 +279,22 @@ class Orchestrator:
             logger.info(i18n.t("run.no_custom_plugins"))
             plugin_manager.discover_all([]) # 内部只加载官方内置
 
-        llm_provider_id = self.recipe.models.provider
-        try:
-            # 改用 plugin_manager.get
-            llm_cls = plugin_manager.get("llm", llm_provider_id)
-            # 透传 provider_args 给 LLM 客户端
-            llm_provider_args = self.recipe.models.provider_args.get(llm_provider_id, {})
-            llm = llm_cls(**llm_provider_args) if llm_provider_args else llm_cls()
+        # 统一按 quick/deep 解析并初始化 LLM。Key 从环境变量/.env 读取，
+        # 端点与运行参数来自配置文件。
+        llm_service = LLMService.from_recipe(
+            self.recipe.models,
+            plugin_manager=plugin_manager,
+        )
+        for tier in ("quick", "deep"):
+            tier_config = llm_service.resolve(tier)
             logger.info(
-                i18n.t("run.llm_initialized", provider_id=llm_provider_id)
+                i18n.t(
+                    "run.llm_tier_initialized",
+                    tier=tier,
+                    provider=tier_config.provider,
+                    model=tier_config.model,
+                )
             )
-        except KeyError:
-            logger.error(
-                i18n.t("run.llm_provider_not_found", provider_id=llm_provider_id)
-            )
-            raise
         # =====================
         # === 解析 Team 实际配置 ===
         actual_analysts = []
@@ -219,6 +307,9 @@ class Orchestrator:
         if pm_id not in self.recipe.roles:
             raise ValueError(i18n.t("run.manager_role_not_found", role_id=pm_id))
         actual_pm = self.recipe.roles[pm_id]
+        
+        # 解析 report_generator（可选）
+        actual_reporters = _resolve_reporter_specs(self.recipe, i18n)
         
         # 校验合并后的配置
         from tradingagents.recipe.validator import validate_recipe
@@ -247,7 +338,7 @@ class Orchestrator:
                 for t in role.consumes:
                     if t not in produced_by_roles:
                         required_evidence.add(t)
-                
+            
             # 读取处理层级配置（默认 RAW）
             processing_level = getattr(self.recipe.data, 'default_processing_level', 'raw')
             type_levels = getattr(self.recipe.data, 'processing_level', {})
@@ -268,43 +359,8 @@ class Orchestrator:
         # 传递 raw_dir 给 EvidenceView 以支持 get_raw()
         evidence_view = EvidenceView(store.manifest.items, store._raw_dir)
 
-        # 4. 编排层：构建 DAG 依赖图
-        nodes, edges = [], []
-        produced_map: dict[str, list[str]] = {}  
-        
-        all_roles = actual_analysts + [actual_pm]
-        
-        # 如果 project_manager 的 consumes 为空，默认消费所有 analyst 的输出
-        pm_role = next((r for r in all_roles if r.role_id == self.recipe.team.project_manager), None)
-        if pm_role and not pm_role.consumes:
-            # 默认消费所有 analyst 的 produces
-            all_analyst_produces = set()
-            for analyst in actual_analysts:
-                all_analyst_produces.update(analyst.produces)
-            pm_role.consumes = list(all_analyst_produces)
-            logger.info(f"ProjectManager 默认消费所有分析师输出: {pm_role.consumes}")
-        
-        for role in all_roles:
-            nodes.append(NodeIR(id=role.role_id, kind="project_manager" if role.role_id == self.recipe.team.project_manager else "analyst"))
-            for out in role.produces:
-                produced_map.setdefault(out, []).append(role.role_id)
-
-        for consumer in all_roles:
-            for req in consumer.consumes:
-                if req in produced_map:
-                    for producer_id in produced_map[req]:
-                        edges.append(EdgeIR(src=producer_id, dst=consumer.role_id))
-
-        unique_edges = []
-        for e in edges:
-            if e.src != e.dst and e not in unique_edges:
-                unique_edges.append(e)
-
-        ir = GraphIR(nodes=nodes, edges=unique_edges, entry="start", terminals=[actual_pm.role_id])
-
-        # 5. 执行层：绑定执行函数
+        # 4. 执行层：PM 负责团队内部的角色编排。
         state = {"role_outputs": [], "final_report": None}
-        executor = DynamicGraphExecutor(ir, state)
 
         # 创建基础上下文（共享 prior_outputs 引用）
         base_ctx = AnalystContext(
@@ -314,142 +370,34 @@ class Orchestrator:
             lang=final_lang,
             recipe=self.recipe,
             evidence=evidence_view,
-            shared_state={},  # 可预置：如共享 HTTP 客户端、缓存等
+            shared_state={
+                "llm_service": llm_service,
+                "llm_clients": llm_service.raw_clients,
+            },
         )
-        
-        # 角色实例缓存（支持 configure + 复用）
-        role_instances: dict[str, object] = {}
 
-        def _call_prepare_context(role_obj, role_ctx: AnalystContext) -> dict:
-            """自动适配新/旧 prepare_context 签名"""
-            sig = inspect.signature(role_obj.prepare_context)
-            params = list(sig.parameters.keys())
-            
-            if len(params) == 1 and params[0] in ("ctx", "context"):
-                # 新签名：单一 AnalystContext
-                return role_obj.prepare_context(role_ctx)
-            elif len(params) == 2:
-                # 旧签名：(evidence, run_ctx) - 向后兼容
-                return role_obj.prepare_context(role_ctx.evidence, RunContext(
-                    run_id=role_ctx.run_id, run_dir=role_ctx.run_dir,
-                    recipe=role_ctx.recipe, lang=role_ctx.lang
-                ))
-            elif len(params) == 3:
-                # PM 旧签名：(outputs, evidence, run_ctx) - 向后兼容
-                return role_obj.prepare_context(
-                    [o for o in role_ctx.prior_outputs.values()],
-                    role_ctx.evidence,
-                    RunContext(
-                        run_id=role_ctx.run_id, run_dir=role_ctx.run_dir,
-                        recipe=role_ctx.recipe, lang=role_ctx.lang
-                    )
-                )
-            else:
-                raise TypeError(f"Unsupported prepare_context signature: {sig}")
+        role_runner = RoleRunner(
+            plugin_manager=plugin_manager,
+            state_manager=state_mgr,
+            renderer=renderer,
+            persister=persister,
+            llm_service=llm_service,
+            output_language=output_language,
+            ticker=self.ticker,
+            i18n=i18n,
+            logger=logger,
+        )
 
-        def make_analyst_fn(role_spec):
-            def inner(s):
-                # 缓存检查
-                cached_output = state_mgr.load_output(role_spec.role_id)
-                if cached_output:
-                    logger.info(
-                        i18n.t(
-                            "run.cached_role_output", role_id=role_spec.role_id
-                        )
-                    )
-                    s["role_outputs"].append(cached_output)
-                    # 关键：更新 base_ctx.prior_outputs
-                    base_ctx.prior_outputs[role_spec.role_id] = cached_output
-                    return s
-                
-                # 获取/创建角色实例
-                if role_spec.role_id not in role_instances:
-                    role_cls = plugin_manager.get("role", role_spec.role_id)
-                    role = role_cls()
-                    # 透传 args 给角色
-                    if hasattr(role, "configure"):
-                        role.configure(role_spec.args)
-                    role_instances[role_spec.role_id] = role
-                else:
-                    role = role_instances[role_spec.role_id]
-                
-                logger.info(i18n.t("run.analyst_started", role_id=role.role_id))
-                
-                # 构建该角色的专属上下文（含上游输出）
-                role_ctx = AnalystContext(
-                    run_id=base_ctx.run_id,
-                    run_dir=base_ctx.run_dir,
-                    ticker=base_ctx.ticker,
-                    lang=base_ctx.lang,
-                    recipe=base_ctx.recipe,
-                    evidence=base_ctx.evidence,
-                    prior_outputs=dict(base_ctx.prior_outputs),  # 拷贝当前已完成的上游输出
-                    shared_state=base_ctx.shared_state,
-                    role_args=role_spec.args,
-                    model_tier=role_spec.model_tier,
-                    model_config=self.recipe.models.quick if role_spec.model_tier == "quick" else self.recipe.models.deep,
-                    consumes=role_spec.consumes,
-                )
-                
-                # 统一调用：单一 context 参数
-                prompt_ctx = _call_prepare_context(role, role_ctx)
-                prompt_ctx["output_language"] = output_language
-                prompt_ctx["ticker"] = self.ticker
-                
-                # 模板验证
-                try:
-                    renderer.validate_variables(role.template, set(prompt_ctx.keys()))
-                except Exception as e:
-                    logger.error(
-                        i18n.t(
-                            "run.template_validation_failed",
-                            role_id=role.role_id,
-                            error=e,
-                        )
-                    )
-                    raise
-                
-                # 渲染提示词（用于持久化）
-                prompt_text = renderer.render(role.template, prompt_ctx)
-                persister.save(role.role_id, 1, prompt_text, {"template": role.template})
-                
-                # 注入 renderer 和 llm 到 shared_state，由角色内部 analyze() 使用
-                role_ctx.shared_state = {
-                    **base_ctx.shared_state,
-                    "prompt_renderer": renderer,
-                    "llm_client": llm,
-                }
-                
-                # 统一调用 analyze()，角色内部完成 render -> llm -> parse
-                out = role.analyze(role_ctx)
-                
-                state_mgr.save_output(role_spec.role_id, out)
-                
-                # 关键：写入共享上下文，供下游角色使用
-                base_ctx.prior_outputs[role_spec.role_id] = out
-                s["role_outputs"].append(out)
-                return s
-            return inner
+        reporter_specs = {reporter.role_id: reporter for reporter in actual_reporters}
 
         def run_pm_fn(s):
             pm_spec = actual_pm
-            
-            cached_output = state_mgr.load_output(pm_spec.role_id)
-            if cached_output:
-                logger.info(
-                    i18n.t("run.cached_manager_output", role_id=pm_spec.role_id)
-                )
-                s["final_report"] = cached_output
-                return s
-                
+            pm_tier = pm_spec.model_tier
             role_cls = plugin_manager.get("role", pm_spec.role_id)
             role = role_cls()
             if hasattr(role, "configure"):
-                role.configure({})  # PM 通常无 args
-            
-            logger.info(i18n.t("run.manager_started"))
-            
-            # PM 拿到全量 prior_outputs
+                role.configure(pm_spec.args)
+
             pm_ctx = AnalystContext(
                 run_id=base_ctx.run_id,
                 run_dir=base_ctx.run_dir,
@@ -457,83 +405,116 @@ class Orchestrator:
                 lang=base_ctx.lang,
                 recipe=base_ctx.recipe,
                 evidence=base_ctx.evidence,
-                prior_outputs=base_ctx.prior_outputs,  # 全部分析师输出
+                prior_outputs=base_ctx.prior_outputs,
                 shared_state=base_ctx.shared_state,
-                role_args={},
-                model_tier="deep",
-                model_config=self.recipe.models.deep,
+                role_args=pm_spec.args,
+                model_tier=pm_tier,
+                model_config=llm_service.resolve(pm_tier).to_runtime_dict(),
             )
-            
-            prompt_ctx = _call_prepare_context(role, pm_ctx)
-            prompt_ctx["output_language"] = output_language
-            prompt_ctx["ticker"] = self.ticker
-            
-            try:
-                renderer.validate_variables(role.template, set(prompt_ctx.keys()))
-            except Exception as e:
-                logger.error(
+
+            cached_output = state_mgr.load_output(pm_spec.role_id)
+            if cached_output:
+                logger.info(
                     i18n.t(
-                        "run.template_validation_failed",
-                        role_id=role.role_id,
-                        error=e,
+                        "run.cached_manager_output",
+                        role_id=pm_spec.role_id,
                     )
                 )
-                raise
-            
-            # 渲染提示词（用于持久化）
-            prompt_text = renderer.render(role.template, prompt_ctx)
-            persister.save(role.role_id, 1, prompt_text, {"template": role.template})
-            
-            # 注入 renderer 和 llm 到 shared_state
+                output = cached_output
+            else:
+                logger.info(i18n.t("run.manager_started"))
+
             pm_ctx.shared_state = {
                 **base_ctx.shared_state,
                 "prompt_renderer": renderer,
-                "llm_client": llm,
+                "llm_client": llm_service.client(pm_tier),
+                "langchain_llm": llm_service.chat_model(pm_tier),
+                "role_runner": role_runner,
+                "role_execution_state": s,
+                "reporter_specs": actual_reporters,
+                "role_output_persister": state_mgr.save_output,
             }
-            
-            # 统一调用 analyze()
-            out = role.analyze(pm_ctx)
-            
-            state_mgr.save_output(pm_spec.role_id, out)
-            s["final_report"] = out
+            run_team = getattr(role, "run_team", None)
+            if callable(run_team):
+                output = run_team(pm_ctx, cached_output)
+                missing_reporters = [
+                    spec.role_id
+                    for spec in actual_reporters
+                    if spec.role_id not in base_ctx.prior_outputs
+                ]
+                if missing_reporters:
+                    raise RuntimeError(
+                        f"Project manager did not run configured reporters: "
+                        f"{missing_reporters}"
+                    )
+            elif actual_reporters:
+                raise TypeError(
+                    f"Project manager {pm_spec.role_id!r} cannot schedule "
+                    "configured reporters"
+                )
+            elif cached_output:
+                output = cached_output
+            else:
+                output = role_runner.run(pm_spec, base_ctx, state=s)
+
+            base_ctx.prior_outputs[pm_spec.role_id] = output
+            s["final_report"] = output
             return s
 
-        for role in actual_analysts:
-            executor.add_node(role.role_id, make_analyst_fn(role))
-        executor.add_node(actual_pm.role_id, run_pm_fn)
+        # 5. 执行团队工作流
+        final_state = run_pm_fn(state)
 
-        # 6. 执行图
-        final_state = executor.execute()
-
-        # 7. 收尾层：幻觉清理与报告生成
+        # 6. 收尾层：校验并记录 PM 与报告中的证据引用
         report = final_state["final_report"]
-        if report and report.cited_evidence:
-            valid_ids = {item.evidence_id for item in store.manifest.items}
-            valid_citations = [cid for cid in report.cited_evidence if cid in valid_ids]
-            
-            if len(valid_citations) < len(report.cited_evidence):
-                fake_ids = set(report.cited_evidence) - set(valid_citations)
-                logger.warning(
-                    i18n.t(
-                        "run.hallucinated_citations", fake_ids=str(fake_ids)
-                    )
-                )
-                report.cited_evidence = valid_citations
-                
-            for ev_id in valid_citations:
-                store.manifest.citations.append(Citation(evidence_id=ev_id, section="conclusion"))
-            store._flush_manifest()
-            
-        report_path = render_report(
-            final_output=report,
-            analyst_outputs=final_state["role_outputs"],
-            manifest=store.manifest,
-            run_dir=self.run_dir,
-            ticker=self.ticker,
-            lang=final_lang
+        valid_ids = {item.evidence_id for item in store.manifest.items}
+        reporter_outputs = [
+            output
+            for output in final_state["role_outputs"]
+            if output.role_id in reporter_specs
+        ]
+        citation_candidates = _collect_citation_records(
+            report,
+            reporter_outputs,
+            valid_ids,
+            logger,
+            i18n,
         )
+
+        existing_citations = {
+            (citation.evidence_id, citation.section)
+            for citation in store.manifest.citations
+        }
+        added_citations = False
+        for ev_id, section in citation_candidates:
+            if (ev_id, section) in existing_citations:
+                continue
+            store.manifest.citations.append(
+                Citation(evidence_id=ev_id, section=section)
+            )
+            existing_citations.add((ev_id, section))
+            added_citations = True
+        if added_citations:
+            store._flush_manifest()
+
+        for index, reporter_output in enumerate(reporter_outputs, start=1):
+            generated_files = reporter_output.fields.get("generated_files", [])
+            formats = sorted(
+                {
+                    Path(file_path).suffix.lstrip(".")
+                    for file_path in generated_files
+                    if Path(file_path).suffix
+                }
+            )
+            logger.info(
+                i18n.t(
+                    "run.report_generated",
+                    index=index,
+                    formats=", ".join(formats),
+                    ticker=self.ticker,
+                )
+            )
         
         store.verify_integrity()
-        logger.info(i18n.t("run.completed", path=str(report_path)))
+        logger.info(i18n.t("run.completed", run_id=self.run_id))
         
-        return report_path
+        return self.run_dir

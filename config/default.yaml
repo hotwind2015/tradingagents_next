@@ -8,36 +8,40 @@ roles:
     display_name_key: "report.analyst_views.market"
     consumes: ["market_raw_kline", "market_verified_snapshot", "market_indicators"]
     produces: ["market_outlook"]
-    template: "analysts/market.j2"
+    template: "analysts/market_spec.yaml"
     model_tier: "deep"
-    args: {}
+    args:
+      verbose: false
   
   sentiment_analyst:
     role_id: "sentiment_analyst"
     display_name_key: "report.analyst_views.sentiment"
     consumes: ["news_raw", "sentiment_social_stocktwits", "sentiment_social_reddit"]
     produces: ["sentiment_report"]
-    template: "analysts/sentiment.j2"
+    template: "analysts/sentiment_spec.yaml"
     model_tier: "quick"
-    args: {}
+    args:
+      verbose: false
   
   news_analyst:
     role_id: "news_analyst"
     display_name_key: "report.analyst_views.news"
     consumes: ["news_raw", "global_news_raw", "macro_raw"]
     produces: ["news_impact"]
-    template: "analysts/news.j2"
+    template: "analysts/news_spec.yaml"
     model_tier: "quick"
-    args: {}
+    args:
+      verbose: false
   
   fundamentals_analyst:
     role_id: "fundamentals_analyst"
     display_name_key: "report.analyst_views.fundamentals"
     consumes: ["fundamentals_raw", "financials_raw", "insider_raw"]
     produces: ["fundamental_score"]
-    template: "analysts/fundamentals.j2"
+    template: "analysts/fundamentals_spec.yaml"
     model_tier: "deep"
-    args: {}
+    args:
+      verbose: false
   
   # === Research Layer (Sequential - internal multi-round) ===
   research_manager:
@@ -45,9 +49,10 @@ roles:
     display_name_key: "report.research.manager"
     consumes: ["market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
     produces: ["investment_plan"]
-    template: "research/manager.j2"
+    template: "analysts/research_manager_spec.yaml"
     model_tier: "deep"
-    args: {}
+    args:
+      verbose: false
   
   # === Trading Layer ===
   trader:
@@ -55,9 +60,10 @@ roles:
     display_name_key: "report.trading.trader"
     consumes: ["investment_plan", "market_outlook"]
     produces: ["trader_plan"]
-    template: "trading/trader.j2"
+    template: "analysts/trader_spec.yaml"
     model_tier: "quick"
-    args: {}
+    args:
+      verbose: false
   
   # === Risk Layer (Sequential - internal multi-round) ===
   risk_manager:
@@ -65,9 +71,10 @@ roles:
     display_name_key: "report.risk.manager"
     consumes: ["trader_plan", "market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
     produces: ["risk_assessment"]
-    template: "risk/manager.j2"
+    template: "analysts/risk_manager_spec.yaml"
     model_tier: "deep"
-    args: {}
+    args:
+      verbose: false
   
   # === Final Decision (Project Manager) ===
   project_manager:
@@ -79,12 +86,31 @@ roles:
     model_tier: "deep"
     args: {}
 
+  report_generator:
+    role_id: "report_generator"
+    display_name_key: "report.sections.report_generator"
+    consumes: []
+    produces: ["report_files"]
+    template: "report_generator.j2"
+    model_tier: "deep"
+    args:
+      preset: "us-simple"
+      template_dir: "templates/report/us/simple"
+      output_formats: ["md", "html"]
+      verbose: false
+      model_config:
+        timeout: 300
+
 team:
   analysts: [
     "market_analyst", "sentiment_analyst", "news_analyst", "fundamentals_analyst",
     "research_manager", "trader", "risk_manager"
   ]
   project_manager: "project_manager"
+  report_generator: ["report_generator"]
+
+output:
+  lang: "zh-CN"
 
 data:
   provider_chain:
@@ -127,7 +153,8 @@ data:
 
 models:
   provider: openai
-  quick: {temperature: 0.1}
-  deep: {temperature: 0.2}
+  quick: {temperature: 0.1, max_tokens: 2000}
+  deep: {temperature: 0.2, max_tokens: 8000}
   provider_args:
-    openai: {}
+    openai:
+      request_timeout: 300

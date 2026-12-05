@@ -1,0 +1,56 @@
+evidence_types:
+  market_raw_kline:
+    description: >-
+      Historical market price series. Provider payload formats and exact column
+      names may differ; use the provider-specific schema and current-run coverage.
+    fields:
+      date: Trading date or timestamp for each observation.
+      open: Opening price when supplied by the source.
+      high: Highest price for the observation period when supplied.
+      low: Lowest price for the observation period when supplied.
+      close: Closing price for the observation period when supplied.
+      volume: Traded volume when supplied.
+
+  market_raw_indicators:
+    description: >-
+      Technical indicator values calculated from market price data. The specific
+      indicator and its parameters are recorded in each evidence item.
+    aliases:
+      - evidence_type: market_indicators
+    fields:
+      indicator: Indicator identifier.
+      values: Date-keyed or provider-specific calculated values.
+      as_of_date: Requested or calculated as-of date when supplied.
+      look_back_days: Calculation look-back window when supplied.
+      rsi: Relative strength index.
+      macd: Moving average convergence/divergence values.
+      boll: Bollinger band middle value.
+      boll_ub: Bollinger band upper value.
+      boll_lb: Bollinger band lower value.
+      ma_50: 50-period moving average.
+      ma_200: 200-period moving average.
+      ema_10: 10-period exponential moving average.
+      atr: Average true range.
+      mfi: Money flow index.
+      vwma: Volume-weighted moving average.
+      vwap: Volume-weighted average price.
+      beta: Beta estimate when supplied.
+      correlation_spy: Correlation with SPY when supplied.
+      volatility: Volatility measure when supplied.
+      returns: Return series when supplied.
+      volume_profile: Volume-by-price profile when supplied.
+      vix_proxy: VIX proxy value when supplied.
+
+  market_raw_snapshot:
+    description: >-
+      A point-in-time market quote or verified snapshot. The source and snapshot
+      timestamp are provided by the individual evidence record when available.
+    aliases:
+      - evidence_type: market_verified_snapshot
+    fields:
+      price: Latest or snapshot price when supplied.
+      change_pct: Price change percentage when supplied.
+      volume: Snapshot volume when supplied.
+      bid: Best bid price when supplied.
+      ask: Best ask price when supplied.
+      spread: Bid-ask spread when supplied.

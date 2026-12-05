@@ -1,0 +1,107 @@
+evidence_types:
+  financials_raw:
+    description: >-
+      Financial statement data. The evidence method identifies the statement
+      subtype; provider-specific payload schemas remain separate.
+    fields:
+      statement_type: Statement subtype when supplied.
+      freq: Reporting frequency when supplied.
+      csv: Statement rows when encoded as CSV.
+
+  fundamentals_raw_income:
+    description: Income statement data.
+    aliases:
+      - evidence_type: financials_raw
+        provider_id: yfinance_fundamentals
+        method: yf_income_statement
+      - evidence_type: financials_raw
+        provider_id: alpha_vantage_fundamentals
+        method: alpha_vantage_income_statement
+      - evidence_type: financials_raw
+        provider_id: akshare_fundamentals
+        method: akshare_profit_sheet
+    fields:
+      revenue: Revenue reported by the provider.
+      gross_profit: Gross profit reported by the provider.
+      gross_margin: Gross margin reported by the provider.
+      operating_income: Operating income reported by the provider.
+      operating_margin: Operating margin reported by the provider.
+      net_income: Net income reported by the provider.
+      net_margin: Net margin reported by the provider.
+      earnings_per_share: Earnings per share when supplied.
+      eps_diluted: Diluted earnings per share when supplied.
+      eps_growth_yoy: Year-over-year earnings-per-share growth when supplied.
+
+  fundamentals_raw_balance:
+    description: Balance sheet data.
+    aliases:
+      - evidence_type: financials_raw
+        provider_id: yfinance_fundamentals
+        method: yf_balance_sheet
+      - evidence_type: financials_raw
+        provider_id: alpha_vantage_fundamentals
+        method: alpha_vantage_balance_sheet
+      - evidence_type: financials_raw
+        provider_id: akshare_fundamentals
+        method: akshare_balance_sheet
+    fields:
+      total_assets: Total assets reported by the provider.
+      total_liabilities: Total liabilities reported by the provider.
+      stockholders_equity: Equity reported by the provider.
+      total_equity: Total equity reported by the provider.
+      current_ratio: Current ratio when supplied.
+      debt_to_equity: Debt-to-equity ratio when supplied.
+      cash_and_equivalents: Cash and cash equivalents when supplied.
+      goodwill_intangibles: Goodwill and intangible assets when supplied.
+
+  fundamentals_raw_cashflow:
+    description: Cash flow statement data.
+    aliases:
+      - evidence_type: financials_raw
+        provider_id: yfinance_fundamentals
+        method: yf_cash_flow
+      - evidence_type: financials_raw
+        provider_id: alpha_vantage_fundamentals
+        method: alpha_vantage_cash_flow
+      - evidence_type: financials_raw
+        provider_id: akshare_fundamentals
+        method: akshare_cash_flow
+    fields:
+      operating_cash_flow: Operating cash flow reported by the provider.
+      investing_cash_flow: Investing cash flow reported by the provider.
+      financing_cash_flow: Financing cash flow reported by the provider.
+      free_cash_flow: Free cash flow when supplied.
+      capex: Capital expenditures when supplied.
+      fcf_margin: Free-cash-flow margin when supplied.
+
+  fundamentals_raw_ratios:
+    description: >-
+      Company profile and valuation/fundamental ratios. Exact metric names and
+      units vary by provider and are shown in each provider-specific schema.
+    aliases:
+      - evidence_type: fundamentals_raw
+    fields:
+      raw_info: Original provider fields when preserved.
+      pe_ttm: Trailing price-to-earnings ratio when supplied.
+      pe_forward: Forward price-to-earnings ratio when supplied.
+      pb_ratio: Price-to-book ratio when supplied.
+      ps_ratio: Price-to-sales ratio when supplied.
+      ev_ebitda: Enterprise-value-to-EBITDA ratio when supplied.
+      roe: Return on equity when supplied.
+      roic: Return on invested capital when supplied.
+      dividend_yield: Dividend yield when supplied.
+      interest_coverage: Interest coverage ratio when supplied.
+      altman_z: Altman Z-score when supplied.
+
+  fundamentals_raw_insider:
+    description: Insider and major-holder transaction data.
+    aliases:
+      - evidence_type: insider_raw
+    fields:
+      insider_transactions: Provider-reported insider transaction records.
+      insider_name: Insider name or title when supplied.
+      transaction_type: Transaction type when supplied.
+      shares: Share count when supplied.
+      price: Transaction price when supplied.
+      filing_date: Filing date when supplied.
+      ownership_pct_change: Change in ownership percentage when supplied.

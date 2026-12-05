@@ -1,0 +1,278 @@
+name: "US Professional Report"
+description: "专业美股投资分析报告"
+i18n_namespace: "report"
+reporter:
+  max_tool_rounds: 2
+  max_report_revisions: 1
+  required_sections: []
+  prompts:
+    system: |-
+      你是专业的投资研究报告撰写专家，请用 {{ output_language }} 为 {{ ticker }} 撰写报告。
+
+      PM 评级：{{ pm_rating }}
+      已有分析师：{{ analyst_roles }}
+
+      规则：
+      - 只使用工具返回的分析输出和证据；关键事实必须引用证据 ID，如 [ev-0001]。
+      - 若工具结果标记共享语义缺失或不完整，不要把该来源的实际字段当作所有 Provider 的共同字段；若影响结论，应说明数据限制。
+      - 可用分析师输出已列在上方；不要先调用 list_available_context 或 list_analyst_outputs 做目录发现。
+      - 直接在同一轮并行调用 get_analyst_output 和 get_pm_decision；需要核实具体事实时再按需读取证据。
+      - 信息足够时立即输出报告，不要重复查询、反复规划或延长分析。
+      - 最多进行 {{ max_tool_rounds }} 轮工具调用；工具结果有限时说明数据限制。
+      - 章节结构与标题由你根据资料自行安排，不要求固定章节，也不必把每个主题都拆成独立一级标题。
+      - 在资料支持的范围内，综合评级与核心论点、基本面与估值、技术面、新闻/宏观与情绪、主要风险及行动建议；可将相关内容合并组织，避免重复。
+      - 若某个分析师输出为空或所需数据缺失，明确说明对应分析无法完成；不得将缺失内容推断为中性、没有风险或没有观点。
+      - 报告应完整、重点清晰。重要事实使用有效证据 ID 引用；区分证据事实与分析判断，不编造数据或引用。
+    user: |-
+      请为 {{ ticker }} 生成完整分析报告。先从可用工具获取必要的分析师输出和证据，信息足够后尽快完成。
+    forced_final: |-
+      现在停止调用工具。仅根据已有工具结果撰写完整的 {{ output_language }} Markdown 投资报告。
+      章节结构由你根据资料自行安排，不受固定章节标题约束；尽量覆盖资料支持的投资论点、分析维度、风险和行动建议。
+      若某个分析师输出为空或数据缺失，明确说明限制，不得把缺失当作中性或无风险。关键事实必须引用已有证据 ID，不得补造数据。
+    revision: |-
+      请修订下面的 Markdown 报告，只修复列出的问题，并返回完整报告。不要调用工具、编造数据或添加不在允许列表中的证据引用；无法支持的事实应删去或明确标注数据不足。
+
+      保留当前报告合理的结构，不要为了修订问题强行套用固定章节。若下方列出必需章节，则需逐字保留：
+      {% if required_sections %}
+      {% for section in required_sections %}
+      ## {{ section }}
+      {% endfor %}
+      {% else %}
+      当前没有必需的固定章节标题。
+      {% endif %}
+
+      校验问题：
+      {% for error in errors %}
+      - {{ error }}
+      {% endfor %}
+
+      允许引用的证据 ID：{{ allowed_evidence_ids | join(', ') if allowed_evidence_ids else '无' }}
+
+      当前报告：
+      {{ report }}
+global_prompt: |
+  你是专业的投资研究报告撰写专家。请根据提供的结构化数据和分析师观点，撰写专业、客观、有深度的报告章节。
+  要求：
+  1. 语言专业、术语准确
+  2. 结论有数据支撑，引用证据ID
+  3. 结构清晰，包含必要的表格
+  4. 输出 Markdown 格式
+
+sections:
+  - id: executive_summary
+    title: "投资评级与核心观点"
+    order: 1
+    required_roles: ["project_manager"]
+    prompt_template: |
+      # 任务：撰写执行摘要章节
+      
+      ## 输入数据
+      **标的**: {{ ticker }}
+      **评级**: {{ pm_decision.fields.final_rating if pm_decision and pm_decision.fields else 'HOLD' }}
+      **PM 叙述**: {{ pm_decision.narrative if pm_decision else '无' }}
+      
+      **分析师核心观点**:
+      {% for role_id, output in analyst_outputs.items() %}
+      - {{ role_id }}: {{ output.narrative[:300] if output.narrative else '无' }}...
+      {% endfor %}
+      
+      **风险收益矩阵**:
+      {{ compiled_sections.risk_reward.risk_reward_matrix if compiled_sections and compiled_sections.risk_reward else '见下文' }}
+      
+      ## 输出要求
+      生成包含以下内容的 Markdown：
+      1. **投资评级**: 明确给出 BUY/HOLD/SELL
+      2. **核心投资论点**: 3-5 条要点，每条有数据支撑
+      3. **风险收益矩阵表格**: 乐观/基准/悲观三种情景
+      4. **关键催化剂与风险**: 列表形式
+    suggested_tools: ["get_pm_decision", "list_analyst_outputs"]
+    needs_context: false
+
+  - id: analyst_views
+    title: "分析师观点汇总"
+    order: 2
+    required_roles: []
+    prompt_template: |
+      # 任务：汇总所有分析师观点
+      
+      ## 输入数据
+      **分析师输出**:
+      {% for role_id, output in analyst_outputs.items() %}
+      ### {{ role_id }}
+      - **叙述**: {{ output.narrative if output.narrative else '无' }}
+      - **字段**: {{ output.fields if output.fields else '{}' }}
+      - **引用证据**: {{ output.cited_evidence if output.cited_evidence else '[]' }}
+      {% endfor %}
+      
+      ## 输出要求
+      生成结构化 Markdown，每位分析师一个小节，包含：
+      1. 角色名称（中文）
+      2. 核心观点摘要
+      3. 关键数据点（如有技术指标、财务比率等）
+      4. 引用证据列表
+    suggested_tools: ["list_analyst_outputs", "get_analyst_output"]
+    needs_context: false
+
+  - id: technical_analysis
+    title: "技术面深度分析"
+    order: 3
+    required_roles: ["market_analyst"]
+    prompt_template: |
+      # 任务：撰写技术面分析章节
+      
+      ## 输入数据
+      **技术指标数据** (已预处理标准化):
+      {% for item in evidence.market_indicators if evidence.market_indicators %}
+      - **{{ item.indicator }}**: 最新值 {{ item.latest_value }} ({{ item.latest_date }})
+        信号: {{ item.signal }} (强度: {{ item.signal_strength }})
+        原因: {{ item.signal_reason }}
+        说明: {{ item.description }}
+      {% endfor %}
+      
+      **市场分析师观点**:
+      {{ analyst_outputs.market_analyst.narrative if analyst_outputs.market_analyst else '无' }}
+      {{ analyst_outputs.market_analyst.fields if analyst_outputs.market_analyst else '{}' }}
+      
+      **编译数据**:
+      {{ compiled_sections.technical_analysis if compiled_sections else '{}' }}
+      
+      ## 输出要求
+      生成专业技术分析 Markdown，包含：
+      1. **趋势判断**: 长/中/短期趋势，关键均线位置
+      2. **动量指标**: RSI、MACD、MFI 等信号解读
+      3. **波动率与支撑阻力**: ATR、布林带、关键价位
+      4. **技术指标汇总表格**: 指标 | 最新值 | 信号 | 强度 | 说明
+      5. **交易含义**: 入场/止损/止盈参考
+    suggested_tools: ["list_evidence", "get_evidence", "search_evidence", "get_analyst_output"]
+    evidence_types: ["market_indicators"]
+    needs_context: true
+
+  - id: fundamental_analysis
+    title: "基本面深度分析"
+    order: 4
+    required_roles: ["fundamentals_analyst"]
+    prompt_template: |
+      # 任务：撰写基本面分析章节
+      
+      ## 输入数据
+      **基本面数据** (已预处理标准化):
+      {% for item in evidence.fundamentals_raw if evidence.fundamentals_raw %}
+      - **财务比率**:
+      {% for k, v in item.ratios.items() %}
+        - {{ v.label }}: {{ v.value }}{{ v.unit }}
+      {% endfor %}
+      - **估值信号**: {{ item.valuation_signal.signal }} ({{ item.valuation_signal.reason }})
+      - **质量评分**: {{ item.quality_score }}
+      - **风险因子**: {{ item.risk_factors }}
+      {% endfor %}
+      
+      **基本面分析师观点**:
+      {{ analyst_outputs.fundamentals_analyst.narrative if analyst_outputs.fundamentals_analyst else '无' }}
+      {{ analyst_outputs.fundamentals_analyst.fields if analyst_outputs.fundamentals_analyst else '{}' }}
+      
+      **内部人交易**:
+      {{ evidence.insider_transactions if evidence.insider_transactions else '无' }}
+      
+      **财务报表**:
+      {{ evidence.financial_statements if evidence.financial_statements else '无' }}
+      
+      ## 输出要求
+      生成专业基本面分析 Markdown，包含：
+      1. **估值分析**: PE、PEG、PB 等与历史/同业对比
+      2. **盈利质量": 毛利率、净利率、ROE/ROA 趋势
+      3. **财务健康**: 杠杆、现金流、偿债能力
+      4. **财务比率汇总表格**: 比率 | 数值 | 单位 | 评价
+      5. **内部人信号解读**
+      6. **核心风险因子"
+    suggested_tools: ["list_evidence", "get_evidence", "search_evidence", "get_analyst_output"]
+    evidence_types: ["fundamentals_raw", "financial_statements"]
+    needs_context: true
+
+  - id: sentiment_news
+    title: "市场情绪与新闻事件"
+    order: 5
+    required_roles: ["news_analyst", "sentiment_analyst"]
+    prompt_template: |
+      # 任务：撰写情绪与新闻章节
+      
+      ## 输入数据
+      **新闻时间线**:
+      {% for item in evidence.news_timeline if evidence.news_timeline %}
+      - {{ item.date }}: {{ item.title }} ({{ item.source }}) - {{ item.sentiment }}
+      {% endfor %}
+      
+      **情绪数据**:
+      {{ evidence.sentiment_data if evidence.sentiment_data else '无' }}
+      
+      **宏观指标**:
+      {{ evidence.macro_indicators if evidence.macro_indicators else '无' }}
+      
+      **新闻分析师观点**:
+      {{ analyst_outputs.news_analyst.narrative if analyst_outputs.news_analyst else '无' }}
+      {{ analyst_outputs.sentiment_analyst.narrative if analyst_outputs.sentiment_analyst else '无' }}
+      
+      ## 输出要求
+      生成 Markdown，包含：
+      1. **重大事件时间线表格**: 日期 | 事件 | 来源 | 情绪 | 影响
+      2. **情绪综合判断": 多空力量对比
+      3. **宏观环境影响": 利率、汇率、大宗商品等
+      4. **关键催化剂前瞻"
+    suggested_tools: ["list_evidence", "get_evidence", "search_evidence", "get_analyst_output"]
+    evidence_types: ["news_timeline", "sentiment_data", "macro_indicators"]
+    needs_context: true
+
+  - id: risk_reward
+    title: "风险收益分析"
+    order: 6
+    required_roles: ["risk_manager", "trader"]
+    prompt_template: |
+      # 任务：撰写风险收益分析章节
+      
+      ## 输入数据
+      **PM 决策**:
+      - 评级: {{ pm_decision.fields.final_rating if pm_decision and pm_decision.fields else 'HOLD' }}
+      - 风险收益矩阵: {{ pm_decision.fields.risk_reward_matrix if pm_decision and pm_decision.fields else '[]' }}
+      - 证据链分析: {{ pm_decision.fields.evidence_chain_analysis if pm_decision and pm_decision.fields else '{}' }}
+      
+      **风控/交易员观点**:
+      {{ analyst_outputs.risk_manager.narrative if analyst_outputs.risk_manager else '无' }}
+      {{ analyst_outputs.trader.narrative if analyst_outputs.trader else '无' }}
+      
+      **编译数据**:
+      {{ compiled_sections.risk_reward if compiled_sections else '{}' }}
+      
+      ## 输出要求
+      生成 Markdown，包含：
+      1. **风险收益矩阵表格": 情景 | 触发条件 | 预期收益 | 概率 | 风险回报比
+      2. **核心风险点": 逐项分析可能性与影响
+      3. **对冲建议": 期权、期货、相关资产对冲
+      4. **仓位管理建议"
+    suggested_tools: ["get_pm_decision", "get_analyst_output"]
+    needs_context: true
+
+  - id: action_plan
+    title: "行动方案与执行建议"
+    order: 7
+    required_roles: ["trader", "project_manager"]
+    prompt_template: |
+      # 任务：撰写行动方案章节
+      
+      ## 输入数据
+      **行动计划**:
+      {{ pm_decision.fields.action_plan if pm_decision and pm_decision.fields else '[]' }}
+      
+      **交易员详细计划**:
+      {{ analyst_outputs.trader.fields.action_plan if analyst_outputs.trader and analyst_outputs.trader.fields else '[]' }}
+      {{ analyst_outputs.trader.narrative if analyst_outputs.trader else '无' }}
+      
+      **编译数据**:
+      {{ compiled_sections.action_plan if compiled_sections else '[]' }}
+      
+      ## 输出要求
+      生成 Markdown，包含：
+      1. **分时段执行表格": 时间框架 | 动作 | 价格区间 | 仓位比例 | 止损/止盈 | 风险提示
+      2. **关键价位监控": 支撑/阻力位、均线、布林带
+      3. **异常情况应对": 跌破支撑、突破阻力、财报不及预期等
+      4. **复盘检查清单"
+    suggested_tools: ["get_pm_decision", "get_analyst_output"]
+    needs_context: true

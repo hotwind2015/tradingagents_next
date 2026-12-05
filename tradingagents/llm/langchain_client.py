@@ -1,0 +1,124 @@
+"""对接 LangChain ChatOpenAI 的共享限流与有界重试。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from langchain_openai import ChatOpenAI
+from pydantic import Field
+
+from tradingagents.llm.rate_limiter import (
+    get_limiter,
+    is_retryable_llm_error,
+)
+
+logger = logging.getLogger("tradingagents.llm")
+
+
+class RateLimitedChatOpenAI(ChatOpenAI):
+    """为 LangChain 同步/异步请求复用进程内 RPM 限流器。
+
+    ``rate_limit_key`` 默认按 provider 区分，避免不同厂商共用同一个
+    RPM 配额。旧的默认 kv 键是 ``global``。
+    """
+
+    rate_limit_key: str = Field(default="global")
+    rate_limit_rpm: int = Field(default=30, gt=0)
+    rate_limit_retries: int = Field(default=5, ge=0)
+    rate_limit_retry_delay: float = Field(default=30.0, ge=0)
+
+    def _generate(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ):
+        limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
+        for attempt in range(self.rate_limit_retries + 1):
+            limiter.wait()
+            try:
+                return super()._generate(
+                    messages,
+                    stop=stop,
+                    run_manager=run_manager,
+                    **kwargs,
+                )
+            except Exception as exc:
+                if not is_retryable_llm_error(exc) or attempt >= self.rate_limit_retries:
+                    raise
+                wait_time = self.rate_limit_retry_delay * (2**attempt)
+                logger.warning(
+                    "LangChain LLM request rate-limited; retrying in %.0fs "
+                    "(attempt %d/%d): %s",
+                    wait_time,
+                    attempt + 1,
+                    self.rate_limit_retries,
+                    exc,
+                )
+                time.sleep(wait_time)
+
+        raise RuntimeError("LLM retry loop exited unexpectedly")
+
+    async def _agenerate(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ):
+        limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
+        for attempt in range(self.rate_limit_retries + 1):
+            await asyncio.to_thread(limiter.wait)
+            try:
+                return await super()._agenerate(
+                    messages,
+                    stop=stop,
+                    run_manager=run_manager,
+                    **kwargs,
+                )
+            except Exception as exc:
+                if not is_retryable_llm_error(exc) or attempt >= self.rate_limit_retries:
+                    raise
+                wait_time = self.rate_limit_retry_delay * (2**attempt)
+                logger.warning(
+                    "Async LangChain LLM request rate-limited; retrying in %.0fs "
+                    "(attempt %d/%d): %s",
+                    wait_time,
+                    attempt + 1,
+                    self.rate_limit_retries,
+                    exc,
+                )
+                await asyncio.sleep(wait_time)
+
+        raise RuntimeError("Async LLM retry loop exited unexpectedly")
+
+
+def create_rate_limited_chat_openai(
+    model_config: dict[str, Any] | None = None,
+    *,
+    default_max_tokens: int = 1500,
+    default_timeout: int = 120,
+) -> RateLimitedChatOpenAI:
+    """Create the shared LangChain client using the configured provider settings."""
+    from tradingagents.config.settings import get_env_settings
+
+    env = get_env_settings()
+    config = model_config or {}
+    api_key = env.llm_api_key.get_secret_value() if env.llm_api_key else None
+    return RateLimitedChatOpenAI(
+        base_url=config.get("base_url") or env.llm_base_url,
+        api_key=config.get("api_key") or api_key,
+        model=config.get("model") or env.llm_model,
+        temperature=config.get("temperature", 0.2),
+        max_tokens=config.get("max_tokens", default_max_tokens),
+        timeout=config.get("timeout", default_timeout),
+        max_retries=0,
+        rate_limit_key=config.get("rate_limit_key", "global"),
+        rate_limit_rpm=config.get("rpm", 30),
+        rate_limit_retries=config.get("max_retries", 5),
+        rate_limit_retry_delay=config.get("retry_delay", 30),
+    )

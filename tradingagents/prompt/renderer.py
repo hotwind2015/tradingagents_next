@@ -51,3 +51,8 @@ class PromptRenderer:
         context["output_language"] = context.get("output_language", "English")
         template = self.env.get_template(template_name)
         return template.render(**context)
+
+    def render_string(self, template_source: str, context: dict[str, Any]) -> str:
+        """Render an inline Jinja2 template with the same environment as file templates."""
+        template = self.env.from_string(template_source)
+        return template.render(**context)

@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 分析角色、项目经理 | `role` | `role_id` | `prepare_context()`、`parse_output()` |
 | 证据数据提供者（DataProvider） | `provider` | `provider_id` | `fetch(DataRequest)` |
-| 大语言模型 | `llm` | `llm_id` | `invoke(prompt, model_config)` |
+| 大语言模型 | `llm` | `llm_id` | `get_chat_model()` |
 
 运行时通过 `--plugin-dir` 指定一个或多个插件目录，并递归加载其中的 Python 文件。插件类需要有可无参数调用的构造函数，并声明对应的 `plugin_type` 和 ID。自定义插件 ID 与已加载插件冲突时，自定义插件会覆盖先前注册的同类型插件。
 
@@ -74,31 +74,42 @@ class MockProvider(DataProvider):
 
 ## 4. LLM 提供者示例
 
-LLM 插件接收提示词和模型参数，返回字符串。通常返回 JSON 字符串，再由角色的 `parse_output()` 转换为 `RoleOutput`。
+LLM 插件必须实现 `get_chat_model()`，返回一个 LangChain `BaseChatModel`。框架会根据角色的 `model_tier` 选择 `quick` 或 `deep` 客户端，并把同一个模型注入分析、PM 和报告流程。`invoke()` 由 `BaseLLMClient` 提供兼容实现，插件不需要自己编写。
 
 ```python
 import json
-from typing import Any
 
-from tradingagents.llm.base import LLMClient
+from tradingagents.llm.base import BaseLLMClient
+from tradingagents.llm.mock_client import MockChatModel
 
 
-class MockLLM(LLMClient):
+class MockLLM(BaseLLMClient):
     plugin_type = "llm"
     llm_id = "mock"
 
-    def invoke(self, prompt: str, model_config: dict[str, Any]) -> str:
-        return json.dumps(
-            {
-                "fundamental_score": 0.8,
-                "narrative": "这是模拟分析结果，不会调用真实模型。",
-                "cited_evidence": [],
-            },
-            ensure_ascii=False,
+    def get_chat_model(self):
+        return MockChatModel(
+            responses=[
+                json.dumps(
+                    {
+                        "fundamental_score": 0.8,
+                        "narrative": "这是模拟分析结果，不会调用真实模型。",
+                        "cited_evidence": [],
+                    },
+                    ensure_ascii=False,
+                )
+            ]
         )
 ```
 
-此 Mock 实现适合验证流程和插件接线，不会理解或分析输入提示词。
+插件构造函数统一接收 `provider`、`model`、`base_url`、`api_key`、`temperature`、`max_tokens`、`timeout`、`rpm` 以及 `models.provider_args` 中未消费的扩展参数。只实现 `invoke()` 的旧插件会在加载时得到明确的迁移错误，不再静默降级。
+
+内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`glm`、`minimax`、`openrouter`、`ollama` 等）、`anthropic`、`google` 和用于本地验证的 `mock`。API Key 通过 `.env` 或环境变量提供；端点与运行参数通过 `models.quick` / `models.deep` / `models.provider_args` 配置。Anthropic 和 Google 需要安装可选依赖：
+
+```bash
+pip install tradingagents[anthropic]
+pip install tradingagents[google]
+```
 
 ## 5. 分析角色与项目经理示例
 
@@ -219,8 +230,8 @@ data:
 
 models:
   provider: mock
-  quick: {temperature: 0.1}
-  deep: {temperature: 0.2}
+  quick: {model: mock-quick, temperature: 0.1}
+  deep: {model: mock-deep, temperature: 0.2}
 
 roles:
   mock_fundamentals:
@@ -269,122 +280,35 @@ tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
 
 ### 9.1 证据 JSON 结构
 
-每个 `ev-XXXX.json` 包含：
+运行时采集的证据保存在 `runs/<run_id>/raw/ev-XXXX.json`。当前文件包含序列化后的 `EvidenceItem` 字段和 provider 返回的 `raw_payload`。
 
-| 字段 | 说明 |
-|------|------|
-| `indicator`、`values` 等 | Provider 返回的原始载荷（因 provider 而异） |
-| `_template_meta` | 自动生成的模板编写指引（见下） |
-| `_evidence_meta` | 完整证据元数据（ID、类型、provider、summary、lineage、质量评分等） |
+顶层包含证据身份/溯源信息（如 `evidence_id`、`evidence_type`、`provider`、`method`）、可用的参数和 metadata，以及 `raw_payload`。载荷结构取决于 provider 和 method。
 
-### 9.2 `_template_meta` — 模板作者的指引
+当前 `EvidenceStore` **不会**生成 `_template_meta`、`jinja_paths` 或 `_evidence_meta`，不要把这些字段当作现有文件格式或模板作者的依赖。
 
-```json
-"_template_meta": {
-  "raw_payload_schema": {
-    "type": "object",
-    "jinja_path": "raw_payload",
-    "properties": {
-      "indicator": { "type": "string", "jinja_path": "raw_payload.indicator", "example": "rsi" },
-      "values": {
-        "type": "object",
-        "jinja_path": "raw_payload.values",
-        "properties": {
-          "2026-11-24": { "type": "string", "jinja_path": "raw_payload.values.2026-11-24", "example": "56.85" }
-        },
-        "keys": ["2026-11-25", "2026-11-24", ...],
-        "example": { "2026-11-25": "N/A", "2026-11-24": "56.85" }
-      },
-      "as_of_date": { "type": "string", "jinja_path": "raw_payload.as_of_date", "example": "2026-11-25" },
-      "look_back_days": { "type": "integer", "jinja_path": "raw_payload.look_back_days", "example": 30 }
-    }
-  },
-  "jinja_paths": [
-    "raw_payload.indicator",
-    "raw_payload.values",
-    "raw_payload.values.2026-11-24",
-    "raw_payload.as_of_date",
-    "raw_payload.look_back_days",
-    "raw_payload.description"
-  ],
-  "top_level_keys": ["indicator", "values", "as_of_date", "look_back_days", "description"]
-}
+### 9.2 实际 Schema 与字段发现
+
+- 使用 Evidence 工具 `list_evidence_types` 和 `get_evidence_schema` 查看当前 run 中实际存在的证据，包括按 provider/method 区分的字段结构及共享语义配置状态。
+- 使用 `tradingagents evidence type-report --task-id <run_id>` 审阅共享 evidence type 配置覆盖情况。报告可以列出候选配置，但不会写入或覆盖正式配置。
+- 不同 provider 的 schema 必须分开呈现。共享 `fields` 用于说明跨来源通用语义，不是必需字段清单，也不代表每个 provider 都会返回全部字段。
+- JSON 中嵌入 CSV 时，应明确识别 CSV 格式和列名；CSV 列不是 JSON 顶层字段，只有实际解析/检查到的列才能报告为可用字段。
+
+### 9.3 Jinja2 模板取值
+
+先根据实际 provider schema 或 raw 文件确认字段。对于可能与字典方法冲突的键（如 `values`、`keys`、`items`），必须使用括号语法：
+
+```jinja2
+{% for ev in evidence %}
+- [{{ ev.evidence_id }}] {{ ev.summary }}
+{% if ev.raw_payload["values"] is mapping %}
+  **关键数值 (最近 5 个交易日)：**
+  {% for k, v in (ev.raw_payload["values"].items() | list)[-5:] %}
+  - {{ k }}: {{ v }}
+  {% endfor %}
+{% endif %}
+{% endfor %}
 ```
 
-#### 关键字段说明
+### 9.4 Provider 开发最佳实践
 
-| 字段 | 用途 |
-|------|------|
-| `raw_payload_schema` | 完整载荷的递归 JSON Schema，每个字段都有 `jinja_path` |
-| `jinja_paths` | 所有叶子字段的扁平访问路径列表 — **可直接复制到模板** |
-| `top_level_keys` | 根层级键名快览 |
-
-### 9.3 模板中如何使用
-
-1. **先跑一次**生成证据文件：
-   ```bash
-   tradingagents run --ticker AAPL --config config/default.yaml --lang zh-CN
-   ```
-
-2. **打开任意 `runs/<run_id>/raw/ev-XXXX.json`**，查看 `_template_meta.jinja_paths`
-
-3. **复制路径**并在 Jinja2 模板中使用（加 `ev.raw_payload.` 前缀）：
-   ```jinja2
-   {% for ev in evidence %}
-   - [{{ ev.evidence_id }}] {{ ev.summary }}
-   {% if ev.raw_payload["values"] is mapping %}
-     **关键数值 (最近 5 个交易日)：**
-     {% for k, v in (ev.raw_payload["values"].items() | list)[-5:] %}
-     - {{ k }}: {{ v }}
-     {% endfor %}
-   {% endif %}
-   {% endfor %}
-   ```
-
-   > **重要**：键名可能与 Python dict 方法冲突（如 `values`、`keys`、`items`），请用括号语法 `ev.raw_payload["values"]`，不要用点号 `ev.raw_payload.values`。
-
-### 9.4 `_evidence_meta` — 完整证据上下文
-
-```json
-"_evidence_meta": {
-  "evidence_id": "ev-0001",
-  "evidence_type": "market_indicators",
-  "provider": "yfinance_kline",
-  "method": "stockstats",
-  "summary": "rsi values from 2026-10-26 to 2026-11-25",
-  "fetched_at": "2026-11-25T14:00:38.853340+00:00",
-  "fallback_hit": false,
-  "metadata": {
-    "source_provider": "yfinance_kline",
-    "source_method": "stockstats",
-    "processing_level": "raw",
-    "processing_chain": ["fetch"],
-    "quality_scores": { "completeness": 1.0, "freshness": 1.0 }
-  },
-  "lineage": []
-}
-```
-
-可用于调试、审计、报告中展示数据溯源。
-
-### 9.5 Provider 开发最佳实践
-
-实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**。Schema 推导完全自动，支持任意结构（对象、数组、嵌套），store 端无需改代码。
-
-若 provider 有特殊字段需提示模板作者，可在 raw_payload 中加入可选的 `_template_hint`（会被合并到 `_template_meta`）：
-```python
-RawEvidence(
-    ...
-    raw_payload={
-        "my_custom_field": [...],
-        "_template_hint": {
-            "category": "technical",
-            "description": "自定义波动率指标，用 ev.raw_payload.my_custom_field 遍历"
-        }
-    }
-)
-```
-
----
-
-这样模板作者**完全不需要读 provider 代码** — 跑一次、打开 JSON、复制 `jinja_paths`、粘贴进模板即可。
+实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**，并保留 provider 自身的数据结构。Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段，不能假设所有来源的载荷结构相同。

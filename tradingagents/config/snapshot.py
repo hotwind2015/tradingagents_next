@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -7,11 +8,23 @@ import yaml
 
 from tradingagents.models.config import EffectiveConfig
 
-REDACT_MARKERS = ("api_key", "apikey", "secret", "token", "password")
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?:^|[._-])("
+    r"api[_-]?key|apikey|secret|password|passwd|token|tokens|"
+    r"private[_-]?key|credential|access[_-]?key"
+    r")(?:$|[._-])",
+    re.IGNORECASE,
+)
+
+# token 预算字段不是密钥，不能因为包含 "token" 就被脱敏。
+_NON_SECRET_SUFFIXES = ("max_tokens", "max_token", "token_limit")
+
 
 def _is_sensitive(path: str) -> bool:
     lowered = path.lower()
-    return any(marker in lowered for marker in REDACT_MARKERS)
+    if lowered.endswith(_NON_SECRET_SUFFIXES):
+        return False
+    return bool(_SENSITIVE_KEY_RE.search(lowered))
 
 # === 新增 recipe_data 参数 ===
 def write_snapshot(config: EffectiveConfig, path: Path, recipe_data: dict[str, Any] | None = None) -> list[str]:

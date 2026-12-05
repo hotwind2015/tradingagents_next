@@ -91,6 +91,35 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` is optional. Do not commit a `.env` file containing real credentials.
 
+The `quick` and `deep` tiers can use different providers, models, endpoints, and key environment variables. API keys still come from `.env` or environment variables; `config/default.yaml` and user recipes only store endpoints and runtime parameters:
+
+```yaml
+models:
+  provider: openai
+  quick:
+    provider: openai
+    model: gpt-4o-mini
+    temperature: 0.1
+    max_tokens: 2000
+    timeout: 120
+    api_key_env: OPENAI_API_KEY
+  deep:
+    provider: deepseek
+    model: deepseek-chat
+    base_url: https://api.deepseek.com
+    api_key_env: DEEPSEEK_API_KEY
+    temperature: 0.2
+    max_tokens: 8000
+    timeout: 300
+  provider_args:
+    openai:
+      rpm: 30
+    deepseek:
+      rpm: 20
+```
+
+Built-in providers include the OpenAI-compatible family, `anthropic`, `google`, and `mock`. Anthropic and Google require optional dependencies: `pip install tradingagents[anthropic]` or `pip install tradingagents[google]`. When `api_key_env` is omitted, standard provider keys are used (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and so on).
+
 ### Custom Configuration and Plugins
 
 Pass a YAML recipe with `--config` and load custom plugins with `--plugin-dir`:
@@ -108,7 +137,7 @@ The default configuration is in `config/default.yaml`. A user recipe is merged w
 - `roles`: Role IDs, consumed and produced data types, prompt templates, and model tiers (`quick` or `deep`).
 - `team`: Analyst roles and the final project manager role.
 - `data.provider_chain`: Ordered data providers for each evidence type.
-- `models.provider`: LLM provider ID; `models.quick` and `models.deep`: parameters for each model tier.
+- `models.provider`: Default LLM provider ID; `models.quick` and `models.deep`: per-tier settings including `provider`, `model`, `base_url`, `api_key_env`, `temperature`, `max_tokens`, `timeout`, and `rpm`; `models.provider_args`: provider-specific advanced parameters.
 - `output.lang`: Report language, such as `zh-CN` or `en-US`.
 - `prompt_persistence`: Prompt persistence strategy: `full`, `digest`, or `off`.
 

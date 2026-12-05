@@ -91,6 +91,35 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` 为可选项。请勿将包含真实密钥的 `.env` 文件提交到版本库。
 
+`quick` 和 `deep` 可以分别使用不同的 provider、模型、端点和 Key 环境变量。API Key 仍通过 `.env` / 环境变量提供，`config/default.yaml` 或用户配置只保存端点与运行参数：
+
+```yaml
+models:
+  provider: openai
+  quick:
+    provider: openai
+    model: gpt-4o-mini
+    temperature: 0.1
+    max_tokens: 2000
+    timeout: 120
+    api_key_env: OPENAI_API_KEY
+  deep:
+    provider: deepseek
+    model: deepseek-chat
+    base_url: https://api.deepseek.com
+    api_key_env: DEEPSEEK_API_KEY
+    temperature: 0.2
+    max_tokens: 8000
+    timeout: 300
+  provider_args:
+    openai:
+      rpm: 30
+    deepseek:
+      rpm: 20
+```
+
+内置 provider 包括 OpenAI 兼容族、`anthropic`、`google` 和 `mock`。选择 `anthropic` / `google` 时需要安装可选依赖：`pip install tradingagents[anthropic]` 或 `pip install tradingagents[google]`。未指定 `api_key_env` 时，框架会按 provider 读取标准环境变量（如 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`）。
+
 ### 自定义配置和插件
 
 通过 `--config` 指定 YAML 配方，并通过 `--plugin-dir` 加载自定义插件：
@@ -108,7 +137,7 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 - `roles`：角色 ID、输入/输出数据、提示词模板和模型档位（`quick` 或 `deep`）。
 - `team`：参与分析的角色列表和最终报告角色。
 - `data.provider_chain`：每类证据使用的数据提供者及其顺序。
-- `models.provider`：LLM 提供者 ID；`models.quick` 和 `models.deep`：不同模型档位的参数。
+- `models.provider`：默认 LLM 提供者 ID；`models.quick` 和 `models.deep`：不同模型档位，可分别设置 `provider`、`model`、`base_url`、`api_key_env`、`temperature`、`max_tokens`、`timeout`、`rpm` 等；`models.provider_args`：按 provider 分组的高级参数。
 - `output.lang`：报告语言，例如 `zh-CN` 或 `en-US`。
 - `prompt_persistence`：提示词保存策略，可设为 `full`、`digest` 或 `off`。
 

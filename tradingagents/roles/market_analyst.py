@@ -1,41 +1,62 @@
+"""基于当前 run 市场证据执行有界 LangChain 分析的角色。
+
+工具调用循环、输出修复和限流控制统一复用
+:class:`~tradingagents.roles.langchain_base.LangChainAnalystMixin`，本文件
+只保留市场分析专属的输出解析。
+"""
+
 from __future__ import annotations
-from typing import Any
-from tradingagents.roles.base import AnalystRole, RoleOutput, RoleBase
-from tradingagents.run.analyst_context import AnalystContext
+
+from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
+from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
 
 
-class MarketAnalyst(RoleBase, AnalystRole):
+class MarketAnalyst(LangChainAnalystMixin, RoleBase, AnalystRole):
     role_id = "market_analyst"
     consumes = {"market_raw_kline", "market_verified_snapshot", "market_indicators"}
     produces = {"market_outlook"}
-    template = "analysts/market.j2"
-
-    def prepare_context(self, ctx: AnalystContext) -> dict[str, Any]:
-        # 获取原始证据项，使用基类的 _format_evidence 格式化为文本
-        items = ctx.evidence.to_prompt_items(self.consumes, include_raw=True)
-        evidence_text = self._format_evidence(items)
-        
-        return {
-            "ticker": ctx.ticker,
-            "evidence": evidence_text,  # 直接传字符串，模板用 {{evidence}}
-            "output_language": ctx.lang,
-        }
+    template = "analysts/market_spec.yaml"
+    verbose = False
 
     def parse_output(self, raw_response: str) -> RoleOutput:
         data = extract_json(raw_response)
-        if data:
-            return RoleOutput(
-                role_id=self.role_id,
-                fields={
-                    "market_outlook": data.get("market_outlook", "neutral"),
-                    "core_signals": data.get("core_signals", {}),
-                    "data_suggestions": data.get("data_suggestions", []),
-                },
-                narrative=data.get("narrative", ""),
-                cited_evidence=data.get("cited_evidence", []),
+        if not isinstance(data, dict):
+            raise ValueError("Market Analyst response did not contain a valid JSON object")
+
+        market_outlook = data.get("market_outlook")
+        if not isinstance(market_outlook, str) or market_outlook not in {
+            "bullish",
+            "neutral",
+            "bearish",
+        }:
+            raise ValueError(
+                "Market Analyst market_outlook must be bullish, neutral, or bearish"
             )
-        return RoleOutput(role_id=self.role_id, narrative=raw_response)
+        narrative = data.get("narrative")
+        if not isinstance(narrative, str) or not narrative.strip():
+            raise ValueError("Market Analyst response is missing a non-empty narrative")
 
+        core_signals = data.get("core_signals")
+        if not isinstance(core_signals, dict):
+            raise ValueError("Market Analyst core_signals must be a JSON object")
+        cited_evidence = data.get("cited_evidence")
+        if not isinstance(cited_evidence, list) or not all(
+            isinstance(evidence_id, str) for evidence_id in cited_evidence
+        ):
+            raise ValueError("Market Analyst cited_evidence must be a list of IDs")
+        data_suggestions = data.get("data_suggestions")
+        if not isinstance(data_suggestions, list):
+            raise ValueError("Market Analyst data_suggestions must be a list")
 
-MarketAnalyst = MarketAnalyst
+        return RoleOutput(
+            role_id=self.role_id,
+            stance=market_outlook,
+            fields={
+                "market_outlook": market_outlook,
+                "core_signals": core_signals,
+                "data_suggestions": data_suggestions,
+            },
+            narrative=narrative,
+            cited_evidence=cited_evidence,
+        )
