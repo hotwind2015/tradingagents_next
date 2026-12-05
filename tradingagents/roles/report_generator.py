@@ -60,8 +60,11 @@ class ReportGenerator(RoleBase):
     def analyze(self, ctx: "AnalystContext") -> RoleOutput:
         """生成报告主入口"""
         llm_client = ctx.shared_state.get("llm_client")
-        if not llm_client:
-            raise RuntimeError("LLM client not found in shared_state")
+        chat_model = ctx.shared_state.get("langchain_llm")
+        if llm_client is None and chat_model is None:
+            raise RuntimeError(
+                "Neither 'llm_client' nor 'langchain_llm' was found in shared_state"
+            )
         
         run_dir = getattr(ctx, 'run_dir', None)
         if not run_dir:
@@ -76,7 +79,8 @@ class ReportGenerator(RoleBase):
             self.langgraph_generator = LangGraphReportGenerator(
                 llm_client=llm_client,
                 model_config=model_config,
-                template_dir=self.config.template_dir
+                template_dir=self.config.template_dir,
+                chat_model=chat_model,
             )
         
         lang = getattr(ctx, 'lang', 'zh-CN')

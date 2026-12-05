@@ -12,7 +12,7 @@ The project supports three plugin types. The configuration concept `dataprovider
 | --- | --- | --- | --- |
 | Analyst role or project manager | `role` | `role_id` | `prepare_context()`, `parse_output()` |
 | Evidence data provider (`DataProvider`) | `provider` | `provider_id` | `fetch(DataRequest)` |
-| Large language model | `llm` | `llm_id` | `invoke(prompt, model_config)` |
+| Large language model | `llm` | `llm_id` | `get_chat_model()` |
 
 At runtime, pass one or more plugin directories with `--plugin-dir`. Python files are scanned recursively. Plugin classes must be constructible without arguments and declare the appropriate `plugin_type` and ID. A custom plugin overrides an already registered plugin of the same type and ID.
 
@@ -74,31 +74,42 @@ class MockProvider(DataProvider):
 
 ## 4. LLM Provider Example
 
-An LLM plugin receives a prompt and model configuration and returns a string. A common pattern is to return JSON and have the role's `parse_output()` convert it into a `RoleOutput`.
+An LLM plugin must implement `get_chat_model()` and return a LangChain `BaseChatModel`. The framework selects the `quick` or `deep` client from the role's `model_tier` and injects the same model into analysis, PM, and reporting. `BaseLLMClient` provides a compatibility `invoke()` implementation, so plugins do not need to write one.
 
 ```python
 import json
-from typing import Any
 
-from tradingagents.llm.base import LLMClient
+from tradingagents.llm.base import BaseLLMClient
+from tradingagents.llm.mock_client import MockChatModel
 
 
-class MockLLM(LLMClient):
+class MockLLM(BaseLLMClient):
     plugin_type = "llm"
     llm_id = "mock"
 
-    def invoke(self, prompt: str, model_config: dict[str, Any]) -> str:
-        return json.dumps(
-            {
-                "fundamental_score": 0.8,
-                "narrative": "This is a mock analysis; no real model is called.",
-                "cited_evidence": [],
-            },
-            ensure_ascii=False,
+    def get_chat_model(self):
+        return MockChatModel(
+            responses=[
+                json.dumps(
+                    {
+                        "fundamental_score": 0.8,
+                        "narrative": "This is a mock analysis; no real model is called.",
+                        "cited_evidence": [],
+                    },
+                    ensure_ascii=False,
+                )
+            ]
         )
 ```
 
-This Mock implementation is useful for testing the workflow and plugin wiring, but it does not analyze the input prompt.
+Plugin constructors receive `provider`, `model`, `base_url`, `api_key`, `temperature`, `max_tokens`, `timeout`, `rpm`, and any extra keys from `models.provider_args`. Legacy plugins that only implement `invoke()` now receive an explicit migration error instead of failing mysteriously at runtime.
+
+Built-in providers include the OpenAI-compatible family (`openai`, `deepseek`, `qwen`, `glm`, `minimax`, `openrouter`, `ollama`, and others), `anthropic`, `google`, and `mock` for local validation. API keys come from `.env` or environment variables; endpoints and runtime parameters come from `models.quick`, `models.deep`, and `models.provider_args`. Anthropic and Google require optional dependencies:
+
+```bash
+pip install tradingagents[anthropic]
+pip install tradingagents[google]
+```
 
 ## 5. Analyst Role and Project Manager Examples
 
@@ -219,8 +230,8 @@ data:
 
 models:
   provider: mock
-  quick: {temperature: 0.1}
-  deep: {temperature: 0.2}
+  quick: {model: mock-quick, temperature: 0.1}
+  deep: {model: mock-deep, temperature: 0.2}
 
 roles:
   mock_fundamentals:

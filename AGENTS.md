@@ -392,14 +392,18 @@ evidence_types:
 - 若 Analyst 的最终结构化输出无法解析，最多执行一次 YAML/Jinja 配置的无工具格式修复；仍不符合合同必须显式失败，不得用空字段或默认结论伪装成功。
 - Analyst 的 YAML/Jinja 模板应同时作为 RoleRunner 校验和持久化的 `role.template`，`analyze()` 使用同一份渲染配置生成实际消息；不得在 Python 中维护另一套提示正文。配置至少拆分 system/user，并对工具轮次等运行边界进行校验。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
+- `RoleRunner` 通过 `llm_service.resolve(tier)` 提供 `model_config`，通过 `llm_service.client(tier)` / `llm_service.chat_model(tier)` 注入 `llm_client` 和 `langchain_llm`；不得再保留自建客户端或全局共享 deep 模型的旁路。
 - PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。
 - 缓存仍按同一 `run_id` 和 `role_id` 复用，不做配置差异检查或自动失效；Reporter 输出独立于 PM 决策保存，便于 resume 时只重试未完成步骤。
 
-## 13. LLM 限流与重试
+## 13. LLM 初始化、限流与重试
 
-- `OpenAICompatibleClient` 和 LangChain 的 `RateLimitedChatOpenAI` 必须共享 `tradingagents.llm.rate_limiter` 中的进程内 limiter；新增 LLM 调用入口不得绕过该 limiter。
-- 新 LangChain 角色应复用 `create_rate_limited_chat_openai()` 工厂和当前 shared client 的 timeout 设置；不要直接构造 `ChatOpenAI` 或关闭共享 limiter。
-- 同步/异步调用均在每次尝试前获取 limiter；429、502、503、504 使用有界指数退避，SDK 自身重试关闭，避免与应用层重试叠加。
+- `tradingagents/llm` 是唯一的 LLM provider 扩展入口。Orchestrator 通过 `LLMService.from_recipe()` 按 `models.quick` / `models.deep` 解析并初始化两套客户端，再向角色上下文注入 `llm_service`、`llm_clients` 和当前档位的 `langchain_llm`。
+- LLM 插件必须实现 `get_chat_model() -> BaseChatModel`；`invoke()` 由 `BaseLLMClient` 提供兼容实现。只实现 `invoke()` 的旧插件必须得到明确的迁移错误，不得静默降级。
+- API Key 通过 `.env` / 环境变量提供（`api_key_env` 或 provider 标准变量）；端点与运行参数通过 `models.*` 和 `models.provider_args` 配置，YAML 不应作为密钥的唯一来源。
+- 角色、PM、Reporter 不得自行创建 LLM 客户端或读取 `TRADINGAGENTS_LLM_*`；RoleRunner 按角色 `model_tier` 注入对应的 client 和 ChatModel。
+- 新增 provider 时在 `tradingagents/llm` 增加客户端文件并在 `registry.py` 注册；OpenAI 兼容族复用 `OpenAICompatibleClient` 和 `provider_specs`。
+- 所有 provider 的同步/异步请求共享 `tradingagents.llm.rate_limiter.get_limiter()`，限流 key 默认按 provider 隔离；429、502、503、504 使用有界指数退避，SDK 自身重试关闭。
 - 进程内 RPM 只能控制本进程发出的请求，无法统计其他进程或共用 API key 的调用，也不能绕过服务端 token/quota 限制；收到 429 时仍须保留明确错误和有限重试。
 
 ## 14. Agent 工作与计划管理

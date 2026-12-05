@@ -20,8 +20,7 @@ class RoleRunner:
         state_manager: Any,
         renderer: Any,
         persister: Any,
-        llm: Any,
-        model_configs: dict[str, dict[str, Any]],
+        llm_service: Any,
         output_language: str,
         ticker: str,
         i18n: Any,
@@ -31,8 +30,7 @@ class RoleRunner:
         self.state_manager = state_manager
         self.renderer = renderer
         self.persister = persister
-        self.llm = llm
-        self.model_configs = model_configs
+        self.llm_service = llm_service
         self.output_language = output_language
         self.ticker = ticker
         self.i18n = i18n
@@ -61,6 +59,7 @@ class RoleRunner:
         self.logger.info(
             self.i18n.t("run.analyst_started", role_id=role.role_id)
         )
+        tier = role_spec.model_tier
         role_ctx = AnalystContext(
             run_id=parent_ctx.run_id,
             run_dir=parent_ctx.run_dir,
@@ -71,8 +70,8 @@ class RoleRunner:
             prior_outputs=dict(parent_ctx.prior_outputs),
             shared_state=parent_ctx.shared_state,
             role_args=role_spec.args,
-            model_tier=role_spec.model_tier,
-            model_config=self.model_configs[role_spec.model_tier],
+            model_tier=tier,
+            model_config=self.llm_service.resolve(tier).to_runtime_dict(),
             consumes=role_spec.consumes,
         )
 
@@ -81,7 +80,9 @@ class RoleRunner:
         role_ctx.shared_state = {
             **parent_ctx.shared_state,
             "prompt_renderer": self.renderer,
-            "llm_client": self.llm,
+            "llm_service": self.llm_service,
+            "llm_client": self.llm_service.client(tier),
+            "langchain_llm": self.llm_service.chat_model(tier),
         }
         output = role.analyze(role_ctx)
         self.state_manager.save_output(role_spec.role_id, output)
@@ -128,7 +129,6 @@ class RoleRunner:
             role_cls = self.plugin_manager.get("role", role_spec.role_id)
             role = role_cls()
             if hasattr(role, "configure"):
-                print(f"DEBUG: Configuring {role_spec.role_id} with args: {role_spec.args}")
                 role.configure(role_spec.args)
             self._role_instances[role_spec.role_id] = role
         return role

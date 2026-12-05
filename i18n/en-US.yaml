@@ -83,6 +83,7 @@ run:
   plugin_dirs_resolved: "Resolved plugin directories: {plugin_dirs}"
   no_custom_plugins: "No custom plugin directories specified; using built-in plugins only."
   llm_initialized: "Initialized LLM provider: {provider_id}"
+  llm_tier_initialized: "Initialized {tier} model: {provider}/{model}"
   llm_provider_not_found: "LLM provider '{provider_id}' was not found. Check the recipe or plugin directories."
   analyst_role_not_found: "Role '{role_id}' is not defined in the roles configuration."
   manager_role_not_found: "Project manager role '{role_id}' is not defined in the roles configuration."
@@ -102,6 +103,13 @@ run:
 errors:
   data_fetch_failed: "Unable to fetch required evidence type '{evidence_type}'. Check the network, provider configuration, or API rate limits."
   llm_api_key_missing: "No LLM API key is configured. Set TRADINGAGENTS_LLM_API_KEY."
+  llm_api_key_missing_for_provider: "No API key is configured for LLM provider '{provider}'. Set one of: {env_vars}"
+  llm_base_url_required: "LLM provider '{provider}' requires base_url. Set models.quick.base_url / models.deep.base_url or the {env_vars} environment variable."
+  llm_model_missing: "LLM provider '{provider}' is missing a model for the {tier} tier. Set models.{tier}.model."
+  llm_invalid_runtime_config: "Invalid LLM runtime setting: {key}={value}."
+  llm_provider_unknown: "Unknown LLM provider '{provider}'. Check models.provider or install the matching custom plugin."
+  llm_provider_dependency_missing: "LLM provider '{provider}' requires the optional dependency {package}. Run: pip install tradingagents[{provider}]"
+  llm_plugin_missing_get_chat_model: "LLM plugin '{plugin_id}' does not implement get_chat_model(). Upgrade the plugin to return a LangChain ChatModel."
   plugin_not_found: "Plugin '{plugin_id}' of type '{plugin_type}' was not found. Available plugins: {available}"
 languages:
   zh_cn: "Simplified Chinese"

@@ -12,7 +12,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
 
 from tradingagents.evidence.context.tools import create_evidence_tools
-from tradingagents.llm.langchain_client import create_rate_limited_chat_openai
 from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.utils.json_parser import extract_json
@@ -71,7 +70,7 @@ class LangChainAnalystMixin:
             )
         ):
             raise ValueError(
-                "{self.role_id} prompt must define non-empty system, user, "
+                f"{self.role_id} prompt must define non-empty system, user, "
                 "forced_final, and output_repair messages"
             )
 
@@ -81,14 +80,18 @@ class LangChainAnalystMixin:
             or not isinstance(max_tool_rounds, int)
             or max_tool_rounds < 1
         ):
-            raise ValueError("{role_id} max_tool_rounds must be a positive integer")
+            raise ValueError(
+                f"{self.role_id} max_tool_rounds must be a positive integer"
+            )
         max_output_repairs = prompt_config.get("max_output_repairs")
         if (
             isinstance(max_output_repairs, bool)
             or not isinstance(max_output_repairs, int)
             or max_output_repairs not in {0, 1}
         ):
-            raise ValueError("{role_id} max_output_repairs must be 0 or 1")
+            raise ValueError(
+                f"{self.role_id} max_output_repairs must be 0 or 1"
+            )
 
         prompt = ChatPromptTemplate.from_messages(
             [
@@ -105,24 +108,13 @@ class LangChainAnalystMixin:
             include_analysis_outputs=False,
         )
 
-        # Use shared langchain_llm from shared_state if available (to share rate limiter)
-        shared_llm = ctx.shared_state.get("langchain_llm")
-        if shared_llm is not None:
-            llm = shared_llm
-        else:
-            model_config = dict(ctx.model_config)
-            if "timeout" not in model_config:
-                shared_client_timeout = getattr(
-                    ctx.shared_state.get("llm_client"),
-                    "request_timeout",
-                    None,
-                )
-                if shared_client_timeout is not None:
-                    model_config["timeout"] = shared_client_timeout
-            llm = create_rate_limited_chat_openai(
-                model_config,
-                default_max_tokens=3000,
-                default_timeout=120,
+        # RoleRunner 按角色 model_tier 注入对应的 ChatModel；角色不再
+        # 自行创建客户端或读取环境变量。
+        llm = ctx.shared_state.get("langchain_llm")
+        if llm is None:
+            raise RuntimeError(
+                "Missing 'langchain_llm' in AnalystContext.shared_state. "
+                "RoleRunner must inject the tier-specific chat model."
             )
 
         response_text = self._invoke_with_tools(
@@ -140,8 +132,8 @@ class LangChainAnalystMixin:
             if max_output_repairs == 0:
                 raise
             logger.warning(
-                "{role_id.upper()}[OUTPUT] final response failed validation; "
-                "attempting one bounded format repair: %s",
+                f"{self.role_id.upper()}[OUTPUT] final response failed "
+                "validation; attempting one bounded format repair: %s",
                 validation_error,
             )
             repaired_response = self._repair_output(
@@ -156,12 +148,14 @@ class LangChainAnalystMixin:
                 result = self.parse_output(repaired_response)
             except ValueError:
                 logger.exception(
-                    "{role_id.upper()}[OUTPUT] response remained invalid after "
-                    "the bounded format repair"
+                    f"{self.role_id.upper()}[OUTPUT] response remained invalid "
+                    "after the bounded format repair"
                 )
                 raise
             if self.verbose:
-                logger.info("{role_id.upper()}[OUTPUT] format repair validated")
+                logger.info(
+                    f"{self.role_id.upper()}[OUTPUT] format repair validated"
+                )
             return result
 
     @staticmethod
@@ -191,8 +185,8 @@ class LangChainAnalystMixin:
                 purpose = "forced final synthesis"
                 if verbose:
                     logger.info(
-                        "{role_id.upper()}[WRAP_UP] tool round limit reached (%s/%s); "
-                        "invoking without tools",
+                        f"{role_id.upper()}[WRAP_UP] tool round limit reached "
+                        "(%s/%s); invoking without tools",
                         tool_rounds,
                         max_tool_rounds,
                     )
@@ -201,7 +195,8 @@ class LangChainAnalystMixin:
             started_at = time.perf_counter()
             if verbose:
                 logger.info(
-                    "{role_id.upper()}[LLM] request #%s start (%s, tool_rounds=%s/%s)",
+                    f"{role_id.upper()}[LLM] request #%s start "
+                    "(%s, tool_rounds=%s/%s)",
                     model_requests,
                     purpose,
                     tool_rounds,
@@ -211,7 +206,7 @@ class LangChainAnalystMixin:
                 response = model.invoke(request_messages)
             except Exception:
                 logger.exception(
-                    "{role_id.upper()}[LLM] request #%s failed after %.1fs",
+                    f"{role_id.upper()}[LLM] request #%s failed after %.1fs",
                     model_requests,
                     time.perf_counter() - started_at,
                 )
@@ -219,7 +214,7 @@ class LangChainAnalystMixin:
             if verbose:
                 response_metadata = getattr(response, "response_metadata", {}) or {}
                 logger.info(
-                    "{role_id.upper()}[LLM] request #%s done after %.1fs "
+                    f"{role_id.upper()}[LLM] request #%s done after %.1fs "
                     "(finish_reason=%s)",
                     model_requests,
                     time.perf_counter() - started_at,
@@ -230,12 +225,12 @@ class LangChainAnalystMixin:
             if tool_calls:
                 if not can_call_tools:
                     raise RuntimeError(
-                        "{role_id} requested tools after the tool-round limit"
+                        f"{role_id} requested tools after the tool-round limit"
                     )
 
                 if verbose:
                     logger.info(
-                        "{role_id.upper()}[TOOLS] model requested %s tool(s)",
+                        f"{role_id.upper()}[TOOLS] model requested %s tool(s)",
                         len(tool_calls),
                     )
                     for tool_call in tool_calls:
@@ -245,7 +240,7 @@ class LangChainAnalystMixin:
                             default=str,
                         )
                         logger.info(
-                            "{role_id.upper()}[TOOLS] %s(%s)",
+                            f"{role_id.upper()}[TOOLS] %s(%s)",
                             tool_call.get("name", "unknown"),
                             args[:240],
                         )
@@ -266,7 +261,9 @@ class LangChainAnalystMixin:
 
                     tool_started_at = time.perf_counter()
                     if verbose:
-                        logger.info("{role_id.upper()}[TOOL] start %s", tool_name)
+                        logger.info(
+                            f"{role_id.upper()}[TOOL] start %s", tool_name
+                        )
                     try:
                         result = tool.invoke(tool_call.get("args") or {})
                         result_text = (
@@ -276,13 +273,13 @@ class LangChainAnalystMixin:
                         )
                         if verbose:
                             logger.info(
-                                "{role_id.upper()}[TOOL] done %s after %.1fs",
+                                f"{role_id.upper()}[TOOL] done %s after %.1fs",
                                 tool_name,
                                 time.perf_counter() - tool_started_at,
                             )
                     except Exception as exc:
                         logger.warning(
-                            "{role_id.upper()}[TOOL] failed %s after %.1fs: %s",
+                            f"{role_id.upper()}[TOOL] failed %s after %.1fs: %s",
                             tool_name,
                             time.perf_counter() - tool_started_at,
                             exc,
@@ -305,10 +302,13 @@ class LangChainAnalystMixin:
                 getattr(response, "content", "")
             ).strip()
             if not response_text:
-                raise RuntimeError("{role_id} returned an empty final response")
+                raise RuntimeError(
+                    f"{role_id} returned an empty final response"
+                )
             if verbose:
                 logger.info(
-                    "{role_id.upper()}[DONE] model_requests=%s tool_rounds=%s",
+                    f"{role_id.upper()}[DONE] model_requests=%s "
+                    "tool_rounds=%s",
                     model_requests,
                     tool_rounds,
                 )
@@ -340,29 +340,34 @@ class LangChainAnalystMixin:
         )
         started_at = time.perf_counter()
         if verbose:
-            logger.info("{role_id.upper()}[LLM] output repair request start")
+            logger.info(
+                f"{role_id.upper()}[LLM] output repair request start"
+            )
         try:
             response = llm.invoke(messages)
         except Exception:
             logger.exception(
-                "{role_id.upper()}[LLM] output repair request failed after %.1fs",
+                f"{role_id.upper()}[LLM] output repair request failed "
+                "after %.1fs",
                 time.perf_counter() - started_at,
             )
             raise
         if verbose:
             logger.info(
-                "{role_id.upper()}[LLM] output repair request done after %.1fs",
+                f"{role_id.upper()}[LLM] output repair request done after %.1fs",
                 time.perf_counter() - started_at,
             )
         if getattr(response, "tool_calls", None):
             raise RuntimeError(
-                "{role_id} output repair unexpectedly requested tools"
+                f"{role_id} output repair unexpectedly requested tools"
             )
         repaired_text = _message_content_to_text(
             getattr(response, "content", "")
         ).strip()
         if not repaired_text:
-            raise RuntimeError("{role_id} output repair returned an empty response")
+            raise RuntimeError(
+                f"{role_id} output repair returned an empty response"
+            )
         return repaired_text
 
     def parse_output(self, raw_response: str) -> RoleOutput:

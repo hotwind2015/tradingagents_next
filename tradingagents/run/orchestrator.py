@@ -7,13 +7,12 @@ from pathlib import Path
 import yaml
 from omegaconf import OmegaConf
 
-from tradingagents.config.loader import flatten, load_effective_config
-from tradingagents.config.settings import explicit_env_overrides, get_env_settings
+from tradingagents.config.loader import flatten
+from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
 from tradingagents.evidence.store import EvidenceStore
 from tradingagents.evidence.view import EvidenceView
-from tradingagents.llm import OpenAICompatibleClient
-from tradingagents.llm.langchain_client import create_rate_limited_chat_openai
+from tradingagents.llm.service import LLMService
 from tradingagents.logging import setup_logging
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
 from tradingagents.models.evidence import Citation, EvidenceManifest
@@ -280,29 +279,22 @@ class Orchestrator:
             logger.info(i18n.t("run.no_custom_plugins"))
             plugin_manager.discover_all([]) # 内部只加载官方内置
 
-        llm_provider_id = self.recipe.models.provider
-        try:
-            # 改用 plugin_manager.get
-            llm_cls = plugin_manager.get("llm", llm_provider_id)
-            # 透传 provider_args 给 LLM 客户端
-            llm_provider_args = self.recipe.models.provider_args.get(llm_provider_id, {})
-            llm = llm_cls(**llm_provider_args) if llm_provider_args else llm_cls()
-            logger.info(
-                i18n.t("run.llm_initialized", provider_id=llm_provider_id)
-            )
-        except KeyError:
-            logger.error(
-                i18n.t("run.llm_provider_not_found", provider_id=llm_provider_id)
-            )
-            raise
-
-        # 创建共享的 LangChain ChatOpenAI（供 LangChain 分析师使用），复用全局限流器
-        langchain_llm = create_rate_limited_chat_openai(
-            model_config=self.recipe.models.deep,  # 使用 deep tier 作为默认配置
-            default_max_tokens=self.recipe.models.deep.get("max_tokens", 8000),
-            default_timeout=llm.request_timeout if hasattr(llm, "request_timeout") else 300,
+        # 统一按 quick/deep 解析并初始化 LLM。Key 从环境变量/.env 读取，
+        # 端点与运行参数来自配置文件。
+        llm_service = LLMService.from_recipe(
+            self.recipe.models,
+            plugin_manager=plugin_manager,
         )
-        logger.info("Shared RateLimitedChatOpenAI created for LangChain analysts")
+        for tier in ("quick", "deep"):
+            tier_config = llm_service.resolve(tier)
+            logger.info(
+                i18n.t(
+                    "run.llm_tier_initialized",
+                    tier=tier,
+                    provider=tier_config.provider,
+                    model=tier_config.model,
+                )
+            )
         # =====================
         # === 解析 Team 实际配置 ===
         actual_analysts = []
@@ -378,7 +370,10 @@ class Orchestrator:
             lang=final_lang,
             recipe=self.recipe,
             evidence=evidence_view,
-            shared_state={"langchain_llm": langchain_llm},  # 共享 LangChain LLM 实例
+            shared_state={
+                "llm_service": llm_service,
+                "llm_clients": llm_service.raw_clients,
+            },
         )
 
         role_runner = RoleRunner(
@@ -386,11 +381,7 @@ class Orchestrator:
             state_manager=state_mgr,
             renderer=renderer,
             persister=persister,
-            llm=llm,
-            model_configs={
-                "quick": self.recipe.models.quick,
-                "deep": self.recipe.models.deep,
-            },
+            llm_service=llm_service,
             output_language=output_language,
             ticker=self.ticker,
             i18n=i18n,
@@ -401,6 +392,7 @@ class Orchestrator:
 
         def run_pm_fn(s):
             pm_spec = actual_pm
+            pm_tier = pm_spec.model_tier
             role_cls = plugin_manager.get("role", pm_spec.role_id)
             role = role_cls()
             if hasattr(role, "configure"):
@@ -416,8 +408,8 @@ class Orchestrator:
                 prior_outputs=base_ctx.prior_outputs,
                 shared_state=base_ctx.shared_state,
                 role_args=pm_spec.args,
-                model_tier="deep",
-                model_config=self.recipe.models.deep,
+                model_tier=pm_tier,
+                model_config=llm_service.resolve(pm_tier).to_runtime_dict(),
             )
 
             cached_output = state_mgr.load_output(pm_spec.role_id)
@@ -435,7 +427,8 @@ class Orchestrator:
             pm_ctx.shared_state = {
                 **base_ctx.shared_state,
                 "prompt_renderer": renderer,
-                "llm_client": llm,
+                "llm_client": llm_service.client(pm_tier),
+                "langchain_llm": llm_service.chat_model(pm_tier),
                 "role_runner": role_runner,
                 "role_execution_state": s,
                 "reporter_specs": actual_reporters,

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TypedDict, Annotated
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import BaseTool
@@ -26,7 +27,6 @@ from tradingagents.utils import set_i18n
 
 DEFAULT_MAX_TOOL_ROUNDS = 2
 DEFAULT_MAX_REPORT_REVISIONS = 1
-DEFAULT_LLM_TIMEOUT_SECONDS = 120
 _CITATION_PATTERN = re.compile(r"\[(ev-[A-Za-z0-9_-]+)\]")
 _HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 logger = logging.getLogger(__name__)
@@ -100,6 +100,7 @@ class LangGraphReportGenerator:
     llm_client: Any
     model_config: Dict
     template_dir: str
+    chat_model: Any = None
 
     def __post_init__(self):
         self.llm_generator = LLMReportGenerator(
@@ -208,15 +209,22 @@ class LangGraphReportGenerator:
         }
 
     def _init_llm(self):
-        """创建共享限流、显式超时与有界重试的 LangChain 客户端。"""
-        from tradingagents.llm.langchain_client import (
-            create_rate_limited_chat_openai,
-        )
+        """返回 Orchestrator 按 deep tier 注入的 ChatModel。
 
-        return create_rate_limited_chat_openai(
-            self.model_config or {},
-            default_max_tokens=4000,
-            default_timeout=DEFAULT_LLM_TIMEOUT_SECONDS,
+        Reporter 不再自行读取环境变量或创建客户端；如果调用方只提供
+        了实现 ``get_chat_model()`` 的 LLM 客户端，则复用它构造模型。
+        """
+        if self.chat_model is not None:
+            return self.chat_model
+        if isinstance(self.llm_client, BaseChatModel):
+            # 兼容直接把 LangChain ChatModel 作为 llm_client 传入的旧调用方。
+            return self.llm_client
+        get_chat_model = getattr(self.llm_client, "get_chat_model", None)
+        if callable(get_chat_model):
+            return get_chat_model()
+        raise RuntimeError(
+            "LangGraphReportGenerator requires an injected chat_model. "
+            "RoleRunner must provide it via shared_state['langchain_llm']."
         )
 
     def _build_tools(self, ctx, pm_decision) -> List[BaseTool]:
@@ -646,10 +654,12 @@ def create_langgraph_report_generator(
     llm_client: Any,
     model_config: Dict,
     template_dir: str,
+    chat_model: Any = None,
 ) -> LangGraphReportGenerator:
     """兼容旧调用方的生成器工厂。"""
     return LangGraphReportGenerator(
         llm_client=llm_client,
         model_config=model_config,
         template_dir=template_dir,
+        chat_model=chat_model,
     )

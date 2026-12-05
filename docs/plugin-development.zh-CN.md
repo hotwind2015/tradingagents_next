@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 分析角色、项目经理 | `role` | `role_id` | `prepare_context()`、`parse_output()` |
 | 证据数据提供者（DataProvider） | `provider` | `provider_id` | `fetch(DataRequest)` |
-| 大语言模型 | `llm` | `llm_id` | `invoke(prompt, model_config)` |
+| 大语言模型 | `llm` | `llm_id` | `get_chat_model()` |
 
 运行时通过 `--plugin-dir` 指定一个或多个插件目录，并递归加载其中的 Python 文件。插件类需要有可无参数调用的构造函数，并声明对应的 `plugin_type` 和 ID。自定义插件 ID 与已加载插件冲突时，自定义插件会覆盖先前注册的同类型插件。
 
@@ -74,31 +74,42 @@ class MockProvider(DataProvider):
 
 ## 4. LLM 提供者示例
 
-LLM 插件接收提示词和模型参数，返回字符串。通常返回 JSON 字符串，再由角色的 `parse_output()` 转换为 `RoleOutput`。
+LLM 插件必须实现 `get_chat_model()`，返回一个 LangChain `BaseChatModel`。框架会根据角色的 `model_tier` 选择 `quick` 或 `deep` 客户端，并把同一个模型注入分析、PM 和报告流程。`invoke()` 由 `BaseLLMClient` 提供兼容实现，插件不需要自己编写。
 
 ```python
 import json
-from typing import Any
 
-from tradingagents.llm.base import LLMClient
+from tradingagents.llm.base import BaseLLMClient
+from tradingagents.llm.mock_client import MockChatModel
 
 
-class MockLLM(LLMClient):
+class MockLLM(BaseLLMClient):
     plugin_type = "llm"
     llm_id = "mock"
 
-    def invoke(self, prompt: str, model_config: dict[str, Any]) -> str:
-        return json.dumps(
-            {
-                "fundamental_score": 0.8,
-                "narrative": "这是模拟分析结果，不会调用真实模型。",
-                "cited_evidence": [],
-            },
-            ensure_ascii=False,
+    def get_chat_model(self):
+        return MockChatModel(
+            responses=[
+                json.dumps(
+                    {
+                        "fundamental_score": 0.8,
+                        "narrative": "这是模拟分析结果，不会调用真实模型。",
+                        "cited_evidence": [],
+                    },
+                    ensure_ascii=False,
+                )
+            ]
         )
 ```
 
-此 Mock 实现适合验证流程和插件接线，不会理解或分析输入提示词。
+插件构造函数统一接收 `provider`、`model`、`base_url`、`api_key`、`temperature`、`max_tokens`、`timeout`、`rpm` 以及 `models.provider_args` 中未消费的扩展参数。只实现 `invoke()` 的旧插件会在加载时得到明确的迁移错误，不再静默降级。
+
+内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`glm`、`minimax`、`openrouter`、`ollama` 等）、`anthropic`、`google` 和用于本地验证的 `mock`。API Key 通过 `.env` 或环境变量提供；端点与运行参数通过 `models.quick` / `models.deep` / `models.provider_args` 配置。Anthropic 和 Google 需要安装可选依赖：
+
+```bash
+pip install tradingagents[anthropic]
+pip install tradingagents[google]
+```
 
 ## 5. 分析角色与项目经理示例
 
@@ -219,8 +230,8 @@ data:
 
 models:
   provider: mock
-  quick: {temperature: 0.1}
-  deep: {temperature: 0.2}
+  quick: {model: mock-quick, temperature: 0.1}
+  deep: {model: mock-deep, temperature: 0.2}
 
 roles:
   mock_fundamentals:

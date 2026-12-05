@@ -83,6 +83,7 @@ run:
   plugin_dirs_resolved: "已解析插件目录：{plugin_dirs}"
   no_custom_plugins: "未指定自定义插件目录，将仅使用内置插件。"
   llm_initialized: "已初始化大模型提供者：{provider_id}"
+  llm_tier_initialized: "已初始化 {tier} 模型：{provider}/{model}"
   llm_provider_not_found: "未找到大模型提供者“{provider_id}”，请检查配方配置或插件目录。"
   analyst_role_not_found: "角色“{role_id}”未在角色配置中定义。"
   manager_role_not_found: "项目经理角色“{role_id}”未在角色配置中定义。"
@@ -102,6 +103,13 @@ run:
 errors:
   data_fetch_failed: "无法获取必需的数据类型：{evidence_type}。请检查网络、数据源配置或 API 限流。"
   llm_api_key_missing: "未配置大模型 API Key，请设置 TRADINGAGENTS_LLM_API_KEY。"
+  llm_api_key_missing_for_provider: "未配置大模型提供者“{provider}”的 API Key，请设置以下环境变量之一：{env_vars}"
+  llm_base_url_required: "大模型提供者“{provider}”需要 base_url，请在配置中设置 models.quick.base_url / models.deep.base_url 或环境变量 {env_vars}。"
+  llm_model_missing: "大模型提供者“{provider}”的 {tier} 档位缺少 model，请在配置中设置 models.{tier}.model。"
+  llm_invalid_runtime_config: "大模型运行参数无效：{key}={value}。"
+  llm_provider_unknown: "未知的大模型提供者“{provider}”，请检查 models.provider 或安装对应的自定义插件。"
+  llm_provider_dependency_missing: "大模型提供者“{provider}”需要可选依赖 {package}，请运行：pip install tradingagents[{provider}]"
+  llm_plugin_missing_get_chat_model: "大模型插件“{plugin_id}”未实现 get_chat_model()。请升级插件以返回 LangChain ChatModel。"
   plugin_not_found: "未找到类型为“{plugin_type}”的插件“{plugin_id}”。可用插件：{available}"
 languages:
   zh_cn: "简体中文"

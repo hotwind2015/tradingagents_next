@@ -19,7 +19,12 @@ dependencies = [
     "pandas>=2.2",
     "langgraph>=0.2",
     "langchain-core>=0.3",
+    "langchain-openai>=0.2",
 ]
+
+[project.optional-dependencies]
+anthropic = ["langchain-anthropic>=0.3"]
+google = ["langchain-google-genai>=2.0"]
 
 [project.entry-points."tradingagents.llms"]
 openai = "tradingagents.llm.openai_client:OpenAICompatibleClient"
