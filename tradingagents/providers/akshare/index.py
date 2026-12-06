@@ -8,7 +8,9 @@ Provides:
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import timedelta
 from typing import Any
 
 import pandas as pd
@@ -17,6 +19,7 @@ from tradingagents.providers.akshare._common import (
     classify_akshare_error,
     get_provider_i18n_key,
     handle_akshare_error,
+    normalize_symbol,
     rename_columns,
     to_akshare_date,
     t_provider,
@@ -108,8 +111,15 @@ class AKShareIndexProvider:
     def _fetch_index(self, req: DataRequest) -> list:
         symbol = req.params.get("symbol", "000001")  # Default: 上证指数
         period = req.params.get("period", "daily")
-        start_date = req.params.get("start_date", "20240101")
-        end_date = req.params.get("end_date", "20241231")
+        end_date = req.params.get(
+            "end_date", req.as_of.strftime("%Y%m%d")
+        )
+        start_date = req.params.get(
+            "start_date",
+            (req.as_of - timedelta(days=self.default_look_back_days)).strftime(
+                "%Y%m%d"
+            ),
+        )
 
         try:
             import akshare as ak
@@ -167,12 +177,12 @@ class AKShareIndexProvider:
                 evidence_type="index_raw",
                 provider="akshare_index",
                 method="akshare_index_hist_em",
-                params={"symbol": symbol, "period": "daily", "start_date": "20240101", "end_date": "20241231"},
+                params={"symbol": symbol, "period": period, "start_date": start_date, "end_date": end_date},
                 summary=summary,
                 raw_payload={
                     "symbol": symbol,
                     "records": len(df),
-                    "data": df.to_dict(orient="records"),
+                    "data": json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False)),
                 }
             )]
 
@@ -220,7 +230,7 @@ class AKShareIndexProvider:
                     raw_payload={
                         "board_type": "industry",
                         "count": len(df),
-                        "boards": df.to_dict(orient="records"),
+                        "boards": json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False)),
                     }
                 ))
         except Exception as e:
@@ -252,7 +262,7 @@ class AKShareIndexProvider:
                     raw_payload={
                         "board_type": "concept",
                         "count": len(df),
-                        "boards": df.to_dict(orient="records"),
+                        "boards": json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False)),
                     }
                 ))
         except Exception as e:
@@ -269,7 +279,7 @@ class AKShareIndexProvider:
         # 1. Individual stock fund flow (同花顺)
         try:
             import akshare as ak
-            symbol = req.params.get("symbol", "000001")
+            symbol = normalize_symbol(req.ticker)
 
             # Try different time windows
             for window in ["3天排行", "5天排行", "10天排行"]:
@@ -293,18 +303,22 @@ class AKShareIndexProvider:
                             "小单净流入-净额": "small_net_inflow",
                             "小单净流入-净占比": "small_net_inflow_pct",
                         })
+                        df = df[df["symbol"].astype(str).str.zfill(6) == symbol]
+                        if df.empty:
+                            continue
 
-                        summary = f"Fund flow ({window}): {len(df)} stocks"
+                        summary = f"Fund flow ({window}) for {req.ticker}"
                         results.append(RawEvidence(
                             evidence_type="fund_flow_raw",
                             provider="akshare_index",
                             method="akshare_fund_flow_ths",
-                            params={"window": window},
+                            params={"window": window, "symbol": symbol},
                             summary=summary,
                             raw_payload={
                                 "window": window,
+                                "symbol": symbol,
                                 "count": len(df),
-                                "data": df.to_dict(orient="records"),
+                                "data": json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False)),
                             }
                         ))
                         break  # Use first successful window
@@ -336,7 +350,7 @@ class AKShareIndexProvider:
                     raw_payload={
                         "type": "industry",
                         "count": len(df),
-                        "data": df.to_dict(orient="records"),
+                        "data": json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False)),
                     }
                 ))
         except Exception as e:
@@ -364,7 +378,7 @@ class AKShareIndexProvider:
                     raw_payload={
                         "type": "concept",
                         "count": len(df),
-                        "data": df.to_dict(orient="records"),
+                        "data": json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False)),
                     }
                 ))
         except Exception as e:

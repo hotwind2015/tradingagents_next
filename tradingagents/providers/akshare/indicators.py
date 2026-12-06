@@ -105,7 +105,7 @@ class AKShareIndicatorsProvider:
     plugin_type = "provider"
 
     def __init__(self, **kwargs):
-        self.default_look_back_days = kwargs.get("look_back_days", 30)
+        self.default_look_back_days = kwargs.get("look_back_days", 365)
         self.default_indicators = kwargs.get("indicators", list(INDICATOR_CONFIG.keys()))
 
     def fetch(self, req: DataRequest) -> list:

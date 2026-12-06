@@ -157,8 +157,9 @@ data:
     akshare_kline:
       look_back_days: 365
       adjust: "qfq"
-      # Try Eastmoney first, then Sina/Tencent as fallbacks.
-      sources: ["em", "sina", "tx"]
+      # Prefer Sina/Tencent; Eastmoney is heavily rate-limited.
+      sources: ["sina", "tx", "em"]
+      snapshot_sources: ["sina", "em"]
     akshare_indicators:
       # Long enough to compute 200-day moving averages.
       look_back_days: 365
@@ -187,7 +188,7 @@ data:
         - "pmi"
         - "money_supply"
         - "interest_rate"
-        - "social_financing"
+        - "new_financial_credit"
 
 models:
   provider: openai

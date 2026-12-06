@@ -48,8 +48,8 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 # Data source priorities for kline
-KLINE_SOURCES = ["em", "sina", "tx"]
-SNAPSHOT_SOURCES = ["em", "sina"]
+KLINE_SOURCES = ["sina", "tx", "em"]
+SNAPSHOT_SOURCES = ["sina", "em"]
 
 # Default parameters
 DEFAULT_LOOKBACK_DAYS = 365
