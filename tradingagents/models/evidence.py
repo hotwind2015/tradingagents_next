@@ -9,7 +9,12 @@ from pydantic import BaseModel, Field
 
 
 def sha256_payload(payload: dict[str, Any]) -> str:
-    data = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    data = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    ).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
 
 
