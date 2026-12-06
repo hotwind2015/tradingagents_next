@@ -1,0 +1,62 @@
+# 项目文档索引
+
+> 新会话或新成员从本页开始建立项目上下文。  
+> 更新日期：2026-12-06
+
+## 当前阶段
+
+**分析能力演进**
+
+推进顺序：
+
+1. PM 分析编排配置（`sequential / parallel / auto`）
+2. Research Manager 多空多轮辩论
+3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
+
+当前优先级：阶段一，先把 PM 编排做稳，保持 `sequential` 完全兼容，再引入 `auto` 分层并行。
+
+## 推荐阅读顺序
+
+1. [`AGENTS.md`](../AGENTS.md)：开发规范、提交要求、PM/角色/证据/LLM 边界
+2. 本页：文档索引和当前阶段
+3. [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md)：分析能力演进路线图
+4. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
+5. [`../README.zh-CN.md`](../README.zh-CN.md)：安装、运行、配置和产物说明
+
+英文文档：
+
+- [`plugin-development.md`](plugin-development.md)
+- [`../README.md`](../README.md)
+
+## 文档清单
+
+| 文档 | 用途 | 何时阅读 |
+|---|---|---|
+| [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
+| [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md) | provider / role / LLM 插件开发，YAML 提示词和 review 模板 | 新增或修改插件时 |
+| [`plugin-development.md`](plugin-development.md) | 插件开发英文版 | 英文读者或对外文档维护时 |
+| [`../README.zh-CN.md`](../README.zh-CN.md) | 项目安装、运行、配置、产物 | 首次运行或配置变更时 |
+| [`../AGENTS.md`](../AGENTS.md) | Agent 开发规范和架构边界 | 所有代码修改前 |
+
+## 当前已稳定能力
+
+- PM 审核与 finalize 工作流
+- YAML + Jinja2 分析师提示词
+- Reporter 草稿 + PM 审核 + 确定性校验
+- 引用格式兼容和免责声明校验
+- 美股与 A 股配置分离
+- A 股 AKShare 预置配置
+
+## 已知延后项
+
+- AKShare 东方财富接口限流、缓存和备用源策略
+- A 股新闻、政策、行业和社交情绪数据覆盖
+- 固定报告头部格式（暂不强制）
+- 更多专业分析师及其数据 provider
+
+## 维护约定
+
+- 阶段目标、优先级或长期架构决策变化时，同步更新本页和 `analysis-roadmap.zh-CN.md`
+- 新增长期文档时，在本页“文档清单”中登记
+- `AGENTS.md` 的“项目阶段与必读入口”应始终指向本页和路线图
+- 阶段完成后，在本页更新“当前阶段”和“当前已稳定能力”

@@ -4,6 +4,43 @@
 
 ---
 
+## 0. 项目阶段与必读入口
+
+在开始处理分析、编排、角色或数据提供者相关任务前，先按以下顺序建立上下文：
+
+1. 阅读本文件
+2. 阅读 [`docs/README.md`](docs/README.md)（文档索引和当前阶段）
+3. 阅读 [`docs/analysis-roadmap.zh-CN.md`](docs/analysis-roadmap.zh-CN.md)（分析能力演进路线图）
+4. 涉及插件、provider、role 开发时，再阅读 [`docs/plugin-development.zh-CN.md`](docs/plugin-development.zh-CN.md)
+
+当前阶段：**分析能力演进**
+
+推进顺序：
+
+1. PM 分析编排配置（`sequential / parallel / auto`）
+2. Research Manager 多空多轮辩论
+3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
+
+当前优先级是阶段一：先把 PM 编排做稳，保持 `sequential` 行为完全兼容，再引入 `auto` 分层并行。
+
+当前已稳定：
+
+- PM 审核与 finalize 工作流
+- YAML + Jinja2 分析师提示词
+- Reporter 草稿 + PM 审核 + 确定性校验
+- 美股与 A 股配置分离
+- A 股 AKShare 预置配置
+
+已知延后项：
+
+- AKShare 东方财富接口限流、缓存和备用源策略
+- A 股新闻、政策、行业和社交情绪数据覆盖
+- 固定报告头部格式（暂不强制）
+
+维护要求：阶段目标、优先级或长期架构决策发生变化时，必须同步更新 `docs/analysis-roadmap.zh-CN.md` 和 `docs/README.md`，确保新会话能主动找到最新上下文。
+
+---
+
 ## 1. CLI 命令结构规范
 
 ### 目录结构
