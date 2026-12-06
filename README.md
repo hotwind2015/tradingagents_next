@@ -91,6 +91,14 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` is optional. Do not commit a `.env` file containing real credentials.
 
+For A-share analysis, use `config/default_cn.yaml`. It switches market, fundamental, news, and macro data to AKShare and does not require FRED:
+
+```bash
+tradingagents run --ticker 300432 --config ./config/default_cn.yaml
+```
+
+The current AKShare plugin has no A-share social-sentiment providers, so the Sentiment Analyst will explicitly disclose that coverage gap.
+
 The `quick` and `deep` tiers can use different providers, models, endpoints, and key environment variables. API keys still come from `.env` or environment variables; `config/default.yaml` and user recipes only store endpoints and runtime parameters:
 
 ```yaml
@@ -164,18 +172,18 @@ The plugin manager recursively scans Python files in the specified directories. 
 | `role` | `role_id` | Performs analysis or synthesizes the final report |
 | `llm` | `llm_id` | Calls a large language model |
 
-Provider, role, and LLM IDs in the recipe must match the IDs declared by the plugins. Custom analyst and project manager prompt templates can be placed in a plugin directory's `templates/` folder and referenced in the role configuration. Templates are rendered with Jinja2. Each `--plugin-dir` contributes a `templates/` search path, for example `./my_plugins/templates/`.
+Provider, role, and LLM IDs in the recipe must match the IDs declared by the plugins. Custom analyst, project manager, and report review prompt templates can be placed in a plugin directory's `templates/` folder and referenced in the role configuration. Templates are rendered with Jinja2. Each `--plugin-dir` contributes a `templates/` search path, for example `./my_plugins/templates/`.
 
-The final report currently uses the project-level `templates/report.j2`; plugin template paths are used for analyst and project manager prompts.
+The final report is generated from the reporter preset's `report_spec.yaml` (for example `templates/report/us/simple/report_spec.yaml`) and then reviewed by the Project Manager using `templates/review/pm_review_spec.yaml`. Plugin template paths are used for analyst, project manager, and review prompts.
 
 ## Run Artifacts and Resuming
 
 By default, each run writes its records to `runs/<run_id>/`, typically including:
 
-- `report.<language>.md`: Final analysis report
+- `report/<ticker>_<preset>_<language>_<timestamp>.md` and `.html`: Final analysis report; the unreviewed draft is saved as `report/draft_<ticker>_<preset>_<language>.md`
 - `effective_config.yaml`: Effective configuration used for the run
 - `evidence_manifest.json` and `raw/`: Evidence manifest and raw data
-- `outputs/`: Structured outputs from each role
+- `outputs/`: Structured outputs from each role, including `report_review.json` with the Project Manager review verdict and issues
 - `prompts/`: Prompts saved according to the configured persistence strategy
 - `run.log` and `integrity.chain`: Run log and evidence integrity record
 

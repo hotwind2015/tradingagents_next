@@ -26,8 +26,9 @@ my_plugins/
 │   └── mock_roles.py
 └── templates/
     ├── analysts/
-    │   └── mock_fundamentals.j2
-    └── project_manager_custom.j2
+    │   └── mock_fundamentals_spec.yaml
+    └── review/
+        └── pm_review_custom.yaml
 ```
 
 插件目录在命令行显式指定；不要依赖 YAML 中未使用的 `plugindir` 字段。运行命令的当前目录会影响配置文件和模板等相对路径，建议从项目根目录执行。
@@ -36,9 +37,9 @@ my_plugins/
 
 1. 配方中的 `team` 选择分析角色和最终的项目经理角色。
 2. 分析角色通过 `consumes` 声明需要的证据类型。`data.provider_chain` 按配置顺序选择数据提供者；提供者返回的证据会保存到本次运行目录。
-3. 系统根据角色的 `consumes` 和 `produces` 构建 DAG。角色使用 Jinja2 模板和上下文数据生成提示词，再由配置的 LLM 生成结果。
+3. 系统根据角色的 `consumes` 和 `produces` 构建 DAG。每个角色渲染 YAML 提示词配置（提示词内部可嵌入 Jinja2 表达式），并通过有界 LangChain 工具循环读取本地证据。
 4. 分析结果以 `RoleOutput` 结构保存在 `runs/<run_id>/outputs/`。
-5. 项目经理汇总团队分析，生成最终角色输出；报告渲染器再用 Markdown 报告模板生成最终报告。
+5. Reporter 生成报告草稿，项目经理使用 `templates/review/pm_review_spec.yaml` 审核、应用章节补丁，并落盘最终 Markdown/HTML 报告。
 
 数据类型名称需要保持一致：`data.required`、提供者返回的 `RawEvidence.evidence_type` 和分析角色的 `consumes` 应使用相同名称；`provider_chain` 中的插件 ID 应与提供者的 `provider_id` 一致。分析角色的 `produces` 应与下游角色（通常是项目经理）的 `consumes` 对应。
 
@@ -113,69 +114,42 @@ pip install tradingagents[google]
 
 ## 5. 分析角色与项目经理示例
 
-分析角色实现 `AnalystRole` 接口：`prepare_context()` 选择需要的证据并返回模板上下文；`parse_output()` 将模型返回值解析为 `RoleOutput`。
+分析角色通过 `LangChainAnalystMixin` 渲染 YAML 提示词配置并执行有界工具循环；`parse_output()` 将最终模型返回值解析为 `RoleOutput`。
 
 ```python
-import json
-from typing import Any
-
-from tradingagents.evidence.view import EvidenceView
-from tradingagents.roles.base import AnalystRole, RoleOutput
-from tradingagents.run.context import RunContext
+from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.roles.langchain_base import LangChainAnalystMixin
+from tradingagents.utils.json_parser import extract_json
 
 
-class MockFundamentalsAnalyst(AnalystRole):
+class MockFundamentalsAnalyst(LangChainAnalystMixin, RoleBase):
     plugin_type = "role"
     role_id = "mock_fundamentals"
-    consumes = {"fundamentals"}
-    produces = {"fundamental_score"}
-    template = "analysts/mock_fundamentals.j2"
-
-    def prepare_context(
-        self, evidence: EvidenceView, ctx: RunContext
-    ) -> dict[str, Any]:
-        return {"evidence": evidence.to_prompt_items(self.consumes)}
+    consumes = ["fundamentals"]
+    produces = ["fundamental_score"]
+    template = "analysts/mock_fundamentals_spec.yaml"
 
     def parse_output(self, raw_response: str) -> RoleOutput:
-        data = json.loads(raw_response)
+        data = extract_json(raw_response)
         return RoleOutput(
             role_id=self.role_id,
             fields={"fundamental_score": data["fundamental_score"]},
-            narrative=data["narrative"],
+            narrative=data.get("narrative", ""),
             cited_evidence=data.get("cited_evidence", []),
         )
 ```
 
-项目经理实现 `ProjectManager` 接口。它接收团队的 `RoleOutput` 列表和证据视图，将分析结果放入提示词上下文：
+项目经理负责编排分析师、接收 Reporter 草稿、审核并落盘最终报告。内置 `ProjectManager` 已实现 `analysts -> reporters -> pm_review -> finalize` 工作流；自定义项目经理通常应复用它，并通过 `templates/review/pm_review_spec.yaml` 定制审核，而不是替换整个工作流：
 
 ```python
-import json
-
-from tradingagents.roles.base import ProjectManager, RoleOutput
+from tradingagents.roles.project_manager import ProjectManager
 
 
-class MockProjectManager(ProjectManager):
+class CustomProjectManager(ProjectManager):
     plugin_type = "role"
-    role_id = "mock_pm"
-    consumes = {"fundamental_score"}
-    template = "project_manager_custom.j2"
-
-    def prepare_context(self, outputs, evidence, ctx):
-        return {
-            "analyst_outputs": [
-                {"role": output.role_id, "narrative": output.narrative}
-                for output in outputs
-            ]
-        }
-
-    def parse_output(self, raw_response: str) -> RoleOutput:
-        data = json.loads(raw_response)
-        return RoleOutput(
-            role_id=self.role_id,
-            fields={"final_report": data["narrative"]},
-            narrative=data["narrative"],
-            cited_evidence=data.get("cited_evidence", []),
-        )
+    role_id = "custom_pm"
+    # 复用内置工作流，审核提示词和规则由 YAML 提供。
+    template = "review/pm_review_custom.yaml"
 ```
 
 当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。
@@ -184,32 +158,55 @@ class MockProjectManager(ProjectManager):
 
 ## 6. Jinja2 模板
 
-分析角色的 `prepare_context()` 返回值会传入模板；运行器还会注入 `ticker` 和 `output_language`。模板使用的变量必须存在于上下文中。
+分析角色的 `prepare_context()` 返回值会渲染进 YAML 提示词配置；运行器还会注入 `ticker` 和 `output_language`。配置中使用的变量必须存在于上下文中。
 
-文件 `my_plugins/templates/analysts/mock_fundamentals.j2`：
+文件 `my_plugins/templates/analysts/mock_fundamentals_spec.yaml`：
 
-```jinja2
-请分析 {{ ticker }} 的基本面，使用 {{ output_language }} 输出。
-
-证据：
-{% for item in evidence %}
-- [{{ item.evidence_id }}] {{ item.summary }}
-{% endfor %}
-
-请返回 JSON，包含 fundamental_score、narrative 和 cited_evidence。
+```yaml
+max_tool_rounds: 2
+max_output_repairs: 1
+prompts:
+  system: |-
+    你是基本面分析角色。请使用本地证据工具分析 {{ ticker }}，并用 {{ output_language }} 输出。
+    可用证据类型：{{ allowed_evidence_types | join(", ") }}。
+    只使用本次运行中的证据，不得编造数值或证据 ID。
+  user: |-
+    请为 {{ ticker }} 输出基本面分析，引用证据时使用 [ev-XXXX]。
+    返回一个 JSON 对象，包含 fundamental_score、narrative 和 cited_evidence。
+  forced_final: |-
+    不要请求更多工具，立即返回最终 JSON。
+  output_repair: |-
+    请返回一个有效 JSON，包含 fundamental_score、narrative 和 cited_evidence。
 ```
 
-角色配置中的模板路径相对于 `templates/` 目录，例如 `analysts/mock_fundamentals.j2`。内置 `templates/` 先于插件目录搜索；建议使用独特的模板文件名，避免与内置模板重名。插件目录下的 `templates/` 搜索路径用于角色和项目经理的提示词模板；最终报告当前使用项目内的 `templates/report.j2`。
+角色配置中的模板路径相对于 `templates/` 目录，例如 `analysts/mock_fundamentals_spec.yaml`。插件目录下的 `templates/` 先于内置 `templates/` 搜索；建议使用独特的模板文件名，避免与内置模板重名。插件目录下的 `templates/` 搜索路径用于角色、项目经理和报告审核的提示词模板；最终报告由 Reporter preset 的 `report_spec.yaml` 生成，并由项目经理使用 `templates/review/pm_review_spec.yaml` 审核。
 
-项目经理模板 `my_plugins/templates/project_manager_custom.j2`：
+项目经理审核模板 `my_plugins/templates/review/pm_review_custom.yaml`：
 
-```jinja2
-请汇总 {{ ticker }} 的团队分析，使用 {{ output_language }} 输出。
-{% for item in analyst_outputs %}
-- {{ item.role }}：{{ item.narrative }}
-{% endfor %}
-
-请返回 JSON，包含 narrative 和 cited_evidence。
+```yaml
+max_tool_rounds: 1
+max_output_repairs: 1
+forbidden_terms:
+  zh: ["买入", "卖出", "持有", "止损", "目标价", "仓位"]
+disclosure_groups:
+  - ["分析倾向"]
+  - ["置信度"]
+  - ["数据覆盖"]
+prompts:
+  system: |-
+    请用 {{ output_language }} 审核 {{ ticker }} 的报告草稿。
+    检查客观性、证据引用、多空平衡、数据限制、分析师覆盖，
+    并确认没有交易指令。
+  user: |-
+    分析师输出：{{ analyst_outputs | tojson }}
+    校验错误：{{ validation_errors | tojson }}
+    报告草稿：
+    {{ draft_report }}
+  forced_final: |-
+    不要请求更多工具，立即返回审核 JSON。
+  output_repair: |-
+    请返回一个有效的审核 JSON，包含 verdict、issues、analytical_bias、
+    confidence、section_patches、cited_evidence、data_gaps 和 review_summary。
 ```
 
 ## 7. Mock 配方示例
@@ -239,14 +236,14 @@ roles:
     display_name_key: role.fundamentals
     consumes: [fundamentals]
     produces: [fundamental_score]
-    template: analysts/mock_fundamentals.j2
+    template: analysts/mock_fundamentals_spec.yaml
     model_tier: quick
   mock_pm:
     role_id: mock_pm
     display_name_key: role.pm
     consumes: [fundamental_score]
     produces: [final_report]
-    template: project_manager_custom.j2
+    template: review/pm_review_custom.yaml
 
 team:
   analysts: [mock_fundamentals]

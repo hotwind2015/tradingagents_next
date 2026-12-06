@@ -91,6 +91,14 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` 为可选项。请勿将包含真实密钥的 `.env` 文件提交到版本库。
 
+A 股分析可使用 `config/default_cn.yaml`，数据源切换为 AKShare（行情、财务、新闻、宏观），不需要 FRED：
+
+```bash
+tradingagents run --ticker 300432 --config ./config/default_cn.yaml
+```
+
+当前 AKShare 插件没有 A 股社交情绪数据源，Sentiment Analyst 会明确披露该数据缺口。
+
 `quick` 和 `deep` 可以分别使用不同的 provider、模型、端点和 Key 环境变量。API Key 仍通过 `.env` / 环境变量提供，`config/default.yaml` 或用户配置只保存端点与运行参数：
 
 ```yaml
@@ -164,15 +172,15 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 | `role` | `role_id` | 执行分析或汇总报告 |
 | `llm` | `llm_id` | 调用大语言模型 |
 
-配置中的 provider、role 和 LLM ID 必须与插件声明的 ID 一致。自定义角色和项目经理的提示词模板可以放在插件目录下的 `templates/` 中，并在角色配置中引用；模板以 Jinja2 渲染。插件模板搜索目录为每个 `--plugin-dir` 下的 `templates/`，例如 `./plugins/templates/`。
+配置中的 provider、role 和 LLM ID 必须与插件声明的 ID 一致。自定义分析师、项目经理和报告审核的提示词模板可以放在插件目录下的 `templates/` 中，并在角色配置中引用；模板以 Jinja2 渲染。插件模板搜索目录为每个 `--plugin-dir` 下的 `templates/`，例如 `./plugins/templates/`。
 
-当前最终报告模板由项目内的 `templates/report.j2` 加载；插件目录中的模板搜索路径用于角色和项目经理的提示词模板。
+最终报告由 Reporter preset 的 `report_spec.yaml`（例如 `templates/report/us/simple/report_spec.yaml`）生成草稿，再由项目经理使用 `templates/review/pm_review_spec.yaml` 审核后落盘。
 
 ## 运行结果与续跑
 
 默认情况下，每次运行都会在 `runs/<run_id>/` 下生成记录，通常包括：
 
-- `report.<语言>.md`：最终分析报告
+- `report/<ticker>_<preset>_<语言>_<时间戳>.md` 和 `.html`：最终分析报告；未经审核的草稿保存为 `report/draft_<ticker>_<preset>_<语言>.md`
 - `effective_config.yaml`：本次运行使用的有效配置
 - `evidence_manifest.json`、`raw/`：证据清单及原始数据
 - `outputs/`：各角色的结构化输出

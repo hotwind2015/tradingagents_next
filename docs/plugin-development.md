@@ -26,8 +26,9 @@ my_plugins/
 │   └── mock_roles.py
 └── templates/
     ├── analysts/
-    │   └── mock_fundamentals.j2
-    └── project_manager_custom.j2
+    │   └── mock_fundamentals_spec.yaml
+    └── review/
+        └── pm_review_custom.yaml
 ```
 
 Plugin directories are passed explicitly on the command line; do not rely on the unused `plugindir` YAML field. Relative config and template paths are resolved from the current working directory, so run commands from the project root.
@@ -36,9 +37,9 @@ Plugin directories are passed explicitly on the command line; do not rely on the
 
 1. The recipe's `team` selects the analyst roles and the final project manager.
 2. Analyst roles declare the evidence they need with `consumes`. The data router selects providers in the order specified by `data.provider_chain` and stores the returned evidence in the current run directory.
-3. The system builds a DAG from each role's `consumes` and `produces` declarations. Jinja2 templates render prompts from the role context and evidence, and the configured LLM generates a response.
+3. The system builds a DAG from each role's `consumes` and `produces` declarations. Each role renders a YAML prompt spec (with Jinja2 expressions inside the prompts) and runs a bounded LangChain tool loop over local evidence.
 4. Analysis results are parsed into `RoleOutput` objects and saved under `runs/<run_id>/outputs/`.
-5. The project manager synthesizes the team results. The report renderer then uses a Markdown report template to create the final report.
+5. The Reporter produces a draft report, the project manager reviews it with `templates/review/pm_review_spec.yaml`, applies section patches, and writes the final Markdown/HTML report.
 
 Keep evidence type names consistent: `data.required`, `RawEvidence.evidence_type`, and analyst `consumes` values should use the same names. Provider IDs in `provider_chain` must match each provider's `provider_id`. A role's `produces` values should match the `consumes` values of downstream roles, usually the project manager.
 
@@ -113,103 +114,100 @@ pip install tradingagents[google]
 
 ## 5. Analyst Role and Project Manager Examples
 
-An analyst role implements the `AnalystRole` interface. `prepare_context()` selects evidence and returns the template context; `parse_output()` converts the model response into a `RoleOutput`.
+An analyst role uses `LangChainAnalystMixin` to render a YAML prompt spec and run a bounded tool loop. `parse_output()` converts the final model response into a `RoleOutput`.
 
 ```python
-import json
-from typing import Any
-
-from tradingagents.evidence.view import EvidenceView
-from tradingagents.roles.base import AnalystRole, RoleOutput
-from tradingagents.run.context import RunContext
+from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.roles.langchain_base import LangChainAnalystMixin
+from tradingagents.utils.json_parser import extract_json
 
 
-class MockFundamentalsAnalyst(AnalystRole):
+class MockFundamentalsAnalyst(LangChainAnalystMixin, RoleBase):
     plugin_type = "role"
     role_id = "mock_fundamentals"
-    consumes = {"fundamentals"}
-    produces = {"fundamental_score"}
-    template = "analysts/mock_fundamentals.j2"
-
-    def prepare_context(
-        self, evidence: EvidenceView, ctx: RunContext
-    ) -> dict[str, Any]:
-        return {"evidence": evidence.to_prompt_items(self.consumes)}
+    consumes = ["fundamentals"]
+    produces = ["fundamental_score"]
+    template = "analysts/mock_fundamentals_spec.yaml"
 
     def parse_output(self, raw_response: str) -> RoleOutput:
-        data = json.loads(raw_response)
+        data = extract_json(raw_response)
         return RoleOutput(
             role_id=self.role_id,
             fields={"fundamental_score": data["fundamental_score"]},
-            narrative=data["narrative"],
+            narrative=data.get("narrative", ""),
             cited_evidence=data.get("cited_evidence", []),
         )
 ```
 
-A project manager implements the `ProjectManager` interface. It receives the team's `RoleOutput` list and evidence view, then places the analysis results in its prompt context:
+A project manager orchestrates analysts, receives the Reporter draft, reviews it, and writes the final report. The built-in `ProjectManager` already implements the `analysts -> reporters -> pm_review -> finalize` workflow, so a custom project manager should normally reuse it and customize the review through `templates/review/pm_review_spec.yaml` instead of replacing the workflow:
 
 ```python
-import json
-
-from tradingagents.roles.base import ProjectManager, RoleOutput
+from tradingagents.roles.project_manager import ProjectManager
 
 
-class MockProjectManager(ProjectManager):
+class CustomProjectManager(ProjectManager):
     plugin_type = "role"
-    role_id = "mock_pm"
-    consumes = {"fundamental_score"}
-    template = "project_manager_custom.j2"
-
-    def prepare_context(self, outputs, evidence, ctx):
-        return {
-            "analyst_outputs": [
-                {"role": output.role_id, "narrative": output.narrative}
-                for output in outputs
-            ]
-        }
-
-    def parse_output(self, raw_response: str) -> RoleOutput:
-        data = json.loads(raw_response)
-        return RoleOutput(
-            role_id=self.role_id,
-            fields={"final_report": data["narrative"]},
-            narrative=data["narrative"],
-            cited_evidence=data.get("cited_evidence", []),
-        )
+    role_id = "custom_pm"
+    # Reuse the built-in workflow; the review prompts and rules come from YAML.
+    template = "review/pm_review_custom.yaml"
 ```
 
-The current executor looks up the project manager plugin using `team.project_manager`. For a custom project manager, use the same ID for its key under `roles`, `team.project_manager`, and the plugin class's `role_id`.
+The executor looks up the project manager plugin using `team.project_manager`. For a custom project manager, use the same ID for its key under `roles`, `team.project_manager`, and the plugin class's `role_id`.
 
 The local `mock_test_v2.yaml` uses `project_manager` as the team configuration key but declares `mock_pm` as the role's `role_id`. With the current lookup behavior, this does not load the custom manager whose ID is `mock_pm`. The copyable recipe below aligns all three IDs.
 
 ## 6. Jinja2 Templates
 
-The context returned by an analyst's `prepare_context()` is passed to its template. The runner also injects `ticker` and `output_language`. Every variable referenced by a template must be present in its context.
+The context returned by an analyst's `prepare_context()` is rendered into its YAML prompt spec. The runner also injects `ticker` and `output_language`. Every variable referenced in the spec must be present in its context.
 
-File: `my_plugins/templates/analysts/mock_fundamentals.j2`
+File: `my_plugins/templates/analysts/mock_fundamentals_spec.yaml`
 
-```jinja2
-Analyze the fundamentals of {{ ticker }} and respond in {{ output_language }}.
-
-Evidence:
-{% for item in evidence %}
-- [{{ item.evidence_id }}] {{ item.summary }}
-{% endfor %}
-
-Return JSON with fundamental_score, narrative, and cited_evidence.
+```yaml
+max_tool_rounds: 2
+max_output_repairs: 1
+prompts:
+  system: |-
+    You are the Fundamentals Analyst. Analyze {{ ticker }} using the local
+    evidence tools and write in {{ output_language }}.
+    Allowed evidence types: {{ allowed_evidence_types | join(", ") }}.
+    Use only evidence from this run; never invent values or evidence IDs.
+  user: |-
+    Produce a fundamental assessment for {{ ticker }}. Cite evidence IDs as [ev-XXXX].
+    Return one JSON object with fundamental_score, narrative, and cited_evidence.
+  forced_final: |-
+    Do not request more tools. Return the final JSON object now.
+  output_repair: |-
+    Return one valid JSON object with fundamental_score, narrative, and cited_evidence.
 ```
 
-Template paths in role configuration are relative to the `templates/` directory, for example `analysts/mock_fundamentals.j2`. The built-in `templates/` directory is searched before plugin directories; use unique template names to avoid collisions. Plugin `templates/` directories are searched for analyst and project manager prompts. The final report currently uses the project-level `templates/report.j2`.
+Template paths in role configuration are relative to the `templates/` directory, for example `analysts/mock_fundamentals_spec.yaml`. Plugin `templates/` directories are searched before the built-in `templates/` directory; use unique template names to avoid collisions. Plugin `templates/` directories are searched for analyst, project manager, and report review prompts. The final report is generated from the reporter preset's `report_spec.yaml` and reviewed by the Project Manager using `templates/review/pm_review_spec.yaml`.
 
-Project manager template: `my_plugins/templates/project_manager_custom.j2`
+Project manager review template: `my_plugins/templates/review/pm_review_custom.yaml`
 
-```jinja2
-Synthesize the team's analysis for {{ ticker }} and respond in {{ output_language }}.
-{% for item in analyst_outputs %}
-- {{ item.role }}: {{ item.narrative }}
-{% endfor %}
-
-Return JSON with narrative and cited_evidence.
+```yaml
+max_tool_rounds: 1
+max_output_repairs: 1
+forbidden_terms:
+  en: ["BUY", "SELL", "HOLD", "stop loss", "target price", "position size"]
+disclosure_groups:
+  - ["Analytical Bias"]
+  - ["Confidence"]
+  - ["Data Coverage"]
+prompts:
+  system: |-
+    Review the draft report for {{ ticker }} in {{ output_language }}.
+    Check objectivity, evidence citations, balanced coverage, data limitations,
+    analyst coverage, and the absence of trading instructions.
+  user: |-
+    Analyst outputs: {{ analyst_outputs | tojson }}
+    Validation errors: {{ validation_errors | tojson }}
+    Draft report:
+    {{ draft_report }}
+  forced_final: |-
+    Do not request more tools. Return the review JSON now.
+  output_repair: |-
+    Return one valid review JSON object with verdict, issues, analytical_bias,
+    confidence, section_patches, cited_evidence, data_gaps, and review_summary.
 ```
 
 ## 7. Mock Recipe Example
@@ -239,14 +237,14 @@ roles:
     display_name_key: role.fundamentals
     consumes: [fundamentals]
     produces: [fundamental_score]
-    template: analysts/mock_fundamentals.j2
+    template: analysts/mock_fundamentals_spec.yaml
     model_tier: quick
   mock_pm:
     role_id: mock_pm
     display_name_key: role.pm
     consumes: [fundamental_score]
     produces: [final_report]
-    template: project_manager_custom.j2
+    template: review/pm_review_custom.yaml
 
 team:
   analysts: [mock_fundamentals]
