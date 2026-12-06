@@ -52,7 +52,7 @@ def _created_at(message) -> datetime | None:
 def _in_window(created, start_dt, end_dt):
     if created is None:
         return False
-    return start_dt <= created <= end_dt
+    return start_dt.date() <= created.date() <= end_dt.date()
 
 
 def _body(message) -> str:

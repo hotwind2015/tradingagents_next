@@ -81,6 +81,12 @@ def crypto_base(ticker: str) -> str | None:
     return None
 
 
+def _in_window(created, start_dt, end_dt):
+    if created is None:
+        return False
+    return start_dt.date() <= created.date() <= end_dt.date()
+
+
 def _within_window(posts, start_date, end_date):
     """Keep only posts published in [start_date, end_date] (look-ahead safe)."""
     if not (start_date and end_date):

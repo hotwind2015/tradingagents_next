@@ -178,14 +178,12 @@ def _yf_retry(func, max_retries=3):
 
 
 def _in_window(pub_date_str, start_dt, end_dt):
-    """Check if publication date is within window."""
+    """Check if publication date is within the inclusive date window."""
     if not pub_date_str:
         return False
     try:
         pub_date = datetime.fromisoformat(pub_date_str)
-        if pub_date.tzinfo is not None:
-            pub_date = pub_date.replace(tzinfo=None)
-        return start_dt <= pub_date <= end_dt
+        return start_dt.date() <= pub_date.date() <= end_dt.date()
     except (ValueError, TypeError):
         return False
 

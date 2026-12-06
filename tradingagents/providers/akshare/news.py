@@ -313,9 +313,9 @@ class AKShareNewsProvider:
                 if pub_time:
                     try:
                         pub_dt = pd.to_datetime(pub_time)
-                        if start_dt <= pub_dt <= pd.Timestamp(as_of_date):
+                        if start_dt.date() <= pub_dt.date() <= curr_dt.date():
                             filtered.append(a)
-                    except:
+                    except (ValueError, TypeError, OverflowError):
                         filtered.append(a)  # Keep if date parsing fails
                 else:
                     filtered.append(a)
