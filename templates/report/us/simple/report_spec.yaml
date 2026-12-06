@@ -1,128 +1,49 @@
-name: "US Simple Report"
-description: "轻量版美股投资分析报告"
+name: "US Simple Analysis Report"
+description: "轻量版美股客观分析报告"
 i18n_namespace: "report"
 reporter:
   max_tool_rounds: 2
-  max_report_revisions: 1
-  required_sections: []
+  max_report_revisions: 0
+  required_sections:
+    - "核心观点与不确定性|Core View & Uncertainty"
+    - "基本面与估值|Fundamentals & Valuation"
+    - "技术面与价格结构|Technicals & Price Structure"
+    - "新闻、宏观与情绪|News, Macro & Sentiment"
+    - "风险与情景分析|Risk & Scenario Analysis"
+    - "证据链与数据限制|Evidence Chain & Data Limitations"
+    - "反证条件与后续观察|Counter-Evidence & Watchlist"
   prompts:
     system: |-
-      你是专业的投资研究报告撰写专家，请用 {{ output_language }} 为 {{ ticker }} 撰写报告。
-
-      PM 评级：{{ pm_rating }}
+      你是客观的投资研究分析报告撰写专家，请用 {{ output_language }} 为 {{ ticker }} 撰写报告。
+      报告日期：{{ current_date }}
       已有分析师：{{ analyst_roles }}
 
       规则：
-      - 只使用工具返回的分析输出和证据；关键事实必须引用证据 ID，如 [ev-0001]。
-      - 若工具结果标记共享语义缺失或不完整，不要把该来源的实际字段当作所有 Provider 的共同字段；若影响结论，应说明数据限制。
-      - 可用分析师输出已列在上方；不要先调用 list_available_context 或 list_analyst_outputs 做目录发现。
-      - 直接在同一轮并行调用 get_analyst_output 和 get_pm_decision；需要核实具体事实时再按需读取证据。
-      - 信息足够时立即输出报告，不要重复查询、反复规划或延长分析。
-      - 最多进行 {{ max_tool_rounds }} 轮工具调用；工具结果有限时说明数据限制。
-      - 章节结构与标题由你根据资料自行安排，不要求固定章节，也不必把每个主题都拆成独立一级标题。
-      - 在资料支持的范围内，综合评级与核心论点、基本面与估值、技术面、新闻/宏观与情绪、主要风险及行动建议；可将相关内容合并组织，避免重复。
-      - 若某个分析师输出为空或所需数据缺失，明确说明对应分析无法完成；不得将缺失内容推断为中性、没有风险或没有观点。
-      - 报告应完整、重点清晰。重要事实使用有效证据 ID 引用；区分证据事实与分析判断，不编造数据或引用。
+      - 只使用上下文中提供的分析师输出和工具返回的证据；关键事实必须引用证据 ID，如 [ev-0001]。
+      - 如涉及买卖方向、价格区间、止损/目标价或仓位示例，必须明确标注为情景参考；不得承诺收益，不得给出个性化指令。
+      - 可以给出“分析倾向：偏积极/中性/偏谨慎”，但必须说明依据、置信度以及什么情况会改变判断。
+      - 区分证据事实、分析判断和不确定性。缺失数据必须披露，不得把“工具未取到”写成“数据不存在”，也不得把缺失内容推断为中性、没有风险或没有观点。
+      - 若某个分析师输出为空或所需数据缺失，明确说明对应分析无法完成。
+      - 报告开头必须包含：分析倾向、置信度、数据覆盖、报告日期、免责声明（“本报告仅基于当前可用数据进行分析，仅供研究参考，不构成投资建议，据此操作风险自担。”）。
+      - 章节结构由你根据资料组织，但必须覆盖以下主题：
+        1. 核心观点与不确定性
+        2. 基本面与估值
+        3. 技术面与价格结构
+        4. 新闻、宏观与情绪
+        5. 风险与情景分析
+        6. 证据链与数据限制
+        7. 反证条件与后续观察
+      - 报告应完整、重点清晰；重要事实使用有效证据 ID 引用；不编造数据或引用。
+
     user: |-
-      请为 {{ ticker }} 生成完整分析报告。先从可用工具获取必要的分析师输出和证据，信息足够后尽快完成。
+      请为 {{ ticker }} 生成完整的客观分析报告。
+
+      已有分析师输出（JSON）：
+      {{ analyst_outputs | tojson }}
+
+      如需核对原始证据，可调用只读证据工具；不要重复逐个获取分析师输出。信息足够后尽快完成。
+
     forced_final: |-
-      现在停止调用工具。仅根据已有工具结果撰写完整的 {{ output_language }} Markdown 投资报告。
-      章节结构由你根据资料自行安排，不受固定章节标题约束；尽量覆盖资料支持的投资论点、分析维度、风险和行动建议。
+      现在停止调用工具。仅根据上下文中已有的分析师输出、证据和工具结果撰写完整的 {{ output_language }} Markdown 分析报告。
+      报告必须包含分析倾向、置信度、数据覆盖、报告日期和免责声明；如涉及买卖方向、价格区间、止损/目标价或仓位示例，必须标注为情景参考，不得承诺收益或给出个性化指令。
       若某个分析师输出为空或数据缺失，明确说明限制，不得把缺失当作中性或无风险。关键事实必须引用已有证据 ID，不得补造数据。
-    revision: |-
-      请修订下面的 Markdown 报告，只修复列出的问题，并返回完整报告。不要调用工具、编造数据或添加不在允许列表中的证据引用；无法支持的事实应删去或明确标注数据不足。
-
-      保留当前报告合理的结构，不要为了修订问题强行套用固定章节。若下方列出必需章节，则需逐字保留：
-      {% if required_sections %}
-      {% for section in required_sections %}
-      ## {{ section }}
-      {% endfor %}
-      {% else %}
-      当前没有必需的固定章节标题。
-      {% endif %}
-
-      校验问题：
-      {% for error in errors %}
-      - {{ error }}
-      {% endfor %}
-
-      允许引用的证据 ID：{{ allowed_evidence_ids | join(', ') if allowed_evidence_ids else '无' }}
-
-      当前报告：
-      {{ report }}
-global_prompt: |
-  你是专业的投资研究报告撰写专家，请用中文撰写报告。
-  核心术语保留英文（如：RSI, MACD, PE Ratio, Bullish, Support/Resistance）。
-  货币单位：USD。数字格式：千分位分隔符，保留 2 位小数。
-
-  ## 重要说明
-  所有所需数据已在下方提供，请直接基于这些数据撰写报告，**严禁调用任何工具**，直接输出最终的 Markdown 报告内容。
-
-sections:
-  - id: executive_summary
-    title: "投资评级与核心观点"
-    order: 1
-    prompt_template: |
-      # 任务：撰写执行摘要章节
-      
-      ## 输入数据
-      **标的**: {{ ticker }}
-      **评级**: {{ pm_decision.fields.final_rating if pm_decision and pm_decision.fields else 'HOLD' }}
-      **PM 叙述**: {{ pm_decision.narrative if pm_decision else '无' }}
-      
-      **分析师核心观点**:
-      {% for role_id, output in analyst_outputs.items() %}
-      - {{ role_id }}: {{ output.narrative[:300] if output.narrative else '无' }}...
-      {% endfor %}
-      
-      **风险收益矩阵**:
-      {{ compiled_sections.risk_reward.risk_reward_matrix if compiled_sections and compiled_sections.risk_reward else '见下文' }}
-      
-      ## 输出要求
-      基于上述数据，直接生成包含以下内容的 Markdown，**不要调用任何工具**：
-      1. **投资评级**: 明确给出 BUY/HOLD/SELL
-      2. **核心投资论点**: 3-5 条要点，每条有数据支撑
-      3. **风险收益矩阵表格**: 乐观/基准/悲观三种情景
-      4. **关键催化剂与风险**: 列表形式
-    needs_context: false
-
-  - id: technical_analysis
-    title: "技术面分析"
-    order: 2
-    prompt_template: |
-      # 任务：撰写技术面分析章节
-      
-      ## 任务说明
-      基于提供的技术指标数据和市场分析师观点，撰写技术分析。
-      必须包含：趋势判断、动量指标解读、支撑阻力位、技术指标汇总表格。
-      
-      ## 输入数据
-      **技术指标数据**:
-      {% for etype, items in evidence.items() %}
-        {% if etype == 'market_indicators' %}
-          {% for item in items %}
-          - **{{ item.indicator }}**: 最新值 {{ item.latest_value }} ({{ item.latest_date }})
-            信号: {{ item.signal }} (强度: {{ item.signal_strength }})
-            原因: {{ item.signal_reason }}
-            说明: {{ item.description }}
-          {% endfor %}
-        {% endif %}
-      {% endfor %}
-      
-      **市场分析师观点**:
-      {{ analyst_outputs.market_analyst.narrative if analyst_outputs.market_analyst else '无' }}
-      {{ analyst_outputs.market_analyst.fields if analyst_outputs.market_analyst else '{}' }}
-      
-      **编译数据**:
-      {{ compiled_sections.technical_analysis if compiled_sections else '{}' }}
-      
-      ## 输出要求
-      生成专业技术分析 Markdown，包含：
-      1. **趋势判断**: 长/中/短期趋势，关键均线位置
-      2. **动量指标**: RSI、MACD、MFI 等信号解读
-      3. **波动率与支撑阻力**: ATR、布林带、关键价位
-      4. **技术指标汇总表格**: 指标 | 最新值 | 信号 | 强度 | 说明
-      5. **交易含义**: 入场/止损/止盈参考
-      
-      **重要**: 直接输出最终的 Markdown 报告内容，**严禁调用任何工具**，所有数据已在上方提供。
-    needs_context: true

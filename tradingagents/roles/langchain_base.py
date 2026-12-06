@@ -211,14 +211,20 @@ class LangChainAnalystMixin:
                     time.perf_counter() - started_at,
                 )
                 raise
+            response_metadata = getattr(response, "response_metadata", {}) or {}
+            finish_reason = response_metadata.get("finish_reason", "unknown")
             if verbose:
-                response_metadata = getattr(response, "response_metadata", {}) or {}
                 logger.info(
                     f"{role_id.upper()}[LLM] request #%s done after %.1fs "
                     "(finish_reason=%s)",
                     model_requests,
                     time.perf_counter() - started_at,
-                    response_metadata.get("finish_reason", "unknown"),
+                    finish_reason,
+                )
+            if finish_reason == "length":
+                raise RuntimeError(
+                    f"{role_id} response was truncated by max_tokens; "
+                    "increase max_tokens or reduce the prompt/response size"
                 )
 
             tool_calls = getattr(response, "tool_calls", None) or []
@@ -356,6 +362,12 @@ class LangChainAnalystMixin:
             logger.info(
                 f"{role_id.upper()}[LLM] output repair request done after %.1fs",
                 time.perf_counter() - started_at,
+            )
+        response_metadata = getattr(response, "response_metadata", {}) or {}
+        if response_metadata.get("finish_reason") == "length":
+            raise RuntimeError(
+                f"{role_id} output repair was truncated by max_tokens; "
+                "increase max_tokens or reduce the response size"
             )
         if getattr(response, "tool_calls", None):
             raise RuntimeError(

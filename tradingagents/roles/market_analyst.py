@@ -7,12 +7,12 @@
 
 from __future__ import annotations
 
-from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
+from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
 
 
-class MarketAnalyst(LangChainAnalystMixin, RoleBase, AnalystRole):
+class MarketAnalyst(LangChainAnalystMixin, RoleBase):
     role_id = "market_analyst"
     consumes = {"market_raw_kline", "market_verified_snapshot", "market_indicators"}
     produces = {"market_outlook"}

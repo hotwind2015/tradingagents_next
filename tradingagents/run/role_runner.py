@@ -75,7 +75,8 @@ class RoleRunner:
             consumes=role_spec.consumes,
         )
 
-        self.persist_prompt(role, role_ctx)
+        if not getattr(role, "manages_own_prompt", False):
+            self.persist_prompt(role, role_ctx)
 
         role_ctx.shared_state = {
             **parent_ctx.shared_state,

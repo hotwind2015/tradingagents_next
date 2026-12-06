@@ -1,27 +1,66 @@
-"""基于上游投资计划和市场证据执行有界 LangChain 交易规划的角色。"""
+"""价格结构分析角色：基于市场证据输出客观的价格结构判断。"""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
+from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
 
 logger = logging.getLogger(__name__)
 
+_STRUCTURE_BIASES = {"bullish", "neutral", "bearish"}
 
-class Trader(RoleBase, AnalystRole, LangChainAnalystMixin):
+
+def _require_text(data: dict[str, Any], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Price Structure response is missing non-empty text field: {key}")
+    return value.strip()
+
+
+def _optional_text(data: dict[str, Any], key: str) -> str:
+    value = data.get(key, "")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return str(value)
+    return value.strip()
+
+
+def _optional_list(data: dict[str, Any], key: str) -> list[Any]:
+    value = data.get(key, [])
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"Price Structure field {key!r} must be a list")
+    return value
+
+
+def _optional_dict(data: dict[str, Any], key: str) -> dict[str, Any]:
+    value = data.get(key, {})
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"Price Structure field {key!r} must be an object")
+    return value
+
+
+class Trader(LangChainAnalystMixin, RoleBase):
+    """保留历史 role_id ``trader``，但只做价格结构分析。"""
+
     role_id = "trader"
-    consumes = {"investment_plan", "market_outlook"}
-    produces = {"trader_plan"}
-    template = "analysts/trader_spec.yaml"
+    consumes = {
+        "market_outlook",
+        "market_raw_kline",
+        "market_indicators",
+        "market_verified_snapshot",
+    }
+    produces = {"price_structure_analysis"}
+    template = "analysts/price_structure_spec.yaml"
     verbose = False
-
-    # Use LangChainAnalystMixin's analyze and configure (MRO puts RoleBase first)
-    analyze = LangChainAnalystMixin.analyze
-    configure = LangChainAnalystMixin.configure
 
     def prepare_context(self, ctx) -> dict[str, Any]:
         """注入上游分析师输出供 system prompt 使用。"""
@@ -41,89 +80,37 @@ class Trader(RoleBase, AnalystRole, LangChainAnalystMixin):
     def parse_output(self, raw_response: str) -> RoleOutput:
         data = extract_json(raw_response)
         if not isinstance(data, dict):
-                logger.warning("{role_id.upper()}[PARSE] invalid JSON, returning defaults", extra={"role_id": self.role_id})
-                data = {}
+            raise ValueError("Price Structure response did not contain a valid JSON object")
 
-        trader_plan = data.get("trader_plan", "")
-        if not isinstance(trader_plan, str):
-            trader_plan = str(trader_plan)
+        structure_bias = _require_text(data, "structure_bias").casefold()
+        if structure_bias not in _STRUCTURE_BIASES:
+            raise ValueError(
+                "Price Structure structure_bias must be bullish, neutral, or bearish"
+            )
 
-        action = data.get("action", "Hold")
-        if not isinstance(action, str) or action not in {"Buy", "Hold", "Sell"}:
-            action = "Hold"
-
-        entry_price = data.get("entry_price", 0.0)
-        if not isinstance(entry_price, (int, float)):
-            entry_price = 0.0
-
-        stop_loss = data.get("stop_loss", 0.0)
-        if not isinstance(stop_loss, (int, float)):
-            stop_loss = 0.0
-
-        target_price = data.get("target_price", 0.0)
-        if not isinstance(target_price, (int, float)):
-            target_price = 0.0
-
-        position_sizing = data.get("position_sizing", {})
-        if not isinstance(position_sizing, dict):
-            position_sizing = {}
-
-        entry_strategy = data.get("entry_strategy", {})
-        if not isinstance(entry_strategy, dict):
-            entry_strategy = {}
-
-        exit_strategy = data.get("exit_strategy", {})
-        if not isinstance(exit_strategy, dict):
-            exit_strategy = {}
-
-        risk_reward_ratio = data.get("risk_reward_ratio", 0.0)
-        if not isinstance(risk_reward_ratio, (int, float)):
-            risk_reward_ratio = 0.0
-
-        trade_management = data.get("trade_management", {})
-        if not isinstance(trade_management, dict):
-            trade_management = {}
-
-        action_table = data.get("action_table", [])
-        if not isinstance(action_table, list):
-            action_table = []
-
-        key_levels = data.get("key_levels", {})
-        if not isinstance(key_levels, dict):
-            key_levels = {}
-
-        narrative = data.get("narrative", "")
-        if not isinstance(narrative, str):
-            narrative = str(narrative)
-
-        cited_evidence = data.get("cited_evidence", [])
-        if not isinstance(cited_evidence, list):
-            cited_evidence = []
-
-        data_suggestions = data.get("data_suggestions", [])
-        if not isinstance(data_suggestions, list):
-            data_suggestions = []
+        trend_structure = _require_text(data, "trend_structure")
+        narrative = _require_text(data, "narrative")
+        key_levels = _optional_dict(data, "key_levels")
+        if not key_levels:
+            raise ValueError("Price Structure response is missing key_levels")
 
         return RoleOutput(
             role_id=self.role_id,
-            stance=action,
+            stance=structure_bias,
             fields={
-                "trader_plan": trader_plan,
-                "action": action,
-                "entry_price": float(entry_price),
-                "stop_loss": float(stop_loss),
-                "target_price": float(target_price),
-                "position_sizing": position_sizing,
-                "entry_strategy": entry_strategy,
-                "exit_strategy": exit_strategy,
-                "risk_reward_ratio": float(risk_reward_ratio),
-                "trade_management": trade_management,
-                "action_table": action_table,
+                "structure_bias": structure_bias,
+                "trend_structure": trend_structure,
                 "key_levels": key_levels,
-                "data_suggestions": data_suggestions,
+                "volatility": _optional_text(data, "volatility"),
+                "volume": _optional_text(data, "volume"),
+                "momentum": _optional_text(data, "momentum"),
+                "invalidation_conditions": _optional_list(
+                    data, "invalidation_conditions"
+                ),
+                "data_suggestions": _optional_list(data, "data_suggestions"),
             },
             narrative=narrative,
-            cited_evidence=cited_evidence,
+            cited_evidence=_optional_list(data, "cited_evidence"),
         )
 
 

@@ -16,11 +16,11 @@ from tradingagents.llm.service import LLMService
 from tradingagents.logging import setup_logging
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
 from tradingagents.models.evidence import Citation, EvidenceManifest
-from tradingagents.models.recipe import Recipe, RoleSpec
+from tradingagents.models.recipe import Recipe
 from tradingagents.prompt.persistence import PromptPersister
 from tradingagents.prompt.renderer import PromptRenderer
 
-# Reporter execution is scheduled by the PM workflow.
+# Reporter 由 PM workflow 调度；Orchestrator 只负责运行环境与结果持久化。
 
 # 引入重构后的组件
 from tradingagents.run.analyst_context import AnalystContext
@@ -32,128 +32,6 @@ from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
 
 logger = logging.getLogger("tradingagents.orchestrator")
-
-
-def _resolve_reporter_specs(recipe: Recipe, i18n) -> list[RoleSpec]:
-    reporter_specs = []
-    seen_reporters = set()
-    for reporter_id in recipe.team.report_generator:
-        if reporter_id in seen_reporters:
-            raise ValueError(
-                i18n.t("run.duplicate_reporter_role", role_id=reporter_id)
-            )
-        seen_reporters.add(reporter_id)
-        reporter_spec = recipe.roles.get(reporter_id)
-        if reporter_spec is None:
-            raise ValueError(
-                i18n.t("run.reporter_role_not_found", role_id=reporter_id)
-            )
-        reporter_specs.append(reporter_spec)
-    if reporter_specs:
-        return reporter_specs
-
-    project_manager = recipe.roles.get(recipe.team.project_manager)
-    if project_manager is None:
-        return []
-    reporter_configs = (
-        project_manager.args.get("reporters")
-        or project_manager.args.get("reporter")
-        or []
-    )
-    if isinstance(reporter_configs, dict):
-        reporter_configs = [reporter_configs]
-    if not reporter_configs:
-        return []
-    if not isinstance(reporter_configs, list) or len(reporter_configs) != 1:
-        raise ValueError(i18n.t("run.multiple_inline_reporters_unsupported"))
-
-    reporter_config = reporter_configs[0]
-    if not isinstance(reporter_config, dict):
-        raise ValueError(i18n.t("run.inline_reporter_config_invalid"))
-
-    reporter_id = reporter_config.get("role_id", "report_generator")
-    reporter_spec = recipe.roles.get(reporter_id)
-    reporter_args = {
-        key: value
-        for key, value in reporter_config.items()
-        if key not in {"role_id", "model_tier"}
-    }
-    if reporter_spec is None:
-        reporter_spec = RoleSpec(
-            role_id=reporter_id,
-            display_name_key="report.sections.report_generator",
-            consumes=[],
-            produces=["report_files"],
-            template="report_generator.j2",
-            model_tier=reporter_config.get("model_tier", "deep"),
-            args=reporter_args,
-        )
-    else:
-        reporter_spec = RoleSpec.model_validate(
-            {
-                **reporter_spec.model_dump(),
-                "args": {**reporter_spec.args, **reporter_args},
-                "model_tier": reporter_config.get(
-                    "model_tier",
-                    reporter_spec.model_tier,
-                ),
-            }
-        )
-    return [reporter_spec]
-
-
-def _collect_citation_records(
-    pm_output,
-    reporter_outputs,
-    valid_evidence_ids: set[str],
-    logger,
-    i18n,
-) -> list[tuple[str, str]]:
-    citations = []
-    if pm_output and pm_output.cited_evidence:
-        valid_citations = [
-            evidence_id
-            for evidence_id in pm_output.cited_evidence
-            if evidence_id in valid_evidence_ids
-        ]
-        if len(valid_citations) < len(pm_output.cited_evidence):
-            fake_ids = set(pm_output.cited_evidence) - set(valid_citations)
-            logger.warning(
-                i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
-            )
-            pm_output.cited_evidence = valid_citations
-        citations.extend((evidence_id, "conclusion") for evidence_id in valid_citations)
-
-    for reporter_output in reporter_outputs:
-        report_metadata = reporter_output.fields.get("report_metadata") or {}
-        if not isinstance(report_metadata, dict):
-            raise TypeError("Reporter report_metadata must be a mapping")
-        validation = report_metadata.get("report_validation")
-        if validation is None:
-            continue
-        if not isinstance(validation, dict):
-            raise TypeError("Reporter report_validation must be a mapping")
-        cited_ids = validation.get("cited_evidence_ids", [])
-        if not isinstance(cited_ids, list) or not all(
-            isinstance(evidence_id, str) for evidence_id in cited_ids
-        ):
-            raise TypeError("Reporter cited_evidence_ids must be a list of strings")
-
-        valid_citations = [
-            evidence_id
-            for evidence_id in cited_ids
-            if evidence_id in valid_evidence_ids
-        ]
-        if len(valid_citations) < len(cited_ids):
-            fake_ids = set(cited_ids) - set(valid_citations)
-            logger.warning(
-                i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
-            )
-        citations.extend(
-            (evidence_id, reporter_output.role_id)
-            for evidence_id in valid_citations
-        )
-    return citations
 
 
 class Orchestrator:
@@ -307,10 +185,7 @@ class Orchestrator:
         if pm_id not in self.recipe.roles:
             raise ValueError(i18n.t("run.manager_role_not_found", role_id=pm_id))
         actual_pm = self.recipe.roles[pm_id]
-        
-        # 解析 report_generator（可选）
-        actual_reporters = _resolve_reporter_specs(self.recipe, i18n)
-        
+
         # 校验合并后的配置
         from tradingagents.recipe.validator import validate_recipe
         val_res = validate_recipe(self.recipe)
@@ -388,8 +263,6 @@ class Orchestrator:
             logger=logger,
         )
 
-        reporter_specs = {reporter.role_id: reporter for reporter in actual_reporters}
-
         def run_pm_fn(s):
             pm_spec = actual_pm
             pm_tier = pm_spec.model_tier
@@ -431,27 +304,12 @@ class Orchestrator:
                 "langchain_llm": llm_service.chat_model(pm_tier),
                 "role_runner": role_runner,
                 "role_execution_state": s,
-                "reporter_specs": actual_reporters,
                 "role_output_persister": state_mgr.save_output,
+                "prompt_persister": persister,
             }
             run_team = getattr(role, "run_team", None)
             if callable(run_team):
                 output = run_team(pm_ctx, cached_output)
-                missing_reporters = [
-                    spec.role_id
-                    for spec in actual_reporters
-                    if spec.role_id not in base_ctx.prior_outputs
-                ]
-                if missing_reporters:
-                    raise RuntimeError(
-                        f"Project manager did not run configured reporters: "
-                        f"{missing_reporters}"
-                    )
-            elif actual_reporters:
-                raise TypeError(
-                    f"Project manager {pm_spec.role_id!r} cannot schedule "
-                    "configured reporters"
-                )
             elif cached_output:
                 output = cached_output
             else:
@@ -464,21 +322,11 @@ class Orchestrator:
         # 5. 执行团队工作流
         final_state = run_pm_fn(state)
 
-        # 6. 收尾层：校验并记录 PM 与报告中的证据引用
+        # 6. 收尾层：持久化 PM 已校验的证据引用
         report = final_state["final_report"]
-        valid_ids = {item.evidence_id for item in store.manifest.items}
-        reporter_outputs = [
-            output
-            for output in final_state["role_outputs"]
-            if output.role_id in reporter_specs
-        ]
-        citation_candidates = _collect_citation_records(
-            report,
-            reporter_outputs,
-            valid_ids,
-            logger,
-            i18n,
-        )
+        citation_candidates = report.fields.get("citations", [])
+        if not isinstance(citation_candidates, list):
+            raise TypeError("PM citations must be a list")
 
         existing_citations = {
             (citation.evidence_id, citation.section)
@@ -496,19 +344,19 @@ class Orchestrator:
         if added_citations:
             store._flush_manifest()
 
-        for index, reporter_output in enumerate(reporter_outputs, start=1):
-            generated_files = reporter_output.fields.get("generated_files", [])
+        final_files = report.fields.get("generated_files", [])
+        if final_files:
             formats = sorted(
                 {
                     Path(file_path).suffix.lstrip(".")
-                    for file_path in generated_files
+                    for file_path in final_files
                     if Path(file_path).suffix
                 }
             )
             logger.info(
                 i18n.t(
                     "run.report_generated",
-                    index=index,
+                    index=1,
                     formats=", ".join(formats),
                     ticker=self.ticker,
                 )
