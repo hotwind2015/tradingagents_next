@@ -402,6 +402,42 @@ class EvidenceToolContext:
                 ]
                 result["csv_total_records"] = total_rows
                 result["csv_truncated"] = total_rows > limit
+                result["csv_row_selection"] = "latest"
+
+        matched_top_level = {
+            key.casefold() for key in payload if key.casefold() in requested
+        }
+        unmatched = requested - matched_top_level
+        if unmatched:
+            nested: dict[str, Any] = {}
+            for key, value in payload.items():
+                if key == "csv":
+                    continue
+                if isinstance(value, list) and value and all(
+                    isinstance(item, dict) for item in value[:5]
+                ):
+                    item_keys = {
+                        item_key.casefold()
+                        for item in value[:5]
+                        for item_key in item
+                    }
+                    matched = sorted(unmatched & item_keys)
+                    if matched:
+                        nested[key] = [
+                            {field: item.get(field) for field in matched}
+                            for item in value[:limit]
+                        ]
+                elif isinstance(value, dict):
+                    value_keys = {item_key.casefold() for item_key in value}
+                    matched = sorted(unmatched & value_keys)
+                    if matched:
+                        nested[key] = {
+                            field: value.get(field) for field in matched
+                        }
+            if nested:
+                result["nested_fields"] = nested
+            if not result or set(result) == {"nested_fields"}:
+                result["available_fields"] = list(payload.keys())
         return result
 
     def get_evidence(
@@ -822,12 +858,9 @@ def _parse_csv(
         return [], [], 0
     reader = csv.DictReader(io.StringIO("\n".join(lines)))
     columns = list(reader.fieldnames or [])
-    rows = []
-    total_rows = 0
-    for row in reader:
-        total_rows += 1
-        if len(rows) < limit:
-            rows.append(row)
+    all_rows = list(reader)
+    total_rows = len(all_rows)
+    rows = all_rows[-limit:] if limit > 0 else []
     return columns, rows, total_rows
 
 
