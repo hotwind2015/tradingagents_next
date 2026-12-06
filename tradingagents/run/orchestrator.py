@@ -34,6 +34,23 @@ from tradingagents.utils import get_i18n, set_i18n
 logger = logging.getLogger("tradingagents.orchestrator")
 
 
+def _required_provider_evidence_types(recipe: Recipe) -> set[str]:
+    """Evidence types consumed by analysts but not produced by any team role."""
+    analysts = [recipe.roles[role_id] for role_id in recipe.team.analysts]
+    project_manager = recipe.roles[recipe.team.project_manager]
+
+    produced_by_roles = set()
+    for role in analysts + [project_manager]:
+        produced_by_roles.update(role.produces)
+
+    required = set()
+    for role in analysts:
+        for evidence_type in role.consumes:
+            if evidence_type not in produced_by_roles:
+                required.add(evidence_type)
+    return required
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -195,41 +212,47 @@ class Orchestrator:
             )
             logger.error(error_message)
             raise ValueError(error_message)
-        # 3. 数据层：判断是否断点续跑，还是新拉取数据
-        if not store.manifest_path.exists():
+        # 3. 数据层：加载已有 manifest，并补齐缺失的证据类型。
+        if store.manifest_path.exists():
+            logger.info(i18n.t("run.evidence_manifest_loaded"))
+            store.manifest = EvidenceManifest.model_validate_json(
+                store.manifest_path.read_text(encoding="utf-8")
+            )
+        else:
             logger.info(i18n.t("run.fetching_evidence"))
+
+        # Only fetch evidence types that are NOT produced by any role
+        # (i.e., provider evidence types).
+        required_evidence = _required_provider_evidence_types(self.recipe)
+
+        fetched_types = {item.evidence_type for item in store.manifest.items}
+        missing_evidence = required_evidence - fetched_types
+
+        if missing_evidence:
             # 透传 provider_args 给 DataRouter
-            router = DataRouter(plugin_manager, store, self.recipe.data.provider_args)
-            
-            # Collect all evidence types produced by roles in the team
-            produced_by_roles = set()
-            all_roles = actual_analysts + [actual_pm]
-            for role in all_roles:
-                produced_by_roles.update(role.produces)
-            
-            # Only fetch evidence types that are NOT produced by any role (i.e., provider evidence types)
-            required_evidence = set()
-            for role in actual_analysts:
-                for t in role.consumes:
-                    if t not in produced_by_roles:
-                        required_evidence.add(t)
-            
+            router = DataRouter(
+                plugin_manager, store, self.recipe.data.provider_args
+            )
+
             # 读取处理层级配置（默认 RAW）
-            processing_level = getattr(self.recipe.data, 'default_processing_level', 'raw')
-            type_levels = getattr(self.recipe.data, 'processing_level', {})
-            
-            for ev_type in required_evidence:
-                chain = self.recipe.data.provider_chain.get(ev_type, ["yfinance"])
-                level = type_levels.get(ev_type, processing_level)
+            processing_level = getattr(
+                self.recipe.data, "default_processing_level", "raw"
+            )
+            type_levels = getattr(self.recipe.data, "processing_level", {})
+
+            for evidence_type in sorted(missing_evidence):
+                chain = self.recipe.data.provider_chain.get(
+                    evidence_type, ["yfinance"]
+                )
+                level = type_levels.get(evidence_type, processing_level)
                 try:
-                    router.fetch_and_store(self.ticker, ev_type, chain, level)
+                    router.fetch_and_store(
+                        self.ticker, evidence_type, chain, level
+                    )
                 except DataFetchError as e:
                     logger.error(i18n.t("run.data_fetch_aborted", error=e))
                     logger.error(i18n.t("run.analysis_aborted"))
                     raise
-        else:
-            logger.info(i18n.t("run.evidence_manifest_loaded"))
-            store.manifest = EvidenceManifest.model_validate_json(store.manifest_path.read_text(encoding="utf-8"))
 
         # 传递 raw_dir 给 EvidenceView 以支持 get_raw()
         evidence_view = EvidenceView(store.manifest.items, store._raw_dir)
