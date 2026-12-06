@@ -1,0 +1,198 @@
+# A-share recipe using AKShare data providers.
+#
+# This file is loaded on top of `config/default.yaml` by the orchestrator.
+# It overrides the team data sources and the sentiment role's evidence scope so
+# that A-share analysis runs entirely on domestic AKShare data.
+#
+# Usage:
+#   python -m tradingagents.cli.main --config ./config/default_cn.yaml --ticker 300432
+
+id: "full_migration_cn_v2"
+version: "2.0"
+target_profile: "CN_A_SHARE"
+
+roles:
+  # === Core Analysts (Parallel) ===
+  market_analyst:
+    role_id: "market_analyst"
+    display_name_key: "report.analyst_views.market_analyst"
+    consumes: ["market_raw_kline", "market_verified_snapshot", "market_indicators"]
+    produces: ["market_outlook"]
+    template: "analysts/market_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+
+  # A-share social providers are not available in the current AKShare plugin.
+  # Sentiment therefore consumes domestic company news only and must disclose
+  # the missing social-sentiment coverage.
+  sentiment_analyst:
+    role_id: "sentiment_analyst"
+    display_name_key: "report.analyst_views.sentiment_analyst"
+    consumes: ["news_raw"]
+    produces: ["sentiment_report"]
+    template: "analysts/sentiment_spec.yaml"
+    model_tier: "quick"
+    args:
+      verbose: false
+
+  news_analyst:
+    role_id: "news_analyst"
+    display_name_key: "report.analyst_views.news_analyst"
+    consumes: ["news_raw", "global_news_raw", "macro_raw"]
+    produces: ["news_impact"]
+    template: "analysts/news_spec.yaml"
+    model_tier: "quick"
+    args:
+      verbose: false
+
+  fundamentals_analyst:
+    role_id: "fundamentals_analyst"
+    display_name_key: "report.analyst_views.fundamentals_analyst"
+    consumes: ["fundamentals_raw", "financials_raw", "insider_raw"]
+    produces: ["fundamental_score"]
+    template: "analysts/fundamentals_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+
+  # === Research Layer (Sequential - internal multi-round) ===
+  research_manager:
+    role_id: "research_manager"
+    display_name_key: "report.analyst_views.research_manager"
+    consumes: ["market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
+    produces: ["research_conclusion"]
+    template: "analysts/research_manager_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+
+  # === Price Structure Layer ===
+  # role_id remains trader for compatibility; semantics are price structure.
+  trader:
+    role_id: "trader"
+    display_name_key: "report.analyst_views.trader"
+    consumes: ["market_outlook", "market_raw_kline", "market_indicators", "market_verified_snapshot"]
+    produces: ["price_structure_analysis"]
+    template: "analysts/price_structure_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+
+  # === Risk Layer (Sequential - internal multi-round) ===
+  risk_manager:
+    role_id: "risk_manager"
+    display_name_key: "report.analyst_views.risk_manager"
+    consumes: ["research_conclusion", "price_structure_analysis", "market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
+    produces: ["risk_assessment"]
+    template: "analysts/risk_manager_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+
+  # === Review Layer (Project Manager) ===
+  project_manager:
+    role_id: "project_manager"
+    display_name_key: "report.analyst_views.project_manager"
+    consumes: []
+    produces: ["final_report"]
+    template: "review/pm_review_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+
+  report_generator:
+    role_id: "report_generator"
+    display_name_key: "report.analyst_views.report_generator"
+    consumes: []
+    produces: ["report_files"]
+    template: "report/us/simple/report_spec.yaml"
+    model_tier: "deep"
+    args:
+      preset: "us-simple"
+      template_dir: "templates/report/us/simple"
+      output_formats: ["md", "html"]
+      verbose: false
+      model_config:
+        timeout: 300
+
+team:
+  analysts: [
+    "market_analyst", "sentiment_analyst", "news_analyst", "fundamentals_analyst",
+    "research_manager", "trader", "risk_manager"
+  ]
+  project_manager: "project_manager"
+  report_generator: ["report_generator"]
+
+output:
+  lang: "zh-CN"
+
+data:
+  # AKShare capability map:
+  #   akshare_kline        -> market_raw_kline, market_verified_snapshot
+  #   akshare_indicators   -> market_indicators (computed locally from kline)
+  #   akshare_news         -> news_raw, global_news_raw
+  #   akshare_macro        -> macro_raw
+  #   akshare_fundamentals -> fundamentals_raw, financials_raw, insider_raw
+  #   akshare_index        -> index_raw, sector_raw, fund_flow_raw
+  #
+  # akshare_index can also provide index_raw / sector_raw / fund_flow_raw.
+  # The current analyst prompts do not consume those types, so they are not
+  # added to provider_chain by default.
+  provider_chain:
+    market_raw_kline: ["akshare_kline"]
+    market_verified_snapshot: ["akshare_kline"]
+    market_indicators: ["akshare_indicators"]
+    news_raw: ["akshare_news"]
+    global_news_raw: ["akshare_news"]
+    macro_raw: ["akshare_macro"]
+    fundamentals_raw: ["akshare_fundamentals"]
+    financials_raw: ["akshare_fundamentals"]
+    insider_raw: ["akshare_fundamentals"]
+    # No A-share social providers in the current AKShare plugin.
+    sentiment_social_stocktwits: []
+    sentiment_social_reddit: []
+  default_processing_level: "raw"
+  provider_args:
+    akshare_kline:
+      look_back_days: 365
+      adjust: "qfq"
+      # Try Eastmoney first, then Sina/Tencent as fallbacks.
+      sources: ["em", "sina", "tx"]
+    akshare_indicators:
+      # Long enough to compute 200-day moving averages.
+      look_back_days: 365
+      indicators:
+        - "rsi"
+        - "macd"
+        - "close_50_sma"
+        - "close_200_sma"
+        - "close_10_ema"
+        - "boll"
+        - "boll_ub"
+        - "boll_lb"
+        - "atr"
+        - "vwma"
+        - "mfi"
+    akshare_news:
+      article_limit: 20
+      global_lookback_days: 7
+      global_article_limit: 20
+    akshare_macro:
+      look_back_days: 365
+      indicators:
+        - "cpi"
+        - "ppi"
+        - "gdp"
+        - "pmi"
+        - "money_supply"
+        - "interest_rate"
+        - "social_financing"
+
+models:
+  provider: openai
+  quick: {temperature: 0.1, max_tokens: 16384}
+  deep: {temperature: 0.2, max_tokens: 32768}
+  provider_args:
+    openai:
+      request_timeout: 300
