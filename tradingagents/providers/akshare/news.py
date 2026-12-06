@@ -17,6 +17,7 @@ from tradingagents.providers.akshare._common import (
     classify_akshare_error,
     get_provider_i18n_key,
     handle_akshare_error,
+    normalize_symbol,
     to_akshare_date,
     t_provider,
 )
@@ -122,7 +123,7 @@ class AKShareNewsProvider:
     # news_raw: Company-specific news
     # -------------------------------------------------------------------------
     def _fetch_company_news(self, req: DataRequest) -> list:
-        symbol = req.ticker
+        symbol = normalize_symbol(req.ticker)
         start_date = req.params.get("start_date", (datetime.now().strftime("%Y-%m-%d")))
         end_date = req.params.get("end_date", datetime.now().strftime("%Y-%m-%d"))
         limit = req.params.get("limit", self.article_limit)
@@ -130,10 +131,9 @@ class AKShareNewsProvider:
         # 1. 东财新闻
         try:
             import akshare as ak
-            df = ak.stock_news_em(symbol=req.ticker)
+            df = ak.stock_news_em(symbol=symbol)
             
             articles = []
-            headlines = ""
             
             if not df.empty:
                 df = df.rename(columns={
@@ -148,18 +148,14 @@ class AKShareNewsProvider:
                 df = df.head(limit)
 
                 articles = self._serialize_articles(df.to_dict(orient="records"))
-                headlines = "\n".join(f"- {a.get('title', '')} ({a.get('source', '')})" for a in articles[:5])
             else:
                 articles = []
-                headlines = ""
 
-            from tradingagents.utils import get_i18n
             i18n = get_i18n()
 
             summary = i18n.t(
                 "providers.akshare.news.news_summary",
                 ticker=req.ticker,
-                headlines=headlines,
                 count=len(articles),
             )
 
@@ -189,15 +185,12 @@ class AKShareNewsProvider:
                 df = df.head(limit)
 
                 articles = self._serialize_articles(df.to_dict(orient="records"))
-                headlines = "\n".join(f"- {a.get('title', '')} ({a.get('source', '')})" for a in articles[:5])
 
-                from tradingagents.utils import get_i18n
                 i18n = get_i18n()
 
                 summary = i18n.t(
                     "providers.akshare.news.news_summary",
                     ticker=req.ticker,
-                    headlines=headlines,
                     count=len(articles),
                 )
 
@@ -226,7 +219,11 @@ class AKShareNewsProvider:
     # global_news_raw: Global/macro news
     # -------------------------------------------------------------------------
     def _fetch_global_news(self, req: DataRequest) -> list:
-        as_of_date = req.params.get("as_of_date", "20241231")
+        raw_as_of = req.params.get("as_of_date")
+        if raw_as_of:
+            as_of_date = str(raw_as_of).replace("-", "")
+        else:
+            as_of_date = req.as_of.strftime("%Y%m%d")
         look_back_days = req.params.get("look_back_days", self.global_lookback_days)
         limit = req.params.get("limit", self.global_article_limit)
         topics = req.params.get("topics", self.global_topics)
@@ -337,15 +334,9 @@ class AKShareNewsProvider:
                 raw_payload={"articles": [], "sources_tried": sources_tried},
             )]
 
-        # Format output
-        headlines = "\n".join(f"- {a.get('title', '')} ({a.get('source', 'Unknown')})" for a in all_articles[:5])
-
-        from tradingagents.utils import get_i18n
         i18n = get_i18n()
-
         summary = i18n.t(
             "providers.akshare.news.global_news_summary",
-            headlines=headlines,
             start_date=start_date.replace("-", "") if "-" in start_date else start_date,
             end_date=as_of_date.replace("-", "") if "-" in as_of_date else as_of_date,
             count=len(all_articles),
