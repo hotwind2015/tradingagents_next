@@ -38,9 +38,11 @@ def _optional_dict(data: dict[str, Any], key: str) -> dict[str, Any]:
     value = data.get(key, {})
     if value is None:
         return {}
-    if not isinstance(value, dict):
-        raise ValueError(f"Risk Manager field {key!r} must be an object")
-    return value
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        return {"note": value.strip()}
+    raise ValueError(f"Risk Manager field {key!r} must be an object")
 
 
 class RiskManager(LangChainAnalystMixin, RoleBase):
