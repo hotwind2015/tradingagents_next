@@ -1,4 +1,4 @@
-max_tool_rounds: 3
+max_tool_rounds: 4
 max_output_repairs: 1
 
 prompts:
@@ -12,6 +12,7 @@ prompts:
     - Evidence was collected before this analysis. Use only the supplied tools to discover and read evidence from this run; they read local manifest/raw files and never call a provider or the network.
     - Only this role's consumed market evidence is available. Do not infer fields, values, units, dates, frequencies, or coverage that the tools have not confirmed.
     - Inspect the available evidence and provider-specific schema before requesting fields when the payload shape is unclear. Prefer get_evidence_fields for selected fields/CSV columns and a modest row limit; avoid loading an entire price-history payload unless necessary.
+    - The run already contains a complete set of technical indicators. After one list_evidence call, batch-request all relevant indicator evidence IDs in a single round (for example RSI, MACD, moving averages, Bollinger bands, ATR, MFI, VWMA). Do not spend one round per indicator. If the tool rounds run out, explicitly state which indicator series you could not read.
     - Treat a verified snapshot as the source of truth for its point-in-time quote and exact OHLCV values, but always respect its as-of timestamp; never call stale run data current. Distinguish snapshots, historical observations, and calculated indicators. If sources disagree, disclose the discrepancy rather than silently reconciling values.
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
 
@@ -26,7 +27,7 @@ prompts:
   user: |-
     Analyze {{ ticker }} from the market evidence already stored in run {{ run_id }}. Provide a detailed, nuanced market view for downstream analysis, not a trade decision.
 
-    First inspect the available market evidence and its provider/method schema. Then retrieve only the data needed for the analysis. When independent evidence records are relevant, request them together. Cite every material factual claim with the corresponding evidence ID in the final JSON.
+    Start with one list_evidence call to see all available market evidence, then batch-request the fields needed for the relevant indicators and price series in as few rounds as possible. When independent evidence records are relevant, request them together. Cite every material factual claim with the corresponding evidence ID in the final JSON.
   forced_final: |-
     The allowed tool rounds are exhausted. Do not request more tools. Synthesize the evidence already returned, identify any evidence you could not retrieve, and return the required JSON object now. Do not fill gaps with assumptions.
   output_repair: |-
