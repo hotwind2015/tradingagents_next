@@ -138,6 +138,8 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 See the [Plugin Development Guide](docs/plugin-development.md) for complete provider, LLM, and role examples, Jinja2 templates, and a Mock recipe. The local `tests/` and `plugins/` example directories are not published to GitHub, so the guide includes examples that you can copy into your own directories.
 
+See the [analysis roadmap](docs/analysis-roadmap.zh-CN.md) (Chinese) for the planned PM orchestration modes, Research Manager debate subgraph, and professional analyst expansion.
+
 ## Configuration
 
 The default configuration is in `config/default.yaml`. A user recipe is merged with the defaults and can define:

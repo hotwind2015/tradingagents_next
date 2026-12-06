@@ -1,0 +1,280 @@
+# 分析能力演进路线图
+
+> 状态：草案  
+> 更新日期：2026-12-06  
+> 适用范围：PM 编排、Research Manager 多空辩论、专业分析师扩展
+
+## 1. 背景
+
+当前分析主流程已经稳定：
+
+```text
+analysts -> reporter draft -> pm_review -> finalize
+```
+
+- 分析师、研究、价格结构、风险和 PM 使用 YAML + Jinja2 提示词配置
+- PM 使用同步 LangGraph 编排分析师、Reporter 草稿、审核和最终落盘
+- 报告由大模型生成，代码只做章节、引用、披露项和高风险表述的确定性校验
+- 美股和 A 股都可以运行，数据 provider 与 ticker 解耦
+- A 股预置配置位于 `config/default_cn.yaml`，默认使用 AKShare
+
+当前 PM 对分析师采用**拓扑排序后的顺序执行**。下一阶段的核心是把 PM 编排做得更灵活，使分析过程、辩论过程和角色扩展可以在配置层组合。
+
+## 2. 总体原则
+
+1. **PM 是唯一编排入口**  
+   分析师、Reporter、审核和 finalize 都由 PM 工作流调度，Orchestrator 只负责运行环境和上下文准备。
+
+2. **角色接口保持稳定**  
+   新能力优先通过内部 LangGraph 子图、YAML 提示词和配置扩展实现，不轻易改变 `analyze(AnalystContext) -> RoleOutput` 合同。
+
+3. **配置优先，代码兜底**  
+   执行模式、辩论轮数、启用角色等尽量做成配置；确定性代码只负责边界、校验和失败处理。
+
+4. **先编排，后内容，再扩角色**  
+   先解决“怎么跑”，再解决“辩论质量”，最后增加“更多分析师”。
+
+## 3. 阶段一：PM 分析编排配置
+
+### 3.1 目标
+
+让 PM 支持分析师顺序、并行和自动分层执行，并保持依赖关系正确。
+
+### 3.2 配置草案
+
+```yaml
+team:
+  execution:
+    analyst_mode: auto          # sequential | parallel | auto
+    max_parallel: 4
+    respect_dependencies: true
+```
+
+| 模式 | 行为 |
+|---|---|
+| `sequential` | 保持现状，严格按拓扑顺序逐个执行 |
+| `parallel` | 无依赖角色并行；有依赖角色等待上游完成 |
+| `auto` | 按拓扑层级分批，同层并行，层间顺序 |
+
+推荐默认值：
+
+```yaml
+analyst_mode: auto
+max_parallel: 4
+respect_dependencies: true
+```
+
+### 3.3 实现建议
+
+优先采用“**批次节点 + 线程池**”方案：
+
+1. PM 按 `consumes` / `produces` 计算拓扑层级
+2. 每一层作为一个 LangGraph 节点
+3. 节点内部通过有界线程池并发执行 `RoleRunner`
+4. 全部完成后合并 `prior_outputs` 和 `role_execution_state`
+
+相比直接生成大量 LangGraph 并行分支，该方案对现有 `RoleRunner`、缓存和日志改动更小。
+
+需要处理：
+
+- `max_parallel` 上限
+- LLM RPM 限流
+- 单个分析师失败时的错误传播
+- 共享状态写入的线程安全
+- resume 时逐角色缓存复用
+
+### 3.4 验收标准
+
+- `sequential` 行为与当前完全一致
+- `auto` 能正确识别独立分析师并并行执行
+- 有依赖的角色不会提前执行
+- 单个角色失败后整条流程显式失败
+- 日志能看出批次、并行角色和耗时
+- 不改变现有 `RoleOutput` 和报告接口
+
+## 4. 阶段二：Research Manager 多空多轮辩论
+
+### 4.1 当前状态
+
+当前 `research_manager_spec.yaml` 在一次 LLM 调用中模拟三轮辩论：
+
+- Round 1 Bull Case
+- Round 2 Bear Case
+- Round 3 Synthesis
+
+优点是简单、成本低；缺点是多空观点没有真正独立生成，辩论深度受单次生成能力限制。
+
+### 4.2 目标形态
+
+把辩论改成 `ResearchManager.analyze()` 内部的同步 LangGraph 子图：
+
+```text
+bull_opening -> bear_opening -> bull_rebuttal -> bear_rebuttal -> judge_synthesis
+```
+
+可以先实现最小闭环：
+
+```text
+bull_opening -> bear_opening -> judge_synthesis
+```
+
+再扩展到多轮 rebuttal。
+
+### 4.3 配置草案
+
+```yaml
+roles:
+  research_manager:
+    args:
+      debate_rounds: 2
+      max_tool_rounds_per_round: 1
+      debate_style: bull_bear_judge
+      judge_model_tier: deep
+```
+
+### 4.4 输出合同
+
+保持现有 `research_conclusion` 输出字段不变，包括：
+
+- `research_conclusion`
+- `bull_case`
+- `bear_case`
+- `key_drivers`
+- `key_risks`
+- `scenario_analysis`
+- `bull_bear_table`
+- `narrative`
+- `cited_evidence`
+- `data_suggestions`
+
+这样 PM、Risk Manager 和 Reporter 不需要改接口。
+
+### 4.5 验收标准
+
+- 多空观点分别由独立调用生成
+- 每轮都能读取上游分析师输出和本地证据
+- 轮数可配置，默认不超过 2 轮
+- 输出结构不变，PM 审核可直接使用
+- 工具轮次、延迟和 token 成本有明确上限
+- 辩论失败或输出无法解析时显式失败，不静默降级
+
+## 5. 阶段三：专业分析师扩展
+
+### 5.1 目标
+
+参考专业研究机构的分析框架，增加可选分析师角色，并通过 team 配置决定是否启用。
+
+### 5.2 候选角色
+
+| 角色 | 价值 | 主要数据依赖 |
+|---|---|---|
+| 估值分析师 | 高 | 财务、估值历史分位、同业对比 |
+| 行业/竞争格局分析师 | 高 | 行业数据、可比公司、新闻 |
+| 政策/监管分析师 | A 股价值高 | 政策新闻、监管公告 |
+| 产业链/供应链分析师 | 中高 | 上下游新闻、公司公告 |
+| 事件/催化剂分析师 | 中 | 财报日历、公告、新闻 |
+| ESG 分析师 | 中 | ESG 数据，当前覆盖可能不足 |
+| 期权/衍生品分析师 | 特定市场 | 期权链数据，当前覆盖可能不足 |
+
+建议优先顺序：
+
+1. 估值分析师
+2. 行业/竞争格局分析师
+3. A 股政策/监管分析师
+
+### 5.3 配置方式
+
+新角色仍然是标准 role：
+
+```yaml
+roles:
+  valuation_analyst:
+    role_id: "valuation_analyst"
+    display_name_key: "report.analyst_views.valuation_analyst"
+    consumes: ["fundamentals_raw", "financials_raw"]
+    produces: ["valuation_analysis"]
+    template: "analysts/valuation_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+```
+
+通过 `team.analysts` 控制启用：
+
+```yaml
+team:
+  analysts: [
+    "market_analyst",
+    "sentiment_analyst",
+    "news_analyst",
+    "fundamentals_analyst",
+    "valuation_analyst",
+    "industry_analyst",
+    "research_manager",
+    "trader",
+    "risk_manager"
+  ]
+```
+
+### 5.4 数据提供者影响
+
+新增分析师通常会带来新的 evidence type 和 provider 需求，例如：
+
+- 同业估值与历史估值分位
+- 行业规模、增速、竞争格局
+- 政策、监管、产业链数据
+- 财报日历、电话会、公告
+- ESG 和期权数据
+
+这部分工作量不小，需要和角色扩展分开评估：
+
+1. 先定义 analyst `consumes`
+2. 再确认现有 provider 是否能提供
+3. 不足时新增 evidence type / provider
+4. 最后补充提示词和报告章节
+
+### 5.5 验收标准
+
+- 新角色可独立启用或关闭
+- 缺少数据时明确披露，不把缺失当作中性
+- 角色输出进入 PM 审核和 Reporter 上下文
+- 不破坏现有角色拓扑和报告结构
+- 新增 provider 有离线 schema/工具测试
+
+## 6. 横向工作
+
+### 6.1 数据提供者
+
+- AKShare 东方财富接口限流较明显，后续需要做缓存、退避和备用源策略
+- A 股新闻、政策、行业和社交情绪覆盖仍需加强
+- 新增 provider 应优先保持 evidence type 语义稳定，避免分析师频繁改 `consumes`
+
+### 6.2 测试与验证
+
+- PM 编排需要覆盖：顺序、并行、依赖、失败、resume
+- 辩论子图需要覆盖：轮数、输出解析、工具轮次上限
+- 新角色需要覆盖：数据缺失、引用校验、PM 审核
+- 继续保留真实模型 smoke，但离线测试应覆盖主要分支
+
+### 6.3 可观测性
+
+- PM 日志中记录批次、并行角色、耗时和失败角色
+- Reporter/Research Manager 记录模型调用轮次和工具轮次
+- 报告中保留数据缺口和证据覆盖说明
+
+## 7. 非目标
+
+本阶段暂不做：
+
+- 恢复原项目的复杂模板编译器或多段渲染管线
+- 强制固定报告头部格式
+- 在没有数据支撑的情况下大量增加分析师角色
+- 让分析师直接调用外部数据 provider
+
+## 8. 建议推进顺序
+
+1. **PM 编排配置**：`analyst_mode`、`auto` 分层、并发上限
+2. **Research Manager 辩论子图**：先 bull/bear/judge，再多轮
+3. **估值/行业/政策分析师**：先角色和提示词，再补 provider
+
+PM 编排是后续所有扩展的基础。先把执行模型、依赖、缓存和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。
