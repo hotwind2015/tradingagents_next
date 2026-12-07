@@ -12,6 +12,10 @@ from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph import END, START, StateGraph
 
 from tradingagents.evidence.context.tools import create_evidence_tools
+from tradingagents.evidence.data_feedback import (
+    aggregate_data_feedback,
+    write_data_feedback,
+)
 from tradingagents.report.citations import collect_citation_records
 from tradingagents.report.output import save_report_files, write_review_metadata
 from tradingagents.report.validation import (
@@ -159,6 +163,8 @@ class ProjectManager(RoleBase):
             "validation_errors": [],
             "allowed_evidence_ids": sorted(ctx.evidence.evidence_ids),
             "draft_report": "",
+            "data_feedback": ctx.shared_state.get("data_feedback")
+            or {"summary": {}, "items": []},
         }
 
     def review_report(
@@ -648,6 +654,7 @@ class ProjectManager(RoleBase):
 
     def run_reporters(self, ctx: "AnalystContext") -> list[RoleOutput]:
         """Run configured reporters through the injected role runner."""
+        self._build_data_feedback(ctx)
         reporter_specs = _resolve_reporter_specs(
             ctx.recipe,
             get_i18n(),
@@ -665,6 +672,43 @@ class ProjectManager(RoleBase):
             role_runner.run(reporter_spec, ctx, state=state)
             for reporter_spec in reporter_specs
         ]
+
+    def _build_data_feedback(self, ctx: "AnalystContext") -> dict[str, Any]:
+        """合并分析师数据诉求，写入 run 级反馈文件并注入后续角色。"""
+        shared_state = getattr(ctx, "shared_state", None)
+        if not isinstance(shared_state, dict):
+            shared_state = {}
+        existing = shared_state.get("data_feedback")
+        if isinstance(existing, dict):
+            return existing
+
+        evidence = getattr(ctx, "evidence", None)
+        evidence_items: list[Any] = []
+        if evidence is not None:
+            raw_items = getattr(evidence, "items", None)
+            if isinstance(raw_items, list):
+                evidence_items = raw_items
+            else:
+                to_prompt_items = getattr(evidence, "to_prompt_items", None)
+                if callable(to_prompt_items):
+                    evidence_items = to_prompt_items()
+        feedback = aggregate_data_feedback(
+            getattr(ctx, "prior_outputs", {}) or {},
+            evidence_items,
+            getattr(ctx, "run_id", "unknown"),
+        )
+        run_dir = getattr(ctx, "run_dir", None)
+        path = write_data_feedback(run_dir, feedback) if run_dir else None
+        shared_state["data_feedback"] = feedback
+        ctx.shared_state = shared_state
+        logger.info(
+            get_i18n().t(
+                "run.data_feedback_aggregated",
+                count=feedback.get("summary", {}).get("total", 0),
+                path=path or "-",
+            )
+        )
+        return feedback
 
     @staticmethod
     def _ordered_analyst_specs(recipe) -> list[Any]:

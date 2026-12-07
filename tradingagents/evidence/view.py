@@ -101,3 +101,8 @@ class EvidenceView:
     def evidence_ids(self) -> set[str]:
         """Return the IDs available in this run."""
         return set(self._id_index)
+
+    @property
+    def items(self) -> list[EvidenceItem]:
+        """Return the underlying evidence items in manifest order."""
+        return list(self._items)

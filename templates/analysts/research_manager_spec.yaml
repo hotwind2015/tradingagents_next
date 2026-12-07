@@ -40,7 +40,7 @@ prompts:
     - key_evidence_summary: array of key evidence references
     - narrative: detailed debate summary: bull case, bear case, decisive factors
     - cited_evidence: the evidence IDs used, copied from tool results and upstream analysts
-    - data_suggestions: list of important missing data or coverage limitations; each item must contain category, suggestion, reason, priority (high/medium/low)
+    - data_suggestions: list of missing or insufficient data items; each item must contain category, suggested_evidence_type (an existing canonical type from the evidence index, or a proposed snake_case type for new data), suggestion, reason, and priority (high/medium/low); optionally include fields (list), coverage, and impact.
 
   user: |-
     Synthesize the upstream analyst views for {{ ticker }} from run {{ run_id }} and produce a research conclusion.

@@ -15,8 +15,10 @@ from tradingagents.evidence.context.tools import (
     create_evidence_tool_context,
     create_evidence_tools,
 )
+from tradingagents.evidence.data_feedback import normalize_data_suggestions
 from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
+from tradingagents.utils import get_i18n
 from tradingagents.utils.debug import log_exception
 from tradingagents.utils.json_parser import extract_json
 
@@ -195,8 +197,18 @@ class LangChainAnalystMixin:
                 logger.info(
                     f"{self.role_id.upper()}[OUTPUT] format repair validated"
                 )
+        self._normalize_data_suggestions(result)
         self._attach_evidence_coverage(result, coverage)
         return result
+
+    def _normalize_data_suggestions(self, output: RoleOutput) -> None:
+        """统一字符串/对象两种 data_suggestions 形式，便于后续聚合。"""
+        if "data_suggestions" not in output.fields:
+            return
+        output.fields["data_suggestions"] = normalize_data_suggestions(
+            output.fields.get("data_suggestions"),
+            self.role_id,
+        )
 
     def _attach_evidence_coverage(
         self,
@@ -213,17 +225,21 @@ class LangChainAnalystMixin:
             if len(missing_ids) > 20:
                 preview += ", ..."
             logger.warning(
-                f"{self.role_id.upper()}[EVIDENCE] read %s/%s available "
-                "evidence records; unread: %s",
-                coverage.get("read"),
-                coverage.get("available"),
-                preview,
+                get_i18n().t(
+                    "run.evidence_coverage_missing",
+                    role_id=self.role_id,
+                    read=coverage.get("read"),
+                    available=coverage.get("available"),
+                    missing=preview,
+                )
             )
         elif self.verbose:
             logger.info(
-                f"{self.role_id.upper()}[EVIDENCE] read all %s available "
-                "evidence records",
-                coverage.get("available"),
+                get_i18n().t(
+                    "run.evidence_coverage_complete",
+                    role_id=self.role_id,
+                    available=coverage.get("available"),
+                )
             )
 
     @staticmethod

@@ -272,6 +272,7 @@ team:
 - PM 日志中记录批次、并行角色、耗时和失败角色
 - Reporter/Research Manager 记录模型调用轮次和工具轮次
 - 报告中保留数据缺口和证据覆盖说明
+- 数据改进建议统一写入 `outputs/data_feedback.json`，区分 `unread_existing`、`insufficient_fields` 和 `missing_capability`，报告只展示后两类中的高/中优先级项
 
 ## 7. 非目标
 

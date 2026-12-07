@@ -32,7 +32,7 @@ prompts:
     - invalidation_conditions: array of conditions that would weaken or invalidate the current structural view
     - narrative: detailed structural analysis
     - cited_evidence: the evidence IDs used, copied from tool results and upstream analysts
-    - data_suggestions: list of important missing data or coverage limitations; each item must contain category, suggestion, reason, priority (high/medium/low)
+    - data_suggestions: list of missing or insufficient data items; each item must contain category, suggested_evidence_type (an existing canonical type from the evidence index, or a proposed snake_case type for new data), suggestion, reason, and priority (high/medium/low); optionally include fields (list), coverage, and impact.
 
   user: |-
     Analyze the price structure of {{ ticker }} from run {{ run_id }}.

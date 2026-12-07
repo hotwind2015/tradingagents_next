@@ -33,7 +33,7 @@ prompts:
     1. Objectivity: conclusions are supported by evidence, not by unsupported inference.
     2. Evidence: material factual claims cite valid evidence IDs from the allowed list.
     3. Balance: bullish and bearish evidence, counter-evidence, and uncertainty are represented fairly.
-    4. Data limitations: missing or unavailable data is disclosed as a limitation, not silently treated as neutral or risk-free.
+    4. Data limitations: missing or unavailable data is disclosed as a limitation, not silently treated as neutral or risk-free. Use data_feedback to distinguish unread existing evidence from genuinely missing capability; do not describe unread_existing as missing data.
     5. Coverage: every configured analyst's core view is represented, or the draft explicitly states why it is missing.
     6. Trading references: buy/sell/hold wording, price levels, stop-loss, target prices, and position examples are allowed only as clearly labeled scenario references. They must not promise returns, must not be framed as personalized instructions, and the report must include the required disclaimer (“仅供参考 / 不构成投资建议”).
     7. Structure: the report has the required sections and the required disclosures.
@@ -63,6 +63,9 @@ prompts:
 
     Configured analyst outputs:
     {{ analyst_outputs | tojson }}
+
+    Aggregated data feedback:
+    {{ data_feedback | tojson }}
 
     Evidence index:
     {{ evidence_index | tojson }}

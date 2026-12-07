@@ -27,7 +27,7 @@ prompts:
     - narrative: explanation of impact assessment with key themes and evidence citations
     - core_signals: object containing principal themes, catalysts, risks observed
     - cited_evidence: the evidence IDs used, copied from tool results
-    - data_suggestions: list of important missing data or coverage limitations; each item must contain category, suggestion, reason, priority (high/medium/low)
+    - data_suggestions: list of missing or insufficient data items; each item must contain category, suggested_evidence_type (an existing canonical type from the evidence index, or a proposed snake_case type for new data), suggestion, reason, and priority (high/medium/low); optionally include fields (list), coverage, and impact.
 
   user: |-
     Analyze {{ ticker }} from the news and macro evidence already stored in run {{ run_id }}. Provide a detailed, nuanced news impact view for downstream analysis.

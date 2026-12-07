@@ -19,6 +19,7 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 
 from tradingagents.evidence.context import create_evidence_tools
+from tradingagents.evidence.data_feedback import report_data_feedback
 from tradingagents.report.llm_generator import LLMReportGenerator, ReportSpec
 from tradingagents.report.validation import (
     ReportValidationError,
@@ -249,6 +250,9 @@ class LangGraphReportGenerator:
             "current_date": datetime.now().strftime("%Y-%m-%d"),
             "analyst_roles": ", ".join(analyst_roles) or "通过工具查询",
             "analyst_outputs": LangGraphReportGenerator._analyst_payload(ctx),
+            "data_feedback": report_data_feedback(
+                (getattr(ctx, "shared_state", None) or {}).get("data_feedback")
+            ),
             "sections": spec.sections,
             "required_sections": required_sections,
             "max_tool_rounds": getattr(

@@ -382,6 +382,8 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 - `get_evidence_fields` 支持单条与批量提取：`evidence_id` 读取单条并保持旧返回结构；`evidence_ids` 批量读取指定记录；`evidence_type` 按 canonical 或来源类型批量读取当前角色可访问的整族证据。批量结果通过 `max_records` 限制条数并用 `truncated` 标记截断，逐条返回错误而不中断整次调用。分析师提示词应优先引导按证据类型批量读取，允许模型自行选择具体 ID 或单条读取。
 - LangChain 分析师在发送提示词前注入当前 run 的证据索引：按 canonical evidence type 分组列出 evidence ID、摘要标识和该记录实际可请求的顶层字段。索引来自 manifest/indexer，不要求 DataProvider 额外声明元数据；模型应直接使用索引中的精确 ID 调用 `get_evidence_fields`，不得编造 ID。
 - LangChain 分析师在每次分析结束后做只读的证据覆盖检查：记录实际读取的 evidence ID，统计未读证据及其类型，写入 `RoleOutput.fields["evidence_coverage"]` 并以 warning 记录未读清单。该检查仅用于诊断和报告数据限制，不终止分析，也不得据此伪造结论。
+- 分析师的 `data_suggestions` 统一为对象列表（`category`、`suggested_evidence_type`、`suggestion`、`reason`、`priority`，可选 `fields`、`coverage`、`impact`）；字符串形式由 `tradingagents/evidence/data_feedback.py` 规范化兼容。PM 在 Reporter 之前做确定性聚合，去重并写入 `runs/<run_id>/outputs/data_feedback.json`。
+- 聚合结果使用 `evidence_coverage` 和 manifest 区分 `unread_existing`（已有证据未读）、`insufficient_fields`（已有类型字段/频率不足）和 `missing_capability`（当前没有该类数据）。报告只能展示后两类中的高/中优先级项，并标注为平台数据改进建议；`unread_existing` 不得写成数据缺失。
 - `evidence_type` 是数据语义类型，`provider`/`method` 是来源信息。同一 evidence type 可有多个 provider，但 schema 必须按 provider 分组展示，不能把某个 provider 独有字段描述成所有来源共有。
 - 共享类型定义放在 `config/evidence_types/`，与运行配置共用根目录、按用途分子目录，按数据领域组织文件（例如 `market.yaml`、`fundamentals.yaml`），由 Analyst、PM 和 Reporter 共用。角色特定的分析视角、`analysis_hint`、`output_schema` 和提示词仍属于角色配置，不得写入共享数据语义。
 - 每个共享类型文件使用 `evidence_types` 根节点；类型键为工具向模型公开的 canonical type，`description` 和 `fields` 提供跨角色成立的数据语义，`aliases` 声明来源 evidence type 到 canonical type 的映射。来源类型有歧义时可以按 `provider_id`/`method` 限定：
