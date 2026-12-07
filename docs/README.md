@@ -48,6 +48,20 @@
 - A 股 AKShare 预置配置
 - run-local 证据索引、批量取证和读取覆盖检查
 - 分析师数据反馈聚合（`outputs/data_feedback.json`）与跨 run 汇总命令 `tradingagents feedback`
+- PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
+- 只读编排计划命令 `tradingagents plan`
+
+## 编排亮点：生产/消费契约驱动
+
+分析师通过 `produces` / `consumes` 声明数据契约，PM 只依赖这些契约推导拓扑层级，不在编排配置里重复维护依赖关系。`auto` 模式按层级分批并行，`parallel` 模式按 ready 集合动态调度，`sequential` 保持完全兼容。
+
+运行前可以用只读命令查看实际编排，例如：
+
+```bash
+tradingagents plan --config config/default.yaml
+```
+
+输出会列出首批可执行角色、依赖层级和每个角色的上游依赖；运行日志和 `outputs/orchestration_plan.json` 使用同一份计划，避免“配置里看不出来”的问题。
 
 ## 已知延后项
 

@@ -185,7 +185,7 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 - `report/<ticker>_<preset>_<语言>_<时间戳>.md` 和 `.html`：最终分析报告；未经审核的草稿保存为 `report/draft_<ticker>_<preset>_<语言>.md`
 - `effective_config.yaml`：本次运行使用的有效配置
 - `evidence_manifest.json`、`raw/`：证据清单及原始数据
-- `outputs/`：各角色的结构化输出
+- `outputs/`：各角色的结构化输出，包括 `report_review.json`、`data_feedback.json` 和 `orchestration_plan.json`
 - `prompts/`：按提示词保存策略记录的提示词
 - `run.log`、`integrity.chain`：运行日志和证据完整性记录
 
@@ -194,6 +194,32 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 ```bash
 tradingagents run --ticker AAPL --resume <run_id>
 ```
+
+### 编排模式与计划
+
+PM 的分析师编排配置位于 `roles.project_manager.args.orchestration`：
+
+```yaml
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: sequential   # sequential | parallel | auto
+        max_parallel: 4
+        respect_dependencies: true
+```
+
+分析师依赖由各自的 `consumes` / `produces` 推导，不需要在编排配置里重复声明。这就是生产/消费契约在编排阶段的应用：角色声明自己生产什么、消费什么，PM 据此推导执行 DAG。
+
+`max_parallel` 是角色并发上限；实际 LLM 请求仍受 `models.quick/deep.rpm` 限流。共享 API key、TPM 或 provider 侧并发限制仍可能触发 429，需保守配置并依赖有界重试。
+
+运行前可以只读查看实际编排：
+
+```bash
+tradingagents plan --config config/default.yaml
+```
+
+输出会列出拓扑顺序、首批可执行角色、依赖层级和上游依赖；运行日志和 `outputs/orchestration_plan.json` 使用同一份计划。
 
 ## 命令行参数
 
@@ -204,6 +230,10 @@ tradingagents run --ticker <标的代码>
   [--lang <语言代码>]
   [--set KEY=VALUE ...]
   [--resume <run_id>]
+
+tradingagents plan [--config <YAML路径>] [--set KEY=VALUE ...] [--format table|json] [--output <路径>]
+
+tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
 ## 项目结构

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import threading
 from typing import Any
 
 from tradingagents.models.recipe import RoleSpec
@@ -10,10 +11,11 @@ from tradingagents.roles.base import RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.run.context import RunContext
 
+_OUTPUT_LOCK = threading.RLock()
+
 
 class RoleRunner:
     """执行一个已配置角色，并维护其 run-local 输出缓存。"""
-
     def __init__(
         self,
         plugin_manager: Any,
@@ -36,6 +38,7 @@ class RoleRunner:
         self.i18n = i18n
         self.logger = logger
         self._role_instances: dict[str, Any] = {}
+        self._lock = threading.RLock()
 
     def run(
         self,
@@ -125,14 +128,15 @@ class RoleRunner:
         return prompt_text
 
     def _get_role(self, role_spec: RoleSpec) -> Any:
-        role = self._role_instances.get(role_spec.role_id)
-        if role is None:
-            role_cls = self.plugin_manager.get("role", role_spec.role_id)
-            role = role_cls()
-            if hasattr(role, "configure"):
-                role.configure(role_spec.args)
-            self._role_instances[role_spec.role_id] = role
-        return role
+        with self._lock:
+            role = self._role_instances.get(role_spec.role_id)
+            if role is None:
+                role_cls = self.plugin_manager.get("role", role_spec.role_id)
+                role = role_cls()
+                if hasattr(role, "configure"):
+                    role.configure(role_spec.args)
+                self._role_instances[role_spec.role_id] = role
+            return role
 
     def prepare_context(
         self,
@@ -176,6 +180,8 @@ class RoleRunner:
         parent_ctx: AnalystContext,
         state: dict[str, Any] | None,
     ) -> None:
-        parent_ctx.prior_outputs[role_id] = output
-        if state is not None:
-            state.setdefault("role_outputs", []).append(output)
+        lock = state.get("lock") if isinstance(state, dict) else None
+        with (lock or _OUTPUT_LOCK):
+            parent_ctx.prior_outputs[role_id] = output
+            if state is not None:
+                state.setdefault("role_outputs", []).append(output)

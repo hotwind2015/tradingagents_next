@@ -418,6 +418,8 @@ evidence_types:
 
 - Orchestrator 负责配置、插件、证据采集与上下文准备，随后调用 PM；不得在 Orchestrator 中编排 Analyst 或 Reporter。
 - PM 使用同步 LangGraph `StateGraph` 串联 Analyst、Reporter 草稿、PM 审核和最终落盘：`analysts -> reporters(draft) -> pm_review -> finalize`。分析师先按 `consumes` / `produces` 稳定拓扑排序，同一批可执行角色遵循 Team 配置顺序。缺少角色配置或存在依赖环时必须显式失败。图内不启用 checkpointer，resume 继续依赖 RoleRunner 的逐角色输出缓存。
+- `roles.project_manager.args.orchestration` 支持 `analyst_mode`（`sequential` 默认 / `parallel` / `auto`）、`max_parallel` 和 `respect_dependencies`。`auto` 按拓扑层级分批、同层线程池并行，`parallel` 按 ready 集合动态调度；依赖继续由角色 `consumes` / `produces` 推导，不在编排配置中重复声明。并行模式必须通过 `RoleRunner` 的输出锁和角色实例锁保护共享状态，单个角色失败必须显式传播。
+- PM 在运行开始时构建编排计划，写入 `outputs/orchestration_plan.json` 并记录日志；`tradingagents plan` 使用同一份推导逻辑做只读展示，不得另建一套依赖配置或绕过 `consumes` / `produces` 契约。
 - Reporter 是 PM workflow 的子步骤，不得注册为 Orchestrator 的顶层节点。
 - `team.report_generator` 是首选配置入口，值为 `roles` 中定义的 Reporter role ID。PM 通过 `run_team()` 安排 Reporter，平台 `RoleRunner` 负责实例化、缓存、上下文注入和产物保存。
 - Reporter spec 解析（`team.report_generator` / PM 内联 `args.reporters`）、Reporter 调度、草稿引用（`report_validation.cited_evidence_ids`）与 PM 引用收集都在 PM 内完成；Orchestrator 不解析 Reporter spec，只把 PM finalize 输出的 `citations` 写入 manifest。
@@ -454,6 +456,7 @@ evidence_types:
 - 新增 provider 时在 `tradingagents/llm` 增加客户端文件并在 `registry.py` 注册；OpenAI 兼容族复用 `OpenAICompatibleClient` 和 `provider_specs`。
 - 所有 provider 的同步/异步请求共享 `tradingagents.llm.rate_limiter.get_limiter()`，限流 key 默认按 provider 隔离；429、502、503、504 使用有界指数退避，SDK 自身重试关闭。
 - 进程内 RPM 只能控制本进程发出的请求，无法统计其他进程或共用 API key 的调用，也不能绕过服务端 token/quota 限制；收到 429 时仍须保留明确错误和有限重试。
+- PM 的 `max_parallel` 只限制角色并发，不绕过 LLM RPM limiter；并发 LLM 请求仍按 provider 的限流间隔排队。共享 API key、TPM 或 provider 侧并发上限仍可能触发 429，需保守配置 `max_parallel` / `rpm` 并依赖有界重试。
 
 ## 14. Agent 工作与计划管理
 

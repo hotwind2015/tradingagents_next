@@ -87,6 +87,11 @@ roles:
     model_tier: "deep"
     args:
       verbose: false
+      orchestration:
+        analyst_mode: sequential
+        # 角色并发上限；实际 LLM 请求仍受 models.*.rpm 限流
+        max_parallel: 4
+        respect_dependencies: true
 
   report_generator:
     role_id: "report_generator"

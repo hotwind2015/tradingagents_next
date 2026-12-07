@@ -17,6 +17,16 @@ class RoleSpec(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class AnalystOrchestrationConfig(BaseModel):
+    """PM 分析师编排配置（来自 project_manager.args.orchestration）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    analyst_mode: Literal["sequential", "parallel", "auto"] = "sequential"
+    max_parallel: int = Field(4, ge=1, le=32)
+    respect_dependencies: bool = True
+
+
 class TeamSpec(BaseModel):
     # 这里只放角色在 roles 库里的 ID
     analysts: list[str] = Field(default_factory=list)

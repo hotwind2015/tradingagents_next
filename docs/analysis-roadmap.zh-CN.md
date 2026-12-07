@@ -54,11 +54,13 @@ analysts -> reporter draft -> pm_review -> finalize
 ### 3.2 配置草案
 
 ```yaml
-team:
-  execution:
-    analyst_mode: auto          # sequential | parallel | auto
-    max_parallel: 4
-    respect_dependencies: true
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: auto          # sequential | parallel | auto
+        max_parallel: 4
+        respect_dependencies: true
 ```
 
 | 模式 | 行为 |
@@ -67,13 +69,19 @@ team:
 | `parallel` | 无依赖角色并行；有依赖角色等待上游完成 |
 | `auto` | 按拓扑层级分批，同层并行，层间顺序 |
 
-推荐默认值：
+推荐默认值（阶段一保持兼容）：
 
 ```yaml
-analyst_mode: auto
-max_parallel: 4
-respect_dependencies: true
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: sequential
+        max_parallel: 4
+        respect_dependencies: true
 ```
+
+完成 `auto` / `parallel` 的真实 run 验证后，再评估是否把默认值切换为 `auto`。
 
 ### 3.3 实现建议
 
@@ -83,6 +91,8 @@ respect_dependencies: true
 2. 每一层作为一个 LangGraph 节点
 3. 节点内部通过有界线程池并发执行 `RoleRunner`
 4. 全部完成后合并 `prior_outputs` 和 `role_execution_state`
+
+依赖关系以角色的 `consumes` / `produces` 为唯一来源，不在编排配置中重复声明。`tradingagents plan` 只读展示推导出的拓扑顺序、首批可执行角色、依赖层级和依赖关系，运行日志及 `outputs/orchestration_plan.json` 记录同一份计划。
 
 相比直接生成大量 LangGraph 并行分支，该方案对现有 `RoleRunner`、缓存和日志改动更小。
 

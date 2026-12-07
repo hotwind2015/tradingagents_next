@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime
+from pathlib import Path
 from typing import Any, TYPE_CHECKING, TypedDict
 
 import yaml
@@ -23,7 +27,7 @@ from tradingagents.report.validation import (
     apply_section_patches,
     validate_report,
 )
-from tradingagents.models.recipe import RoleSpec
+from tradingagents.models.recipe import AnalystOrchestrationConfig, RoleSpec
 from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.langchain_base import (
     LangChainAnalystMixin,
@@ -140,6 +144,7 @@ class ProjectManager(RoleBase):
 
     def __init__(self):
         self.args: dict[str, Any] = {}
+        self.orchestration = AnalystOrchestrationConfig()
 
     def configure(self, args: dict[str, Any]) -> None:
         """接收 recipe.args 配置。"""
@@ -150,6 +155,9 @@ class ProjectManager(RoleBase):
         if not isinstance(verbose, bool):
             raise ValueError("project_manager.args.verbose must be a boolean")
         self.verbose = verbose
+        self.orchestration = AnalystOrchestrationConfig.model_validate(
+            self.args.get("orchestration") or {}
+        )
 
     def prepare_context(self, ctx: "AnalystContext") -> dict[str, Any]:
         """准备审核上下文；草稿和校验错误由 review_report 注入。"""
@@ -558,33 +566,126 @@ class ProjectManager(RoleBase):
         cached_decision: RoleOutput | None = None,
     ) -> RoleOutput:
         """运行 analysts -> reporters(draft) -> pm_review -> finalize。"""
-        analyst_specs = self._ordered_analyst_specs(ctx.recipe)
+        mode, max_parallel, respect_dependencies = self._execution_config()
+        analyst_specs = self._ordered_analyst_specs(
+            ctx.recipe,
+            respect_dependencies,
+        )
         role_runner = ctx.shared_state.get("role_runner")
         if analyst_specs and not callable(getattr(role_runner, "run", None)):
             raise RuntimeError("Role runner is not available in the PM context")
         state = ctx.shared_state.get("role_execution_state")
+        if isinstance(state, dict):
+            state.setdefault("lock", threading.RLock())
+
+        plan = self.build_orchestration_plan(
+            ctx.recipe,
+            mode,
+            max_parallel,
+            respect_dependencies,
+        )
+        plan["run_id"] = getattr(ctx, "run_id", None)
+        self._write_orchestration_plan(ctx, plan)
+        i18n = get_i18n()
+        logger.info(
+            i18n.t(
+                "run.orchestration_mode",
+                mode=mode,
+                max_parallel=max_parallel,
+                respect_dependencies=respect_dependencies,
+            )
+        )
+        batches_text, dependencies_text = self._orchestration_log_text(plan)
+        if batches_text:
+            logger.info(
+                i18n.t("run.orchestration_batches", batches=batches_text)
+            )
+        if dependencies_text:
+            logger.info(
+                i18n.t(
+                    "run.orchestration_dependencies",
+                    dependencies=dependencies_text,
+                )
+            )
 
         cached_review = cached_decision
         if cached_review is not None and cached_review.fields.get("verdict") not in _VERDICTS:
             cached_review = None
 
         workflow = StateGraph(ProjectManagerWorkflowState)
+        last_analyst_node: str | None = None
 
-        for index, analyst_spec in enumerate(analyst_specs):
-            node_name = f"analyst_{index}"
+        if analyst_specs:
+            if mode == "sequential":
+                for index, analyst_spec in enumerate(analyst_specs):
+                    node_name = f"analyst_{index}"
 
-            def run_analyst(
-                workflow_state: ProjectManagerWorkflowState,
-                spec=analyst_spec,
-            ) -> dict:
-                role_runner.run(spec, ctx, state=state)
-                return {}
+                    def run_analyst(
+                        workflow_state: ProjectManagerWorkflowState,
+                        spec=analyst_spec,
+                    ) -> dict:
+                        role_runner.run(spec, ctx, state=state)
+                        return {}
 
-            workflow.add_node(node_name, run_analyst)
-            if index == 0:
-                workflow.add_edge(START, node_name)
+                    workflow.add_node(node_name, run_analyst)
+                    if index == 0:
+                        workflow.add_edge(START, node_name)
+                    else:
+                        workflow.add_edge(f"analyst_{index - 1}", node_name)
+                    last_analyst_node = node_name
+            elif mode == "auto":
+                levels = self._analyst_levels(
+                    ctx.recipe,
+                    respect_dependencies,
+                )
+                total_levels = len(levels)
+                for index, level_specs in enumerate(levels):
+                    node_name = f"analyst_batch_{index}"
+
+                    def run_batch(
+                        workflow_state: ProjectManagerWorkflowState,
+                        specs=level_specs,
+                        batch_index=index + 1,
+                        batch_total=total_levels,
+                    ) -> dict:
+                        self._run_analyst_batch(
+                            ctx,
+                            specs,
+                            max_parallel,
+                            state,
+                            batch_index,
+                            batch_total,
+                        )
+                        return {}
+
+                    workflow.add_node(node_name, run_batch)
+                    if index == 0:
+                        workflow.add_edge(START, node_name)
+                    else:
+                        workflow.add_edge(f"analyst_batch_{index - 1}", node_name)
+                    last_analyst_node = node_name
             else:
-                workflow.add_edge(f"analyst_{index - 1}", node_name)
+                specs_by_id, analyst_ids, dependencies = self._analyst_graph(
+                    ctx.recipe,
+                    respect_dependencies,
+                )
+                parallel_specs = [specs_by_id[role_id] for role_id in analyst_ids]
+
+                def run_parallel(
+                    workflow_state: ProjectManagerWorkflowState,
+                ) -> dict:
+                    self._run_analysts_parallel(
+                        ctx,
+                        parallel_specs,
+                        dependencies,
+                        max_parallel,
+                        state,
+                    )
+                    return {}
+
+                workflow.add_node("analysts_parallel", run_parallel)
+                workflow.add_edge(START, "analysts_parallel")
+                last_analyst_node = "analysts_parallel"
 
         def run_reporters(
             workflow_state: ProjectManagerWorkflowState,
@@ -639,10 +740,8 @@ class ProjectManager(RoleBase):
         workflow.add_node("pm_review", make_pm_review)
         workflow.add_node("finalize", finalize)
 
-        if analyst_specs:
-            workflow.add_edge(
-                f"analyst_{len(analyst_specs) - 1}", "reporters"
-            )
+        if last_analyst_node is not None:
+            workflow.add_edge(last_analyst_node, "reporters")
         else:
             workflow.add_edge(START, "reporters")
         workflow.add_edge("reporters", "pm_review")
@@ -710,14 +809,23 @@ class ProjectManager(RoleBase):
         )
         return feedback
 
+    def _execution_config(self) -> tuple[str, int, bool]:
+        return (
+            self.orchestration.analyst_mode,
+            self.orchestration.max_parallel,
+            self.orchestration.respect_dependencies,
+        )
+
     @staticmethod
-    def _ordered_analyst_specs(recipe) -> list[Any]:
-        """Order configured analysts by their produces/consumes dependencies."""
+    def _analyst_graph(
+        recipe,
+        respect_dependencies: bool = True,
+    ) -> tuple[dict[str, Any], list[str], dict[str, set[str]]]:
         analyst_ids = list(getattr(recipe.team, "analysts", []))
         if len(analyst_ids) != len(set(analyst_ids)):
             raise ValueError("Duplicate analyst role IDs in team.analysts")
 
-        specs = {}
+        specs: dict[str, Any] = {}
         for role_id in analyst_ids:
             spec = recipe.roles.get(role_id)
             if spec is None:
@@ -730,13 +838,20 @@ class ProjectManager(RoleBase):
                 producers.setdefault(evidence_type, []).append(role_id)
 
         dependencies = {role_id: set() for role_id in analyst_ids}
-        for role_id in analyst_ids:
-            for evidence_type in specs[role_id].consumes:
-                dependencies[role_id].update(producers.get(evidence_type, []))
-            dependencies[role_id].discard(role_id)
+        if respect_dependencies:
+            for role_id in analyst_ids:
+                for evidence_type in specs[role_id].consumes:
+                    dependencies[role_id].update(producers.get(evidence_type, []))
+                dependencies[role_id].discard(role_id)
+        return specs, analyst_ids, dependencies
 
-        ordered_ids = []
-        executed = set()
+    @staticmethod
+    def _topological_order(
+        analyst_ids: list[str],
+        dependencies: dict[str, set[str]],
+    ) -> list[str]:
+        ordered_ids: list[str] = []
+        executed: set[str] = set()
         while len(executed) < len(analyst_ids):
             progressed = False
             for role_id in analyst_ids:
@@ -752,7 +867,271 @@ class ProjectManager(RoleBase):
                 raise RuntimeError(
                     f"Analyst dependency cycle detected: {unresolved}"
                 )
+        return ordered_ids
+
+    @staticmethod
+    def _ordered_analyst_specs(
+        recipe,
+        respect_dependencies: bool = True,
+    ) -> list[Any]:
+        """Order configured analysts by their produces/consumes dependencies."""
+        specs, analyst_ids, dependencies = ProjectManager._analyst_graph(
+            recipe,
+            respect_dependencies,
+        )
+        ordered_ids = ProjectManager._topological_order(
+            analyst_ids,
+            dependencies,
+        )
         return [specs[role_id] for role_id in ordered_ids]
+
+    @staticmethod
+    def _levels_from_graph(
+        analyst_ids: list[str],
+        dependencies: dict[str, set[str]],
+    ) -> list[list[str]]:
+        remaining = set(analyst_ids)
+        completed: set[str] = set()
+        levels: list[list[str]] = []
+        while remaining:
+            ready = [
+                role_id
+                for role_id in analyst_ids
+                if role_id in remaining and dependencies[role_id] <= completed
+            ]
+            if not ready:
+                raise RuntimeError(
+                    f"Analyst dependency cycle detected: {sorted(remaining)}"
+                )
+            levels.append(ready)
+            remaining.difference_update(ready)
+            completed.update(ready)
+        return levels
+
+    @staticmethod
+    def _analyst_levels(
+        recipe,
+        respect_dependencies: bool = True,
+    ) -> list[list[Any]]:
+        specs, analyst_ids, dependencies = ProjectManager._analyst_graph(
+            recipe,
+            respect_dependencies,
+        )
+        return [
+            [specs[role_id] for role_id in level]
+            for level in ProjectManager._levels_from_graph(
+                analyst_ids,
+                dependencies,
+            )
+        ]
+
+    @staticmethod
+    def build_orchestration_plan(
+        recipe,
+        mode: str = "sequential",
+        max_parallel: int = 4,
+        respect_dependencies: bool = True,
+    ) -> dict[str, Any]:
+        """构建可供 CLI、日志和 run 产物使用的编排计划。"""
+        specs, analyst_ids, dependencies = ProjectManager._analyst_graph(
+            recipe,
+            respect_dependencies,
+        )
+        order = ProjectManager._topological_order(analyst_ids, dependencies)
+        dependency_levels = ProjectManager._levels_from_graph(
+            analyst_ids,
+            dependencies,
+        )
+        initial_ready = dependency_levels[0] if dependency_levels else []
+        return {
+            "mode": mode,
+            "max_parallel": max_parallel,
+            "respect_dependencies": respect_dependencies,
+            "analyst_order": order,
+            "initial_ready": initial_ready,
+            "dependency_levels": dependency_levels,
+            "dependencies": {
+                role_id: sorted(dependencies[role_id])
+                for role_id in analyst_ids
+            },
+            "roles": {
+                role_id: {
+                    "consumes": list(specs[role_id].consumes),
+                    "produces": list(specs[role_id].produces),
+                }
+                for role_id in analyst_ids
+            },
+        }
+
+    @staticmethod
+    def _write_orchestration_plan(
+        ctx: "AnalystContext",
+        plan: dict[str, Any],
+    ) -> Path | None:
+        run_dir = getattr(ctx, "run_dir", None)
+        if run_dir is None:
+            return None
+        path = Path(run_dir) / "outputs" / "orchestration_plan.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(plan, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+        return path
+
+    @staticmethod
+    def _orchestration_log_text(plan: dict[str, Any]) -> tuple[str, str]:
+        levels = plan.get("dependency_levels") or []
+        batches = " | ".join(
+            f"{index}: {', '.join(level)}"
+            for index, level in enumerate(levels, start=1)
+        )
+        dependencies = "; ".join(
+            f"{role_id} <- {', '.join(deps)}"
+            for role_id, deps in (plan.get("dependencies") or {}).items()
+            if deps
+        )
+        return batches, dependencies
+
+    def _run_analyst_batch(
+        self,
+        ctx: "AnalystContext",
+        specs: list[Any],
+        max_parallel: int,
+        state: dict[str, Any] | None,
+        batch_index: int,
+        batch_total: int,
+    ) -> None:
+        role_runner = ctx.shared_state.get("role_runner")
+        if not callable(getattr(role_runner, "run", None)):
+            raise RuntimeError("Role runner is not available in the PM context")
+        roles = ", ".join(spec.role_id for spec in specs)
+        i18n = get_i18n()
+        logger.info(
+            i18n.t(
+                "run.analyst_batch_started",
+                batch=batch_index,
+                total=batch_total,
+                roles=roles,
+            )
+        )
+        started = time.perf_counter()
+        try:
+            if len(specs) == 1 or max_parallel == 1:
+                for spec in specs:
+                    role_runner.run(spec, ctx, state=state)
+            else:
+                with ThreadPoolExecutor(
+                    max_workers=min(max_parallel, len(specs))
+                ) as executor:
+                    futures = [
+                        executor.submit(role_runner.run, spec, ctx, state)
+                        for spec in specs
+                    ]
+                    try:
+                        for future in as_completed(futures):
+                            future.result()
+                    except Exception:
+                        for future in futures:
+                            future.cancel()
+                        raise
+        except Exception as exc:
+            logger.error(
+                i18n.t(
+                    "run.analyst_batch_failed",
+                    batch=batch_index,
+                    total=batch_total,
+                    error=exc,
+                )
+            )
+            raise
+        logger.info(
+            i18n.t(
+                "run.analyst_batch_completed",
+                batch=batch_index,
+                total=batch_total,
+                seconds=time.perf_counter() - started,
+                roles=roles,
+            )
+        )
+
+    def _run_analysts_parallel(
+        self,
+        ctx: "AnalystContext",
+        specs: list[Any],
+        dependencies: dict[str, set[str]],
+        max_parallel: int,
+        state: dict[str, Any] | None,
+    ) -> None:
+        role_runner = ctx.shared_state.get("role_runner")
+        if not callable(getattr(role_runner, "run", None)):
+            raise RuntimeError("Role runner is not available in the PM context")
+        specs_by_id = {spec.role_id: spec for spec in specs}
+        order = [spec.role_id for spec in specs]
+        pending = set(order)
+        completed: set[str] = set()
+        running: dict[Any, str] = {}
+        i18n = get_i18n()
+        logger.info(
+            i18n.t(
+                "run.analyst_parallel_started",
+                roles=", ".join(order),
+                max_parallel=max_parallel,
+            )
+        )
+        started = time.perf_counter()
+        try:
+            with ThreadPoolExecutor(max_workers=max_parallel) as executor:
+                while pending or running:
+                    ready = [
+                        role_id
+                        for role_id in order
+                        if role_id in pending
+                        and dependencies[role_id] <= completed
+                    ]
+                    for role_id in ready:
+                        if len(running) >= max_parallel:
+                            break
+                        future = executor.submit(
+                            role_runner.run,
+                            specs_by_id[role_id],
+                            ctx,
+                            state,
+                        )
+                        running[future] = role_id
+                        pending.remove(role_id)
+                    if not running:
+                        raise RuntimeError(
+                            "No runnable analyst roles; dependency cycle or "
+                            "blocked graph"
+                        )
+                    done, _ = wait(
+                        running.keys(),
+                        return_when=FIRST_COMPLETED,
+                    )
+                    for future in done:
+                        role_id = running.pop(future)
+                        try:
+                            future.result()
+                        except Exception:
+                            for other in running:
+                                other.cancel()
+                            raise
+                        completed.add(role_id)
+        except Exception as exc:
+            logger.error(
+                i18n.t(
+                    "run.analyst_parallel_failed",
+                    error=exc,
+                )
+            )
+            raise
+        logger.info(
+            i18n.t(
+                "run.analyst_parallel_completed",
+                seconds=time.perf_counter() - started,
+            )
+        )
 
     def _find_reporter_output(self, ctx: "AnalystContext") -> RoleOutput:
         reporter_ids = {

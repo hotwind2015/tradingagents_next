@@ -185,7 +185,7 @@ By default, each run writes its records to `runs/<run_id>/`, typically including
 - `report/<ticker>_<preset>_<language>_<timestamp>.md` and `.html`: Final analysis report; the unreviewed draft is saved as `report/draft_<ticker>_<preset>_<language>.md`
 - `effective_config.yaml`: Effective configuration used for the run
 - `evidence_manifest.json` and `raw/`: Evidence manifest and raw data
-- `outputs/`: Structured outputs from each role, including `report_review.json` with the Project Manager review verdict and issues
+- `outputs/`: Structured outputs from each role, including `report_review.json`, `data_feedback.json`, and `orchestration_plan.json`
 - `prompts/`: Prompts saved according to the configured persistence strategy
 - `run.log` and `integrity.chain`: Run log and evidence integrity record
 
@@ -194,6 +194,32 @@ If a run is interrupted, resume it with its run ID:
 ```bash
 tradingagents run --ticker AAPL --resume <run_id>
 ```
+
+## Analyst Orchestration
+
+PM analyst orchestration is configured under `roles.project_manager.args.orchestration`:
+
+```yaml
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: sequential   # sequential | parallel | auto
+        max_parallel: 4
+        respect_dependencies: true
+```
+
+Analyst dependencies are derived from each role's `consumes` / `produces`; they are not duplicated in the orchestration config. This is the producer/consumer contract applied to orchestration: roles declare what they produce and consume, and PM derives the execution DAG from those contracts.
+
+`max_parallel` caps role concurrency. Actual LLM requests are still rate-limited by `models.quick/deep.rpm`; shared API keys, TPM limits, or provider-side concurrency limits can still produce 429 responses, so keep these settings conservative and rely on the bounded retry wrapper.
+
+To inspect the derived plan without running an analysis:
+
+```bash
+tradingagents plan --config config/default.yaml
+```
+
+The plan lists the topological order, initial ready set, dependency levels, and upstream dependencies. The run log and `outputs/orchestration_plan.json` use the same plan.
 
 ## CLI Reference
 
@@ -204,6 +230,10 @@ tradingagents run --ticker <symbol>
   [--lang <language code>]
   [--set KEY=VALUE ...]
   [--resume <run_id>]
+
+tradingagents plan [--config <YAML path>] [--set KEY=VALUE ...] [--format table|json] [--output <path>]
+
+tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
 ## Project Structure
