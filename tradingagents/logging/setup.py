@@ -50,7 +50,12 @@ def setup_logging(run_dir: Path, level: str = "INFO"):
 
     # 1. 控制台输出（彩色，只显示级别和信息，模块名暗色）
     ch = logging.StreamHandler()
-    ch.setFormatter(ColorFormatter("[%(levelname)s] %(name)s: %(message)s"))
+    ch.setFormatter(
+        ColorFormatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            datefmt="%H:%M:%S",
+        )
+    )
     logger.addHandler(ch)
 
     # 2. 文件输出（纯文本，带时间戳，方便排查）
