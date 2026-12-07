@@ -105,13 +105,16 @@ class LangChainAnalystMixin:
             run_dir=str(ctx.run_dir),
             allowed_evidence_types=allowed_types,
         )
-        tools = create_evidence_tools(
-            evidence_view=ctx.evidence,
-            run_dir=str(ctx.run_dir),
-            allowed_evidence_types=allowed_types,
-            include_analysis_outputs=False,
-            context=tool_context,
-        )
+        if tool_context.has_allowed_evidence():
+            tools = create_evidence_tools(
+                evidence_view=ctx.evidence,
+                run_dir=str(ctx.run_dir),
+                allowed_evidence_types=allowed_types,
+                include_analysis_outputs=False,
+                context=tool_context,
+            )
+        else:
+            tools = []
         evidence_index = tool_context.evidence_index()
 
         prompt = ChatPromptTemplate.from_messages(
@@ -252,6 +255,13 @@ class LangChainAnalystMixin:
         verbose: bool = False,
         role_id: str = "ANALYST",
     ) -> str:
+        if not tools:
+            return LangChainAnalystMixin._invoke_without_tools(
+                llm,
+                messages,
+                verbose=verbose,
+                role_id=role_id,
+            )
         tools_by_name = {tool.name: tool for tool in tools}
         tool_rounds = 0
         model_requests = 0
@@ -408,6 +418,52 @@ class LangChainAnalystMixin:
                     tool_rounds,
                 )
             return response_text
+
+    @staticmethod
+    def _invoke_without_tools(
+        llm,
+        messages,
+        verbose: bool = False,
+        role_id: str = "ANALYST",
+    ) -> str:
+        """角色没有可读取的原始证据时，直接做一次无工具综合。"""
+        started_at = time.perf_counter()
+        if verbose:
+            logger.info(
+                f"{role_id.upper()}[LLM] request start (no evidence tools)"
+            )
+        try:
+            response = llm.invoke(messages)
+        except Exception as exc:
+            log_exception(
+                logger,
+                (
+                    f"{role_id.upper()}[LLM] request failed after "
+                    f"{time.perf_counter() - started_at:.1f}s"
+                ),
+                exc,
+            )
+            raise
+        response_metadata = getattr(response, "response_metadata", {}) or {}
+        finish_reason = response_metadata.get("finish_reason", "unknown")
+        if finish_reason == "length":
+            raise RuntimeError(
+                f"{role_id} response was truncated by max_tokens; "
+                "increase max_tokens or reduce the prompt/response size"
+            )
+        response_text = _message_content_to_text(
+            getattr(response, "content", "")
+        ).strip()
+        if not response_text:
+            raise RuntimeError(f"{role_id} returned an empty final response")
+        if verbose:
+            logger.info(
+                f"{role_id.upper()}[LLM] request done after %.1fs "
+                "(finish_reason=%s)",
+                time.perf_counter() - started_at,
+                finish_reason,
+            )
+        return response_text
 
     @staticmethod
     def _repair_output(

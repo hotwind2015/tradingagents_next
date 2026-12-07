@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from tradingagents.roles.base import RoleBase, RoleOutput
@@ -9,11 +10,63 @@ from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
 
 
-def _require_text(data: dict[str, Any], key: str) -> str:
-    value = data.get(key)
-    if not isinstance(value, str) or not value.strip():
+def _coerce_text(value: Any) -> str:
+    """兼容模型把文本字段写成字符串、数组或对象的情况。"""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            text = _coerce_text(item)
+            if text:
+                parts.append(text)
+        return "\n".join(parts).strip()
+    if isinstance(value, dict):
+        for key in (
+            "text",
+            "summary",
+            "note",
+            "conclusion",
+            "assessment",
+            "view",
+            "description",
+        ):
+            text = _coerce_text(value.get(key))
+            if text:
+                return text
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (int, float, bool)):
+        return str(value)
+    return ""
+
+
+def _find_text(
+    data: dict[str, Any],
+    key: str,
+    aliases: tuple[str, ...] = (),
+) -> str:
+    for candidate in (key, *aliases):
+        text = _coerce_text(data.get(candidate))
+        if text:
+            return text
+    perspectives = data.get("perspectives")
+    if isinstance(perspectives, dict):
+        for candidate in (key, *aliases):
+            text = _coerce_text(perspectives.get(candidate))
+            if text:
+                return text
+    return ""
+
+
+def _require_text(
+    data: dict[str, Any],
+    key: str,
+    aliases: tuple[str, ...] = (),
+) -> str:
+    text = _find_text(data, key, aliases)
+    if not text:
         raise ValueError(f"Risk Manager response is missing non-empty text field: {key}")
-    return value.strip()
+    return text
 
 
 def _require_list(data: dict[str, Any], key: str) -> list[Any]:
@@ -88,11 +141,31 @@ class RiskManager(LangChainAnalystMixin, RoleBase):
                 "Risk Manager response did not contain a valid JSON object"
             )
 
-        risk_assessment = _require_text(data, "risk_assessment")
-        aggressive_view = _require_text(data, "aggressive_view")
-        conservative_view = _require_text(data, "conservative_view")
-        neutral_view = _require_text(data, "neutral_view")
-        narrative = _require_text(data, "narrative")
+        risk_assessment = _require_text(
+            data,
+            "risk_assessment",
+            ("assessment", "risk_view", "summary"),
+        )
+        aggressive_view = _require_text(
+            data,
+            "aggressive_view",
+            ("aggressive", "aggressive_perspective", "bull_view"),
+        )
+        conservative_view = _require_text(
+            data,
+            "conservative_view",
+            ("conservative", "conservative_perspective", "bear_view"),
+        )
+        neutral_view = _require_text(
+            data,
+            "neutral_view",
+            ("neutral", "neutral_perspective", "balanced_view"),
+        )
+        narrative = _require_text(
+            data,
+            "narrative",
+            ("debate_summary", "summary"),
+        )
 
         return RoleOutput(
             role_id=self.role_id,

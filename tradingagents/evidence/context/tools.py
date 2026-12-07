@@ -221,6 +221,10 @@ class EvidenceToolContext:
             if self._entry_is_allowed(entry)
         ]
 
+    def has_allowed_evidence(self) -> bool:
+        """返回当前角色是否有可读取的原始证据。"""
+        return bool(self._allowed_entries())
+
     def _entries_by_canonical_type(self) -> dict[str, list[Any]]:
         result: dict[str, list[Any]] = defaultdict(list)
         for entry in self._allowed_entries():

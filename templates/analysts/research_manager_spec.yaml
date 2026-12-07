@@ -9,8 +9,8 @@ prompts:
     Evidence types available to this role: {{ allowed_evidence_types | join(", ") }}
 
     Data access rules:
-    - Evidence was collected before this analysis. Use only the supplied tools to discover and read evidence from this run; they read local manifest/raw files and never call a provider or the network.
-    - Only this role's consumed evidence types are available. Do not infer fields, values, units, dates, frequencies, or coverage that the tools have not confirmed.
+    - Evidence was collected before this analysis. Use only the upstream analyses and prompt context provided in this run; never call a provider or the network.
+    - Only this role's consumed upstream analysis types are available. Do not infer fields, values, units, dates, frequencies, or coverage that the provided analyses have not confirmed.
     - Upstream analyst outputs (market_outlook, sentiment_report, news_impact, fundamental_score) are provided in the prompt context below. These are synthesized views, not raw evidence. Cite them by referencing the analyst role and their cited evidence IDs.
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
 
@@ -45,7 +45,7 @@ prompts:
   user: |-
     Synthesize the upstream analyst views for {{ ticker }} from run {{ run_id }} and produce a research conclusion.
 
-    The upstream analyses are provided in the context. First inspect any relevant raw evidence using the available tools. Then conduct the three-round debate synthesis. Cite every material factual claim with the corresponding evidence ID in the final JSON. Do not provide trading instructions or position sizing.
+    The upstream analyses are provided in the context. Conduct the three-round debate synthesis from those analyses. Cite every material factual claim with the corresponding evidence ID in the final JSON. Do not provide trading instructions or position sizing.
 
   forced_final: |-
     The allowed tool rounds are exhausted. Do not request more tools. Synthesize the upstream views and any evidence already returned, identify any gaps, and return the required JSON object now. Do not fill gaps with assumptions. Do not provide trading instructions.
