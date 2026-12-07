@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 import yaml
 from omegaconf import OmegaConf
 
 from tradingagents.config.loader import flatten
 from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
+from tradingagents.config.validation import validate_config
 from tradingagents.evidence.store import EvidenceStore
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.llm.service import LLMService
@@ -24,14 +25,56 @@ from tradingagents.prompt.renderer import PromptRenderer
 
 # 引入重构后的组件
 from tradingagents.run.analyst_context import AnalystContext
-from tradingagents.run.context import RunContext
 from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
 from tradingagents.run.role_runner import RoleRunner
 from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
 
-logger = logging.getLogger("tradingagents.orchestrator")
+
+def _read_yaml(path: str | Path | None) -> dict[str, Any]:
+    if path and Path(path).exists():
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return {}
+
+
+def _unflatten(dictionary: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in dictionary.items():
+        parts = key.split(".")
+        current = result
+        for part in parts[:-1]:
+            current = current.setdefault(part, {})
+        current[parts[-1]] = value
+    return result
+
+
+def load_config_sources(
+    config_path: str | Path | None = None,
+    cli_overrides: dict[str, Any] | None = None,
+) -> tuple[Recipe, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """读取 default / user / cli 三层配置并返回合并配置及原始来源。"""
+    default_dict = _read_yaml(get_env_settings().default_config)
+    user_dict = _read_yaml(config_path)
+    cli_dict = _unflatten(cli_overrides or {})
+    merged_dict = OmegaConf.to_container(
+        OmegaConf.merge(default_dict, user_dict, cli_dict),
+        resolve=True,
+    )
+    return (
+        Recipe.model_validate(merged_dict),
+        default_dict,
+        user_dict,
+        cli_dict,
+    )
+
+
+def load_config(
+    config_path: str | Path | None = None,
+    cli_overrides: dict[str, Any] | None = None,
+) -> Recipe:
+    """按 default < user < cli 的优先级加载并校验配置。"""
+    return load_config_sources(config_path, cli_overrides)[0]
 
 
 def _required_provider_evidence_types(recipe: Recipe) -> set[str]:
@@ -75,50 +118,31 @@ class Orchestrator:
         self.run_dir = env.runs_dir / self.run_id
 
     def run(self) -> Path:
-        # === 新增：OmegaConf 深度合并 ===
-        def _read_yaml(path):
-            if path and Path(path).exists():
-                return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-            return {}
-
-        def unflatten(dictionary):
-            result = dict()
-            for key, value in dictionary.items():
-                parts = key.split(".")
-                d = result
-                for part in parts[:-1]:
-                    if part not in d:
-                        d[part] = dict()
-                    d = d[part]
-                d[parts[-1]] = value
-            return result
-
-        default_dict = _read_yaml(get_env_settings().default_config)
-        user_dict = _read_yaml(self.config_path)
-        cli_dict = unflatten(self.cli_overrides)
-
-        # 合并优先级：default < recipe < user < cli
-        merged_dict = OmegaConf.to_container(
-            OmegaConf.merge(default_dict, user_dict, cli_dict),
-            resolve=True
-        )
-        self.recipe = Recipe.model_validate(merged_dict)
+        (
+            self.recipe,
+            default_dict,
+            user_dict,
+            cli_dict,
+        ) = load_config_sources(self.config_path, self.cli_overrides)
 
         # 生成带来源追踪的 EffectiveConfig
         merged_fields = {}
-        for source_name, d in [("default", default_dict), ("user_config", user_dict), ("cli", cli_dict)]:
+        for source_name, d in [
+            ("default", default_dict),
+            ("user_config", user_dict),
+            ("cli", cli_dict),
+        ]:
             flat_d = flatten(d)
             for k, v in flat_d.items():
                 merged_fields[k] = ProvenanceField(value=v, source=source_name)
-        
+
         effective_cfg = EffectiveConfig(
             fields=merged_fields,
             recipe_id=self.recipe.id,
             recipe_version=self.recipe.version,
-            evidence_schema=self.recipe.evidence_schema
+            evidence_schema=self.recipe.evidence_schema,
         )
-        # ================================
-        
+
         final_lang = effective_cfg.get("output.lang") or get_env_settings().lang
         set_i18n(final_lang)
         i18n = get_i18n()
@@ -127,8 +151,6 @@ class Orchestrator:
         logger.info(i18n.t("run.started", run_id=self.run_id, ticker=self.ticker))
         write_snapshot(effective_cfg, self.run_dir / "effective_config.yaml", recipe_data=self.recipe.model_dump())
 
-        ctx = RunContext(run_id=self.run_id, run_dir=self.run_dir, recipe=self.recipe, lang=final_lang)
-        renderer = PromptRenderer(self.template_dir)
         persister = PromptPersister(self.run_dir, strategy=self.recipe.prompt_persistence)
         store = EvidenceStore(self.run_dir, self.run_id, self.recipe.id, self.recipe.version)
         state_mgr = StateManager(self.run_dir)
@@ -139,11 +161,11 @@ class Orchestrator:
         }
         output_language = lang_name_map.get(final_lang, i18n.t("languages.en_us"))
 
-        # === 插件目录解析与统一加载 ===
+        # 插件目录解析与加载
         if self.cli_plugin_dirs:
             final_plugin_dirs = self.cli_plugin_dirs
         else:
-            final_plugin_dirs = []  # <--- 默认空列表，白名单模式
+            final_plugin_dirs = []  # 默认仅加载内置插件
 
         # 2. 收集模板搜索路径 - 插件模板优先（与 report renderer 保持一致）
         template_search_paths = []
@@ -190,8 +212,7 @@ class Orchestrator:
                     model=tier_config.model,
                 )
             )
-        # =====================
-        # === 解析 Team 实际配置 ===
+        # 解析 Team 实际配置
         actual_analysts = []
         for role_id in self.recipe.team.analysts:
             if role_id not in self.recipe.roles:
@@ -204,8 +225,7 @@ class Orchestrator:
         actual_pm = self.recipe.roles[pm_id]
 
         # 校验合并后的配置
-        from tradingagents.recipe.validator import validate_recipe
-        val_res = validate_recipe(self.recipe)
+        val_res = validate_config(self.recipe)
         if not val_res.ok:
             error_message = i18n.t(
                 "run.recipe_validation_failed", errors=val_res.errors
