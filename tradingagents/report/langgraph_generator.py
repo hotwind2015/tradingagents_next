@@ -27,6 +27,7 @@ from tradingagents.report.validation import (
 )
 from tradingagents.prompt.renderer import PromptRenderer
 from tradingagents.utils import set_i18n
+from tradingagents.utils.debug import log_exception
 
 
 DEFAULT_MAX_TOOL_ROUNDS = 2
@@ -378,10 +379,13 @@ class LangGraphReportGenerator:
                     prompt_template.format_messages(messages=messages)
                 )
             except Exception as exc:
-                logger.exception(
-                    "[REPORTER][LLM] request #%s failed after %.1fs",
-                    model_requests,
-                    time.monotonic() - started,
+                log_exception(
+                    logger,
+                    (
+                        f"[REPORTER][LLM] request #{model_requests} failed "
+                        f"after {time.monotonic() - started:.1f}s"
+                    ),
+                    exc,
                 )
                 raise
             if verbose:

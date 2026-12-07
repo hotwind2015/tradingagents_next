@@ -14,6 +14,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from tradingagents.evidence.context.tools import create_evidence_tools
 from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
+from tradingagents.utils.debug import log_exception
 from tradingagents.utils.json_parser import extract_json
 
 logger = logging.getLogger(__name__)
@@ -146,10 +147,14 @@ class LangChainAnalystMixin:
             )
             try:
                 result = self.parse_output(repaired_response)
-            except ValueError:
-                logger.exception(
-                    f"{self.role_id.upper()}[OUTPUT] response remained invalid "
-                    "after the bounded format repair"
+            except ValueError as exc:
+                log_exception(
+                    logger,
+                    (
+                        f"{self.role_id.upper()}[OUTPUT] response remained invalid "
+                        "after the bounded format repair"
+                    ),
+                    exc,
                 )
                 raise
             if self.verbose:
@@ -204,11 +209,14 @@ class LangChainAnalystMixin:
                 )
             try:
                 response = model.invoke(request_messages)
-            except Exception:
-                logger.exception(
-                    f"{role_id.upper()}[LLM] request #%s failed after %.1fs",
-                    model_requests,
-                    time.perf_counter() - started_at,
+            except Exception as exc:
+                log_exception(
+                    logger,
+                    (
+                        f"{role_id.upper()}[LLM] request #{model_requests} failed "
+                        f"after {time.perf_counter() - started_at:.1f}s"
+                    ),
+                    exc,
                 )
                 raise
             response_metadata = getattr(response, "response_metadata", {}) or {}
@@ -284,12 +292,14 @@ class LangChainAnalystMixin:
                                 time.perf_counter() - tool_started_at,
                             )
                     except Exception as exc:
-                        logger.warning(
-                            f"{role_id.upper()}[TOOL] failed %s after %.1fs: %s",
-                            tool_name,
-                            time.perf_counter() - tool_started_at,
+                        log_exception(
+                            logger,
+                            (
+                                f"{role_id.upper()}[TOOL] failed {tool_name} "
+                                f"after {time.perf_counter() - tool_started_at:.1f}s"
+                            ),
                             exc,
-                            exc_info=True,
+                            level=logging.WARNING,
                         )
                         result_text = f"Tool execution failed: {exc}"
 
@@ -351,11 +361,14 @@ class LangChainAnalystMixin:
             )
         try:
             response = llm.invoke(messages)
-        except Exception:
-            logger.exception(
-                f"{role_id.upper()}[LLM] output repair request failed "
-                "after %.1fs",
-                time.perf_counter() - started_at,
+        except Exception as exc:
+            log_exception(
+                logger,
+                (
+                    f"{role_id.upper()}[LLM] output repair request failed "
+                    f"after {time.perf_counter() - started_at:.1f}s"
+                ),
+                exc,
             )
             raise
         if verbose:

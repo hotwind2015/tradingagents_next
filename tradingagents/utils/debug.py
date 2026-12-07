@@ -2,6 +2,9 @@ from __future__ import annotations
 
 """Debug utility module for controlling debug mode globally."""
 
+import logging
+import sys
+
 _debug_enabled = False
 
 
@@ -33,4 +36,9 @@ def handle_exception(e: Exception, logger=None) -> None:
             print(f"Error: {e}", file=sys.stderr)
 
 
-import sys
+def log_exception(logger, message: str, exc: Exception, level: int = logging.ERROR) -> None:
+    """Log an exception reason normally, with a traceback only in debug mode."""
+    if is_debug():
+        logger.log(level, message, exc_info=True)
+    else:
+        logger.log(level, "%s: %s", message, exc)
