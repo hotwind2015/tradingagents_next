@@ -150,6 +150,8 @@ run:
   data_feedback_aggregated: "Aggregated analyst data feedback: {count} item(s) -> {path}"
   evidence_coverage_missing: "Role {role_id} read {read}/{available} available evidence records; unread: {missing}"
   evidence_coverage_complete: "Role {role_id} read all {available} available evidence records"
+  evidence_access_ignored: "Role {role_id} configured evidence_access.mode={mode} but does not consume upstream analyst analysis; the setting was ignored and fell back to {fallback}."
+  evidence_citation_out_of_scope: "Role {role_id} cited evidence outside its access scope; removed: {evidence_ids}"
   analyst_batch_started: "Starting analyst batch {batch}/{total}: {roles}"
   analyst_batch_completed: "Analyst batch {batch}/{total} completed in {seconds:.1f}s: {roles}"
   analyst_batch_failed: "Analyst batch {batch}/{total} failed: {error}"

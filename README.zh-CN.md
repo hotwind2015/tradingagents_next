@@ -213,6 +213,18 @@ roles:
 
 `max_parallel` 是角色并发上限；实际 LLM 请求仍受 `models.quick/deep.rpm` 限流。共享 API key、TPM 或 provider 侧并发限制仍可能触发 429，需保守配置并依赖有界重试。
 
+下游角色可以通过 `evidence_access` 继承上游引用闭包，但只能读取有界的被引用证据用于核验；不得发现新证据、重新计算上游分析或扩大分析范围。
+
+```yaml
+roles:
+  risk_manager:
+    args:
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+```
+
 运行前可以只读查看实际编排：
 
 ```bash

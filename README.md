@@ -211,7 +211,19 @@ roles:
 
 Analyst dependencies are derived from each role's `consumes` / `produces`; they are not duplicated in the orchestration config. This is the producer/consumer contract applied to orchestration: roles declare what they produce and consume, and PM derives the execution DAG from those contracts.
 
-`max_parallel` caps role concurrency. Actual LLM requests are still rate-limited by `models.quick/deep.rpm`; shared API keys, TPM limits, or provider-side concurrency limits can still produce 429 responses, so keep these settings conservative and rely on the bounded retry wrapper.
+`max_parallel` is a role concurrency cap. Actual LLM requests are still rate-limited by `models.quick/deep.rpm`; shared API keys, TPM limits, or provider-side concurrency limits can still produce 429 responses, so keep these settings conservative and rely on the bounded retry wrapper.
+
+Downstream roles can set `evidence_access` to inherit the upstream citation closure while reading only a bounded subset of cited evidence for verification. They must not discover new evidence, recompute upstream analysis, or broaden their analytical scope.
+
+```yaml
+roles:
+  risk_manager:
+    args:
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+```
 
 To inspect the derived plan without running an analysis:
 

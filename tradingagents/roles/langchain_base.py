@@ -11,6 +11,7 @@ import yaml
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
 
+from tradingagents.evidence.access import resolve_evidence_access
 from tradingagents.evidence.context.tools import (
     create_evidence_tool_context,
     create_evidence_tools,
@@ -99,11 +100,32 @@ class LangChainAnalystMixin:
                 f"{self.role_id} max_output_repairs must be 0 or 1"
             )
 
+        evidence_items = getattr(getattr(ctx, "evidence", None), "items", [])
+        if not isinstance(evidence_items, list):
+            evidence_items = []
+        scope = resolve_evidence_access(
+            role_id=self.role_id,
+            role_args=getattr(ctx, "role_args", None),
+            recipe=ctx.recipe,
+            prior_outputs=getattr(ctx, "prior_outputs", None),
+            evidence_items=evidence_items,
+        )
+        for warning in scope.warnings:
+            logger.warning(
+                get_i18n().t(
+                    "run.evidence_access_ignored",
+                    role_id=self.role_id,
+                    mode=warning.get("configured_mode"),
+                    fallback=warning.get("fallback"),
+                )
+            )
+
         allowed_types = ctx.consumes or self.consumes
         tool_context = create_evidence_tool_context(
             evidence_view=ctx.evidence,
             run_dir=str(ctx.run_dir),
             allowed_evidence_types=allowed_types,
+            allowed_evidence_ids=scope.read_ids,
         )
         if tool_context.has_allowed_evidence():
             tools = create_evidence_tools(
@@ -111,6 +133,8 @@ class LangChainAnalystMixin:
                 run_dir=str(ctx.run_dir),
                 allowed_evidence_types=allowed_types,
                 include_analysis_outputs=False,
+                allowed_evidence_ids=scope.read_ids,
+                include_discovery_tools=not scope.is_upstream_mode,
                 context=tool_context,
             )
         else:
@@ -125,6 +149,29 @@ class LangChainAnalystMixin:
         )
         messages = prompt.format_messages()
         if evidence_index:
+            if scope.is_upstream_mode:
+                evidence_instruction = (
+                    "Upstream evidence usage: your primary input is the upstream "
+                    "analyses. You may read only the evidence IDs listed above, "
+                    "and only to verify material claims. Do not discover new "
+                    "evidence, do not recompute upstream analysis, and disclose "
+                    "any conflict. Cite the original evidence IDs. Prefer one "
+                    "get_evidence_fields call with evidence_ids when verification "
+                    "is needed."
+                )
+            else:
+                evidence_instruction = (
+                    "Read every evidence type listed above at least once before "
+                    "finalizing. This index is complete for the role; do not call "
+                    "list_evidence or list_evidence_types only to rediscover it. "
+                    "Prefer one get_evidence_fields call with evidence_ids to "
+                    "batch across the listed records; do not spend one round per "
+                    "record. Request only the fields shown in [fields:] for each "
+                    "record, or the literal 'csv' for CSV payloads; for a list "
+                    "field you may request the whole list. If you intentionally "
+                    "skip a type, state why in data_suggestions. Do not invent "
+                    "evidence IDs."
+                )
             messages = [
                 *messages[:-1],
                 HumanMessage(
@@ -132,17 +179,8 @@ class LangChainAnalystMixin:
                         _message_content_to_text(messages[-1].content)
                         + "\n\n"
                         + evidence_index
-                        + "\n\nRead every evidence type listed above at least "
-                        "once before finalizing. This index is complete for the "
-                        "role; do not call list_evidence or list_evidence_types "
-                        "only to rediscover it. Prefer one get_evidence_fields "
-                        "call with evidence_ids to batch across the listed "
-                        "records; do not spend one round per record. Request "
-                        "only the fields shown in [fields:] for each record, or "
-                        "the literal 'csv' for CSV payloads; for a list field you "
-                        "may request the whole list. If you intentionally skip a "
-                        "type, state why in data_suggestions. Do not invent "
-                        "evidence IDs."
+                        + "\n\n"
+                        + evidence_instruction
                     )
                 ),
             ]
@@ -200,9 +238,59 @@ class LangChainAnalystMixin:
                 logger.info(
                     f"{self.role_id.upper()}[OUTPUT] format repair validated"
                 )
+        self._filter_out_of_scope_citations(result, scope)
         self._normalize_data_suggestions(result)
-        self._attach_evidence_coverage(result, coverage)
+        self._record_evidence_usage(result, scope, coverage)
+        self._attach_evidence_coverage(
+            result,
+            coverage,
+            warn_missing=not scope.is_upstream_mode,
+        )
         return result
+
+    def _filter_out_of_scope_citations(self, output: RoleOutput, scope) -> None:
+        if not output.cited_evidence:
+            return
+        allowed = set(scope.citation_ids)
+        invalid = [
+            evidence_id
+            for evidence_id in output.cited_evidence
+            if evidence_id not in allowed
+        ]
+        if not invalid:
+            return
+        logger.warning(
+            get_i18n().t(
+                "run.evidence_citation_out_of_scope",
+                role_id=self.role_id,
+                evidence_ids=", ".join(invalid),
+            )
+        )
+        output.cited_evidence = [
+            evidence_id
+            for evidence_id in output.cited_evidence
+            if evidence_id in allowed
+        ]
+
+    def _record_evidence_usage(
+        self,
+        output: RoleOutput,
+        scope,
+        coverage: dict[str, Any],
+    ) -> None:
+        if not scope.is_upstream_mode:
+            return
+        verified = sorted(
+            set(coverage.get("read_ids", [])) & set(scope.read_ids)
+        )
+        output.fields["evidence_usage"] = {
+            "mode": scope.mode,
+            "direct_evidence": list(scope.direct_ids),
+            "inherited_evidence": list(scope.inherited_ids),
+            "readable_evidence": list(scope.read_ids),
+            "verified_evidence": verified,
+            "read_truncated": scope.read_truncated,
+        }
 
     def _normalize_data_suggestions(self, output: RoleOutput) -> None:
         """统一字符串/对象两种 data_suggestions 形式，便于后续聚合。"""
@@ -217,12 +305,13 @@ class LangChainAnalystMixin:
         self,
         output: RoleOutput,
         coverage: dict[str, Any],
+        warn_missing: bool = True,
     ) -> None:
         """记录只读证据覆盖情况；仅诊断，不中断分析。"""
         if not coverage.get("available"):
             return
         output.fields["evidence_coverage"] = coverage
-        if coverage.get("missing"):
+        if coverage.get("missing") and warn_missing:
             missing_ids = coverage.get("missing_ids") or []
             preview = ", ".join(missing_ids[:20])
             if len(missing_ids) > 20:

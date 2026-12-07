@@ -150,6 +150,8 @@ run:
   data_feedback_aggregated: "已聚合分析师数据反馈：{count} 条 -> {path}"
   evidence_coverage_missing: "角色 {role_id} 读取了 {read}/{available} 条可用证据；未读：{missing}"
   evidence_coverage_complete: "角色 {role_id} 已读取全部 {available} 条可用证据"
+  evidence_access_ignored: "角色 {role_id} 配置了 evidence_access.mode={mode}，但未消费其他分析师的分析结果；已忽略并回退为 {fallback}。"
+  evidence_citation_out_of_scope: "角色 {role_id} 引用了证据访问范围外的 ID，已剔除：{evidence_ids}"
   analyst_batch_started: "开始分析师批次 {batch}/{total}：{roles}"
   analyst_batch_completed: "分析师批次 {batch}/{total} 完成，耗时 {seconds:.1f}s：{roles}"
   analyst_batch_failed: "分析师批次 {batch}/{total} 失败：{error}"

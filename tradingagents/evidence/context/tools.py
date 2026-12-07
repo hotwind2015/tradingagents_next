@@ -132,6 +132,7 @@ class EvidenceToolContext:
         pm_decision: Any = None,
         analyst_outputs: dict[str, Any] | None = None,
         allowed_evidence_types: Iterable[str] | None = None,
+        allowed_evidence_ids: Iterable[str] | None = None,
     ):
         self.indexer = indexer
         self.run_dir = run_dir
@@ -139,6 +140,11 @@ class EvidenceToolContext:
         self.type_definitions = type_definitions or []
         self.pm_decision = pm_decision
         self.analyst_outputs = analyst_outputs or {}
+        self.allowed_evidence_ids = (
+            None
+            if allowed_evidence_ids is None
+            else frozenset(allowed_evidence_ids)
+        )
         self.allowed_evidence_types = (
             None
             if allowed_evidence_types is None
@@ -206,6 +212,8 @@ class EvidenceToolContext:
         ]
 
     def _entry_is_allowed(self, entry) -> bool:
+        if self.allowed_evidence_ids is not None:
+            return entry.evidence_id in self.allowed_evidence_ids
         if self._allowed_type_scope is None:
             return True
         if entry.evidence_type in self._allowed_type_scope:
@@ -851,6 +859,7 @@ def create_evidence_tool_context(
     analyst_outputs=None,
     config_dir: str | Path | None = None,
     allowed_evidence_types: Iterable[str] | None = None,
+    allowed_evidence_ids: Iterable[str] | None = None,
 ) -> EvidenceToolContext:
     """创建绑定当前 run 的证据工具上下文，便于调用方读取读取覆盖情况。"""
     run_path = Path(run_dir)
@@ -870,6 +879,7 @@ def create_evidence_tool_context(
         pm_decision=pm_decision,
         analyst_outputs=analyst_outputs,
         allowed_evidence_types=allowed_evidence_types,
+        allowed_evidence_ids=allowed_evidence_ids,
     )
 
 
@@ -881,6 +891,8 @@ def create_evidence_tools(
     config_dir: str | Path | None = None,
     allowed_evidence_types: Iterable[str] | None = None,
     include_analysis_outputs: bool = True,
+    allowed_evidence_ids: Iterable[str] | None = None,
+    include_discovery_tools: bool = True,
     context: EvidenceToolContext | None = None,
 ) -> list[StructuredTool]:
     """创建绑定当前 run 的本地工具，可选限制证据类型和分析产物访问。"""
@@ -891,64 +903,78 @@ def create_evidence_tools(
         analyst_outputs=analyst_outputs,
         config_dir=config_dir,
         allowed_evidence_types=allowed_evidence_types,
+        allowed_evidence_ids=allowed_evidence_ids,
     )
     catalog = context._catalog()
 
-    tools = [
-        StructuredTool.from_function(
-            func=context.list_available_context,
-            name="list_available_context",
-            description="Summarize the local evidence and analysis context available to this role.",
-        ),
-        StructuredTool.from_function(
-            func=context.list_evidence_types,
-            name="list_evidence_types",
-            description=(
-                "List canonical evidence types and provider/method-specific payload schemas. "
-                f"Available evidence: {catalog}"
+    tools: list[StructuredTool] = []
+    if include_discovery_tools:
+        tools.extend(
+            [
+                StructuredTool.from_function(
+                    func=context.list_available_context,
+                    name="list_available_context",
+                    description="Summarize the local evidence and analysis context available to this role.",
+                ),
+                StructuredTool.from_function(
+                    func=context.list_evidence_types,
+                    name="list_evidence_types",
+                    description=(
+                        "List canonical evidence types and provider/method-specific payload schemas. "
+                        f"Available evidence: {catalog}"
+                    ),
+                ),
+                StructuredTool.from_function(
+                    func=context.list_evidence,
+                    name="list_evidence",
+                    description=(
+                        "List evidence already stored in the current run. Filter by canonical or "
+                        "source evidence type, or provider. Results include source, method and "
+                        "available coverage."
+                    ),
+                    args_schema=ListEvidenceInput,
+                ),
+            ]
+        )
+    tools.extend(
+        [
+            StructuredTool.from_function(
+                func=context.get_evidence,
+                name="get_evidence",
+                description=(
+                    "Return the complete raw_payload object unchanged from the current run's raw "
+                    "directory by evidence_id. No provider is called and the payload is not "
+                    "normalized or truncated; use get_evidence_fields only when selective "
+                    "extraction is desired."
+                ),
+                args_schema=GetEvidenceInput,
             ),
-        ),
-        StructuredTool.from_function(
-            func=context.list_evidence,
-            name="list_evidence",
-            description=(
-                "List evidence already stored in the current run. Filter by canonical or "
-                "source evidence type, or provider. Results include source, method and "
-                "available coverage."
+            StructuredTool.from_function(
+                func=context.get_evidence_fields,
+                name="get_evidence_fields",
+                description=(
+                    "Extract exact JSON fields or CSV columns from locally stored evidence. "
+                    "Read one record with evidence_id, batch-read explicit records with "
+                    "evidence_ids, or batch-read every accessible record of a shared type with "
+                    "evidence_type. Use evidence_type plus fields (for example indicator values) "
+                    "to retrieve a whole evidence family in one call instead of one call per "
+                    "record. Include the literal field 'csv' to return all CSV columns for the "
+                    "latest rows. Results are capped by max_records and CSV rows by limit."
+                ),
+                args_schema=GetEvidenceFieldsInput,
             ),
-            args_schema=ListEvidenceInput,
-        ),
-        StructuredTool.from_function(
-            func=context.get_evidence,
-            name="get_evidence",
-            description=(
-                "Return the complete raw_payload object unchanged from the current run's raw "
-                "directory by evidence_id. No provider is called and the payload is not "
-                "normalized or truncated; use get_evidence_fields only when selective "
-                "extraction is desired."
-            ),
-            args_schema=GetEvidenceInput,
-        ),
-        StructuredTool.from_function(
-            func=context.get_evidence_fields,
-            name="get_evidence_fields",
-            description=(
-                "Extract exact JSON fields or CSV columns from locally stored evidence. "
-                "Read one record with evidence_id, batch-read explicit records with "
-                "evidence_ids, or batch-read every accessible record of a shared type with "
-                "evidence_type. Use evidence_type plus fields (for example indicator values) "
-                "to retrieve a whole evidence family in one call instead of one call per "
-                "record. Include the literal field 'csv' to return all CSV columns for the "
-                "latest rows. Results are capped by max_records and CSV rows by limit."
-            ),
-            args_schema=GetEvidenceFieldsInput,
-        ),
-        StructuredTool.from_function(
-            func=context.search_evidence,
-            name="search_evidence",
-            description="Search local evidence summaries and provider descriptions.",
-            args_schema=SearchEvidenceInput,
-        ),
+        ]
+    )
+    if include_discovery_tools:
+        tools.append(
+            StructuredTool.from_function(
+                func=context.search_evidence,
+                name="search_evidence",
+                description="Search local evidence summaries and provider descriptions.",
+                args_schema=SearchEvidenceInput,
+            )
+        )
+    tools.append(
         StructuredTool.from_function(
             func=context.get_evidence_schema,
             name="get_evidence_schema",
@@ -959,8 +985,8 @@ def create_evidence_tools(
                 "guaranteed across providers."
             ),
             args_schema=GetEvidenceSchemaInput,
-        ),
-    ]
+        )
+    )
     if include_analysis_outputs:
         tools.extend(
             [

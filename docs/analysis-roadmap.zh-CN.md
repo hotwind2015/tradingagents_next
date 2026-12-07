@@ -113,6 +113,17 @@ roles:
 - 日志能看出批次、并行角色和耗时
 - 不改变现有 `RoleOutput` 和报告接口
 
+### 3.5 下游角色证据访问
+
+`consumes` / `produces` 只表达依赖和执行顺序；证据访问权限单独由 `roles.<role>.args.evidence_access` 控制：
+
+- `citation_scope`：自身直接证据 + 上游引用闭包，运行时自动计算
+- `read_scope`：自身直接证据 + 直接上游引用 + 有界 `lineage_depth`
+- `verified_scope`：实际工具读取记录
+- 下游以上游分析为主要输入，原始证据只用于核验；不得发现新证据、重新计算上游分析或扩大分析范围
+- `upstream_*` 模式必须存在上游分析依赖；否则 warning 后回退为 `own` 或 `none`
+- 上游模式不提供 `list_evidence` / `list_evidence_types`，只保留只读 `get_evidence` / `get_evidence_fields`
+
 ## 4. 阶段二：Research Manager 多空多轮辩论
 
 ### 4.1 当前状态

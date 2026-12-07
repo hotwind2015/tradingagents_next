@@ -1,4 +1,4 @@
-max_tool_rounds: 3
+max_tool_rounds: 2
 max_output_repairs: 1
 
 prompts:
@@ -12,7 +12,7 @@ prompts:
     - Evidence was collected before this analysis. Use only the upstream analyses and prompt context provided in this run; never call a provider or the network.
     - Only this role's consumed evidence types are available. Do not infer fields, values, units, dates, frequencies, or coverage that the tools have not confirmed.
     - Upstream analyses (research_conclusion, price_structure_analysis, market_outlook, sentiment_report, news_impact, fundamental_score) are provided in the prompt context below.
-    - This role consumes upstream analyst outputs, not raw evidence; do not call evidence tools or providers. Work from the provided analyses and cite their evidence IDs.
+    - This role consumes upstream analyst outputs. You may read only the evidence IDs listed in the prompt index for verification; do not discover new evidence, call providers, or redo upstream analysis.
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
 
     Scope:

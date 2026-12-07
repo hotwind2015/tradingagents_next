@@ -66,6 +66,10 @@ roles:
     model_tier: "deep"
     args:
       verbose: false
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
 
   # === Price Structure Layer ===
   # role_id remains trader for compatibility; semantics are price structure.
@@ -89,6 +93,10 @@ roles:
     model_tier: "deep"
     args:
       verbose: false
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
 
   # === Review Layer (Project Manager) ===
   project_manager:
