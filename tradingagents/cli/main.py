@@ -5,6 +5,10 @@ import sys
 from pathlib import Path
 
 from tradingagents.cli.commands.evidence import add_evidence_subparser, run_evidence_command
+from tradingagents.cli.commands.feedback import (
+    add_feedback_subparser,
+    run_feedback_command,
+)
 from tradingagents.cli.commands.run import add_run_subparser, run_run_command
 from tradingagents.config.settings import get_env_settings
 from tradingagents.run.orchestrator import Orchestrator
@@ -37,6 +41,9 @@ def _build_parser(i18n: I18n) -> argparse.ArgumentParser:
     # evidence 子命令组
     add_evidence_subparser(subparsers, i18n)
 
+    # 跨 run 数据反馈汇总
+    add_feedback_subparser(subparsers, i18n)
+
     return parser
 
 
@@ -54,6 +61,8 @@ def main():
         sys.exit(run_run_command(args, i18n))
     elif args.command == "evidence":
         sys.exit(run_evidence_command(args, i18n))
+    elif args.command == "feedback":
+        sys.exit(run_feedback_command(args, i18n))
 
 
 if __name__ == "__main__":
