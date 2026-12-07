@@ -10,6 +10,7 @@ import re
 from typing import Iterable, Mapping, Sequence
 
 _CITATION_PATTERN = re.compile(r"\b(ev-[A-Za-z0-9_-]+)\b")
+_CITATION_RANGE_PATTERN = re.compile(r"^ev-(\d+)-(\d+)$")
 _HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _CLAUSE_SPLIT_PATTERN = re.compile(r"[。！？!?;；\n]")
 
@@ -92,11 +93,28 @@ def find_forbidden_terms(
     return sorted(set(hits))
 
 
+def _expand_citation_token(token: str) -> list[str]:
+    """Expand a numeric range like ``ev-0014-0024`` into individual IDs."""
+    match = _CITATION_RANGE_PATTERN.match(token)
+    if not match:
+        return [token]
+    start_text, end_text = match.groups()
+    start = int(start_text)
+    end = int(end_text)
+    if start > end:
+        start, end = end, start
+    width = max(len(start_text), len(end_text))
+    if end - start > 100:
+        return [f"ev-{start:0{width}d}", f"ev-{end:0{width}d}"]
+    return [f"ev-{value:0{width}d}" for value in range(start, end + 1)]
+
+
 def extract_citation_ids(text: str) -> list[str]:
     """Return evidence IDs cited in ``text``, in first-seen order."""
     seen: dict[str, None] = {}
-    for evidence_id in _CITATION_PATTERN.findall(text or ""):
-        seen.setdefault(evidence_id, None)
+    for token in _CITATION_PATTERN.findall(text or ""):
+        for evidence_id in _expand_citation_token(token):
+            seen.setdefault(evidence_id, None)
     return list(seen)
 
 
@@ -129,7 +147,7 @@ def validate_report(
             errors.append(f"missing required section: {title}")
 
     valid_ids = set(evidence_ids)
-    citations = set(_CITATION_PATTERN.findall(text))
+    citations = set(extract_citation_ids(text))
     invalid_citations = sorted(citations - valid_ids)
     if invalid_citations:
         errors.append("unknown evidence citations: " + ", ".join(invalid_citations))

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from tradingagents.report.validation import extract_citation_ids
+
+
+def _expand_evidence_ids(ids: Iterable[str]) -> list[str]:
+    """Expand range tokens such as ``ev-0014-0024`` into individual IDs."""
+    expanded: list[str] = []
+    for item in ids:
+        token = str(item)
+        expanded.extend(extract_citation_ids(token) or [token])
+    return expanded
+
 
 def collect_citation_records(
     pm_output,
@@ -20,13 +31,14 @@ def collect_citation_records(
     """
     citations: list[tuple[str, str]] = []
     if pm_output and pm_output.cited_evidence:
+        pm_ids = _expand_evidence_ids(pm_output.cited_evidence)
         valid_citations = [
             evidence_id
-            for evidence_id in pm_output.cited_evidence
+            for evidence_id in pm_ids
             if evidence_id in valid_evidence_ids
         ]
-        if len(valid_citations) < len(pm_output.cited_evidence):
-            fake_ids = set(pm_output.cited_evidence) - set(valid_citations)
+        if len(valid_citations) < len(pm_ids):
+            fake_ids = set(pm_ids) - set(valid_citations)
             logger.warning(
                 i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
             )
@@ -49,6 +61,7 @@ def collect_citation_records(
             isinstance(evidence_id, str) for evidence_id in cited_ids
         ):
             raise TypeError("Reporter cited_evidence_ids must be a list of strings")
+        cited_ids = _expand_evidence_ids(cited_ids)
 
         valid_citations = [
             evidence_id
