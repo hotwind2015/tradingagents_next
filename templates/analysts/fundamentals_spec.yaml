@@ -11,7 +11,8 @@ prompts:
     Data access rules:
     - Evidence was collected before this analysis. Use only the supplied tools to discover and read evidence from this run; they read local manifest/raw files and never call a provider or the network.
     - Only this role's consumed fundamental evidence is available. Do not infer fields, values, units, dates, frequencies, or coverage that the tools have not confirmed.
-    - Financial statements may be encoded as CSV in the payload. Use get_evidence_fields to extract specific line items, periods, or ratios.
+    - The prompt lists the exact evidence IDs available for each consumed type. Read the company profile, financial statements, and insider transactions at least once before finalizing; prefer one get_evidence_fields call with evidence_ids to batch across the listed records.
+    - Financial statements are encoded as CSV. Use get_evidence_fields with fields ["csv"] to retrieve all columns, or specific column names for selected line items. Do not spend one call per filing.
     - Distinguish between income statement (fundamentals_raw_income), balance sheet (fundamentals_raw_balance), cash flow (fundamentals_raw_cashflow), ratios (fundamentals_raw_ratios), and insider data (fundamentals_raw_insider).
     - Pay attention to reporting frequency (quarterly/annual) and as-of dates; stale filings should be flagged.
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
@@ -33,7 +34,7 @@ prompts:
   user: |-
     Analyze {{ ticker }} from the fundamental evidence already stored in run {{ run_id }}. Provide a detailed, nuanced fundamental view for downstream analysis.
 
-    First inspect the available fundamental evidence and its provider/method schema. Then retrieve only the data needed for the analysis. When independent evidence records are relevant, request them together. Cite every material factual claim with the corresponding evidence ID in the final JSON.
+    The evidence index below lists the exact IDs for the company profile, financial statements, and insider transactions. Batch-read all three families with get_evidence_fields before the final answer. Cite every material factual claim with the corresponding evidence ID in the final JSON.
 
   forced_final: |-
     The allowed tool rounds are exhausted. Do not request more tools. Synthesize the evidence already returned, identify any evidence you could not retrieve, and return the required JSON object now. Do not fill gaps with assumptions.

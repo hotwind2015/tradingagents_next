@@ -31,9 +31,43 @@ class GetEvidenceInput(BaseModel):
 
 
 class GetEvidenceFieldsInput(BaseModel):
-    evidence_id: str = Field(..., description="manifest 中的证据 ID，如 ev-0001")
+    evidence_id: Optional[str] = Field(
+        None,
+        description="单条证据 ID，如 ev-0001；批量读取时优先使用 evidence_ids",
+    )
+    evidence_ids: Optional[list[str]] = Field(
+        None,
+        min_length=1,
+        max_length=50,
+        description="批量读取的证据 ID 列表，如 ['ev-0014', 'ev-0015']",
+    )
+    evidence_type: Optional[str] = Field(
+        None,
+        description=(
+            "按 canonical 或原始 evidence_type 批量读取该类型下当前角色可访问的"
+            "全部证据；与 evidence_id/evidence_ids 同时提供时合并去重"
+        ),
+    )
     fields: list[str] = Field(..., min_length=1, description="要提取的 JSON 字段或 CSV 列")
     limit: int = Field(100, ge=1, le=500, description="CSV 结果最大行数")
+    max_records: int = Field(
+        20,
+        ge=1,
+        le=50,
+        description="本次调用最多返回的证据条数，超出时按顺序截断并标记 truncated",
+    )
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if not self.evidence_id and not self.evidence_ids and not self.evidence_type:
+            raise ValueError(
+                "必须提供 evidence_id、evidence_ids 或 evidence_type 之一"
+            )
+        if self.evidence_ids and any(
+            not item.strip() for item in self.evidence_ids
+        ):
+            raise ValueError("evidence_ids 不能包含空字符串")
+        return self
 
 
 class SearchEvidenceInput(BaseModel):
@@ -123,6 +157,7 @@ class EvidenceToolContext:
             definition.canonical_type: definition
             for definition in self.type_definitions
         }
+        self._read_evidence_ids: dict[str, None] = {}
 
     def resolve_type_definitions(self, entry) -> list[EvidenceTypeDefinition]:
         alias_matches = [
@@ -374,6 +409,7 @@ class EvidenceToolContext:
         payload = raw_data.get("raw_payload", raw_data)
         if not isinstance(payload, dict):
             return None, f"证据 {evidence_id} 的 raw_payload 不是 JSON 对象"
+        self._read_evidence_ids[entry.evidence_id] = None
         return (entry, payload), None
 
     def _filter_payload(
@@ -388,16 +424,33 @@ class EvidenceToolContext:
             for key, value in payload.items()
             if key.casefold() in requested and key != "csv"
         }
+        include_all_csv = "csv" in requested
         csv_data = payload.get("csv")
         if isinstance(csv_data, str):
             columns, rows, total_rows = _parse_csv(csv_data, limit)
-            selected_columns = [
-                column for column in columns if column.casefold() in requested
-            ]
+            display_names = {
+                column: ("line_item" if column == "" else column)
+                for column in columns
+            }
+            selected_columns = (
+                columns
+                if include_all_csv
+                else [
+                    column
+                    for column in columns
+                    if display_names[column].casefold() in requested
+                    or column.casefold() in requested
+                ]
+            )
             if selected_columns:
-                result["csv_columns"] = selected_columns
+                result["csv_columns"] = [
+                    display_names[column] for column in selected_columns
+                ]
                 result["csv_records"] = [
-                    {column: row.get(column) for column in selected_columns}
+                    {
+                        display_names[column]: row.get(column)
+                        for column in selected_columns
+                    }
                     for row in rows
                 ]
                 result["csv_total_records"] = total_rows
@@ -407,6 +460,8 @@ class EvidenceToolContext:
         matched_top_level = {
             key.casefold() for key in payload if key.casefold() in requested
         }
+        if include_all_csv:
+            matched_top_level.add("csv")
         unmatched = requested - matched_top_level
         if unmatched:
             nested: dict[str, Any] = {}
@@ -452,30 +507,195 @@ class EvidenceToolContext:
 
     def get_evidence_fields(
         self,
-        evidence_id: str,
-        fields: list[str],
+        evidence_id: Optional[str] = None,
+        fields: Optional[list[str]] = None,
         limit: int = 100,
+        evidence_ids: Optional[list[str]] = None,
+        evidence_type: Optional[str] = None,
+        max_records: int = 20,
     ) -> str:
-        entry_payload, error = self._read_payload(evidence_id)
-        if error:
-            return error
-        entry, payload = entry_payload
-        filtered = self._filter_payload(payload, fields, limit)
+        """按 ID 或证据类型批量提取字段；单条读取保持旧返回结构。"""
+        requested_fields = list(fields or [])
+        if not requested_fields:
+            return json.dumps(
+                {"error": "fields 不能为空"},
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        selected_ids, selection_errors = self._select_evidence_ids(
+            evidence_id=evidence_id,
+            evidence_ids=evidence_ids,
+            evidence_type=evidence_type,
+        )
+        if selection_errors:
+            return json.dumps(
+                {
+                    "error": "; ".join(selection_errors),
+                    "requested_fields": requested_fields,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        if not selected_ids:
+            return json.dumps(
+                {
+                    "error": "没有匹配到可读取的证据",
+                    "evidence_type": evidence_type,
+                    "requested_fields": requested_fields,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        truncated = len(selected_ids) > max_records
+        selected_ids = selected_ids[:max_records]
+
+        if evidence_id and len(selected_ids) == 1 and not evidence_ids and not evidence_type:
+            entry_payload, error = self._read_payload(selected_ids[0])
+            if error:
+                return error
+            entry, payload = entry_payload
+            filtered = self._filter_payload(payload, requested_fields, limit)
+            return json.dumps(
+                {
+                    "evidence_id": selected_ids[0],
+                    "canonical_types": self._canonical_types(entry),
+                    "evidence_type": entry.evidence_type,
+                    "provider": entry.provider,
+                    "method": entry.method,
+                    "coverage": entry.coverage,
+                    "fields": filtered,
+                    "requested_fields": requested_fields,
+                },
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            )
+
+        records = []
+        for selected_id in selected_ids:
+            entry_payload, error = self._read_payload(selected_id)
+            if error:
+                records.append({"evidence_id": selected_id, "error": error})
+                continue
+            entry, payload = entry_payload
+            records.append(
+                {
+                    "evidence_id": selected_id,
+                    "canonical_types": self._canonical_types(entry),
+                    "evidence_type": entry.evidence_type,
+                    "provider": entry.provider,
+                    "method": entry.method,
+                    "coverage": entry.coverage,
+                    "fields": self._filter_payload(
+                        payload, requested_fields, limit
+                    ),
+                }
+            )
+
         return json.dumps(
             {
-                "evidence_id": evidence_id,
-                "canonical_types": self._canonical_types(entry),
-                "evidence_type": entry.evidence_type,
-                "provider": entry.provider,
-                "method": entry.method,
-                "coverage": entry.coverage,
-                "fields": filtered,
-                "requested_fields": fields,
+                "requested_fields": requested_fields,
+                "limit": limit,
+                "max_records": max_records,
+                "count": len(records),
+                "truncated": truncated,
+                "evidence": records,
             },
             ensure_ascii=False,
             indent=2,
             default=str,
         )
+
+    def _select_evidence_ids(
+        self,
+        evidence_id: Optional[str],
+        evidence_ids: Optional[list[str]],
+        evidence_type: Optional[str],
+    ) -> tuple[list[str], list[str]]:
+        """合并显式 ID 与类型筛选，保持首次出现顺序并去重。"""
+        selected: dict[str, None] = {}
+        errors: list[str] = []
+        if evidence_id:
+            selected.setdefault(evidence_id, None)
+        for item in evidence_ids or []:
+            selected.setdefault(item, None)
+        if evidence_type:
+            entries = self._entries_for_type(evidence_type)
+            if not entries:
+                errors.append(f"证据类型 {evidence_type} 不存在或未扫描到")
+            for entry in entries:
+                selected.setdefault(entry.evidence_id, None)
+        return list(selected), errors
+
+    def evidence_index(self) -> str:
+        """列出当前角色可访问的证据类型和 run-local evidence ID。"""
+        grouped = self._entries_by_canonical_type()
+        if not grouped:
+            return ""
+
+        lines = [
+            "Evidence available to this role in the current run (use these exact "
+            "IDs with get_evidence_fields; do not invent IDs; the bracketed list "
+            "shows the top-level fields you may request):"
+        ]
+        for canonical_type, entries in sorted(grouped.items()):
+            parts = []
+            for entry in entries:
+                label = " ".join(
+                    str(
+                        entry.params.get("indicator")
+                        or entry.params.get("statement_type")
+                        or ""
+                    ).split()
+                )
+                summary = " ".join(entry.summary.split())
+                descriptor = label or summary
+                if label and summary and label not in summary:
+                    descriptor = f"{label}; {summary}"
+                if len(descriptor) > 80:
+                    descriptor = descriptor[:77] + "..."
+                fields = sorted(entry.available_fields)
+                if len(fields) > 10:
+                    fields_text = ", ".join(fields[:10]) + ", ..."
+                else:
+                    fields_text = ", ".join(fields)
+                text = entry.evidence_id
+                if descriptor:
+                    text += f" ({descriptor})"
+                if fields_text:
+                    text += f" [fields: {fields_text}]"
+                parts.append(text)
+            lines.append(f"- {canonical_type}: " + ", ".join(parts))
+        return "\n".join(lines)
+
+    def evidence_coverage(self) -> dict[str, Any]:
+        """返回本角色可访问证据的读取覆盖情况，仅用于诊断。"""
+        entries = self._allowed_entries()
+        read_ids = [
+            entry.evidence_id
+            for entry in entries
+            if entry.evidence_id in self._read_evidence_ids
+        ]
+        missing_entries = [
+            entry
+            for entry in entries
+            if entry.evidence_id not in self._read_evidence_ids
+        ]
+        missing_by_type: dict[str, list[str]] = defaultdict(list)
+        for entry in missing_entries:
+            canonical_types = self._canonical_types(entry)
+            type_key = ",".join(canonical_types) if canonical_types else entry.evidence_type
+            missing_by_type[type_key].append(entry.evidence_id)
+        return {
+            "available": len(entries),
+            "read": len(read_ids),
+            "missing": len(missing_entries),
+            "read_ids": read_ids,
+            "missing_ids": [entry.evidence_id for entry in missing_entries],
+            "missing_by_type": dict(missing_by_type),
+        }
 
     def search_evidence(
         self,
@@ -620,16 +840,15 @@ class EvidenceToolContext:
         )
 
 
-def create_evidence_tools(
+def create_evidence_tool_context(
     evidence_view,
     run_dir: str,
     pm_decision=None,
     analyst_outputs=None,
     config_dir: str | Path | None = None,
     allowed_evidence_types: Iterable[str] | None = None,
-    include_analysis_outputs: bool = True,
-) -> list[StructuredTool]:
-    """创建绑定当前 run 的本地工具，可选限制证据类型和分析产物访问。"""
+) -> EvidenceToolContext:
+    """创建绑定当前 run 的证据工具上下文，便于调用方读取读取覆盖情况。"""
     run_path = Path(run_dir)
     manifest_path = run_path / "evidence_manifest.json"
     if not manifest_path.is_file():
@@ -640,12 +859,33 @@ def create_evidence_tools(
     indexer = create_indexer(run_path / "raw", manifest)
     config_root = Path(config_dir) if config_dir else default_evidence_type_config_dir()
     type_definitions = load_evidence_type_definitions(config_root)
-    context = EvidenceToolContext(
+    return EvidenceToolContext(
         indexer=indexer,
         run_dir=run_path,
         type_definitions=type_definitions,
         pm_decision=pm_decision,
         analyst_outputs=analyst_outputs,
+        allowed_evidence_types=allowed_evidence_types,
+    )
+
+
+def create_evidence_tools(
+    evidence_view,
+    run_dir: str,
+    pm_decision=None,
+    analyst_outputs=None,
+    config_dir: str | Path | None = None,
+    allowed_evidence_types: Iterable[str] | None = None,
+    include_analysis_outputs: bool = True,
+    context: EvidenceToolContext | None = None,
+) -> list[StructuredTool]:
+    """创建绑定当前 run 的本地工具，可选限制证据类型和分析产物访问。"""
+    context = context or create_evidence_tool_context(
+        evidence_view=evidence_view,
+        run_dir=run_dir,
+        pm_decision=pm_decision,
+        analyst_outputs=analyst_outputs,
+        config_dir=config_dir,
         allowed_evidence_types=allowed_evidence_types,
     )
     catalog = context._catalog()
@@ -689,8 +929,13 @@ def create_evidence_tools(
             func=context.get_evidence_fields,
             name="get_evidence_fields",
             description=(
-                "Extract exact JSON fields or CSV columns from one locally stored evidence "
-                "record. CSV results are row-limited and include total row count."
+                "Extract exact JSON fields or CSV columns from locally stored evidence. "
+                "Read one record with evidence_id, batch-read explicit records with "
+                "evidence_ids, or batch-read every accessible record of a shared type with "
+                "evidence_type. Use evidence_type plus fields (for example indicator values) "
+                "to retrieve a whole evidence family in one call instead of one call per "
+                "record. Include the literal field 'csv' to return all CSV columns for the "
+                "latest rows. Results are capped by max_records and CSV rows by limit."
             ),
             args_schema=GetEvidenceFieldsInput,
         ),

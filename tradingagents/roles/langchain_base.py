@@ -11,7 +11,10 @@ import yaml
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
 
-from tradingagents.evidence.context.tools import create_evidence_tools
+from tradingagents.evidence.context.tools import (
+    create_evidence_tool_context,
+    create_evidence_tools,
+)
 from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.utils.debug import log_exception
@@ -94,6 +97,21 @@ class LangChainAnalystMixin:
                 f"{self.role_id} max_output_repairs must be 0 or 1"
             )
 
+        allowed_types = ctx.consumes or self.consumes
+        tool_context = create_evidence_tool_context(
+            evidence_view=ctx.evidence,
+            run_dir=str(ctx.run_dir),
+            allowed_evidence_types=allowed_types,
+        )
+        tools = create_evidence_tools(
+            evidence_view=ctx.evidence,
+            run_dir=str(ctx.run_dir),
+            allowed_evidence_types=allowed_types,
+            include_analysis_outputs=False,
+            context=tool_context,
+        )
+        evidence_index = tool_context.evidence_index()
+
         prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", _escape_langchain_template(system_prompt)),
@@ -101,13 +119,28 @@ class LangChainAnalystMixin:
             ]
         )
         messages = prompt.format_messages()
-        allowed_types = ctx.consumes or self.consumes
-        tools = create_evidence_tools(
-            evidence_view=ctx.evidence,
-            run_dir=str(ctx.run_dir),
-            allowed_evidence_types=allowed_types,
-            include_analysis_outputs=False,
-        )
+        if evidence_index:
+            messages = [
+                *messages[:-1],
+                HumanMessage(
+                    content=(
+                        _message_content_to_text(messages[-1].content)
+                        + "\n\n"
+                        + evidence_index
+                        + "\n\nRead every evidence type listed above at least "
+                        "once before finalizing. This index is complete for the "
+                        "role; do not call list_evidence or list_evidence_types "
+                        "only to rediscover it. Prefer one get_evidence_fields "
+                        "call with evidence_ids to batch across the listed "
+                        "records; do not spend one round per record. Request "
+                        "only the fields shown in [fields:] for each record, or "
+                        "the literal 'csv' for CSV payloads; for a list field you "
+                        "may request the whole list. If you intentionally skip a "
+                        "type, state why in data_suggestions. Do not invent "
+                        "evidence IDs."
+                    )
+                ),
+            ]
 
         # RoleRunner 按角色 model_tier 注入对应的 ChatModel；角色不再
         # 自行创建客户端或读取环境变量。
@@ -127,8 +160,9 @@ class LangChainAnalystMixin:
             verbose=self.verbose,
             role_id=self.role_id,
         )
+        coverage = tool_context.evidence_coverage()
         try:
-            return self.parse_output(response_text)
+            result = self.parse_output(response_text)
         except ValueError as validation_error:
             if max_output_repairs == 0:
                 raise
@@ -161,7 +195,36 @@ class LangChainAnalystMixin:
                 logger.info(
                     f"{self.role_id.upper()}[OUTPUT] format repair validated"
                 )
-            return result
+        self._attach_evidence_coverage(result, coverage)
+        return result
+
+    def _attach_evidence_coverage(
+        self,
+        output: RoleOutput,
+        coverage: dict[str, Any],
+    ) -> None:
+        """记录只读证据覆盖情况；仅诊断，不中断分析。"""
+        if not coverage.get("available"):
+            return
+        output.fields["evidence_coverage"] = coverage
+        if coverage.get("missing"):
+            missing_ids = coverage.get("missing_ids") or []
+            preview = ", ".join(missing_ids[:20])
+            if len(missing_ids) > 20:
+                preview += ", ..."
+            logger.warning(
+                f"{self.role_id.upper()}[EVIDENCE] read %s/%s available "
+                "evidence records; unread: %s",
+                coverage.get("read"),
+                coverage.get("available"),
+                preview,
+            )
+        elif self.verbose:
+            logger.info(
+                f"{self.role_id.upper()}[EVIDENCE] read all %s available "
+                "evidence records",
+                coverage.get("available"),
+            )
 
     @staticmethod
     def _invoke_with_tools(

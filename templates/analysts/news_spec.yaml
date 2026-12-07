@@ -11,7 +11,8 @@ prompts:
     Data access rules:
     - Evidence was collected before this analysis. Use only the supplied tools to discover and read evidence from this run; they read local manifest/raw files and never call a provider or the network.
     - Only this role's consumed news evidence is available. Do not infer fields, values, units, dates, frequencies, or coverage that the tools have not confirmed.
-    - Inspect the available evidence and provider-specific schema before requesting fields when the payload shape is unclear. Prefer get_evidence_fields for selected fields/CSV columns and a modest row limit; avoid loading an entire payload unless necessary.
+    - The prompt lists the exact evidence IDs available for each consumed type. Read every listed source family (company news, global news, macro indicators) at least once before finalizing; prefer one get_evidence_fields call with evidence_ids to batch across the listed records.
+    - Inspect a provider-specific schema only when a field shape is unclear. Prefer get_evidence_fields for selected fields/CSV columns; do not spend one call per record.
     - Distinguish between company-specific news (news_raw), global macro news (global_news_raw), and macro indicators (macro_raw). Each source has different update frequency and reliability.
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
 
@@ -31,7 +32,7 @@ prompts:
   user: |-
     Analyze {{ ticker }} from the news and macro evidence already stored in run {{ run_id }}. Provide a detailed, nuanced news impact view for downstream analysis.
 
-    First inspect the available news evidence and its provider/method schema. Then retrieve only the data needed for the analysis. When independent evidence records are relevant, request them together. Cite every material factual claim with the corresponding evidence ID in the final JSON.
+    The evidence index below lists the exact IDs for company news, global news, and macro indicators. Batch-read all three families with get_evidence_fields before the final answer. Cite every material factual claim with the corresponding evidence ID in the final JSON.
 
   forced_final: |-
     The allowed tool rounds are exhausted. Do not request more tools. Synthesize the evidence already returned, identify any evidence you could not retrieve, and return the required JSON object now. Do not fill gaps with assumptions.
