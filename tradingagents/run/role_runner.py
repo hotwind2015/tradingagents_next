@@ -6,6 +6,7 @@ import inspect
 import threading
 from typing import Any
 
+from tradingagents.logging import mark_error_logged
 from tradingagents.models.recipe import RoleSpec
 from tradingagents.roles.base import RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
@@ -116,6 +117,7 @@ class RoleRunner:
                     error=exc,
                 )
             )
+            mark_error_logged(exc)
             raise
 
         prompt_text = self.renderer.render(role.template, prompt_ctx)

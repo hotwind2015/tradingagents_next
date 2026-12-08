@@ -12,6 +12,18 @@ COLORS = {
 }
 RESET = '\033[0m'
 GRAY = '\033[90m'
+_LOGGED_ATTR = '_tradingagents_error_logged'
+
+
+def mark_error_logged(exc: BaseException) -> BaseException:
+    """Mark an exception that has already been written to the run log."""
+    setattr(exc, _LOGGED_ATTR, True)
+    return exc
+
+
+def is_error_logged(exc: BaseException) -> bool:
+    """Return True when the exception was already reported through logging."""
+    return bool(getattr(exc, _LOGGED_ATTR, False))
 
 
 class ColorFormatter(logging.Formatter):

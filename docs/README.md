@@ -52,6 +52,50 @@
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验
 - Research Manager 最小多空辩论（Bull/Bear 独立生成 + Judge 综合，transcript 落盘）
+- 报告审核质量闸门：PM 审核 + 结构化补丁 + 字面替换 + 最终确定性校验
+- 报告审核兼容摘要 `outputs/report_review.json` 与不可变审核历史 `report/attempts/<NNN>/`
+
+## 报告审核质量闸门
+
+最终报告不会直接采用 Reporter 草稿，而是经过 PM 审核和确定性校验后才允许发布：
+
+```text
+Reporter 草稿
+  -> PM 审核（问题清单、章节补丁、字面替换）
+  -> 平台按范围应用补丁与替换
+  -> 确定性校验（引用、章节、禁用词、披露项）
+  -> 高风险问题是否真正解决
+  -> 通过则落盘，否则保留审计记录并失败
+```
+
+字面替换用于精确修正错误数字、证据 ID 或名称，支持 `section / context / report` 三种范围，并可要求 `expected_occurrences`：
+
+- `section`：只替换指定章节，适合定位明确的局部错误
+- `context`：要求前后文同时匹配，避免同一字面量被误替换
+- `report`：全文替换，必须声明预期出现次数，防止漏改或误改
+
+平台会验证替换次数、替换后是否残留旧值，以及高风险审核问题是否被补丁或替换覆盖。即使最终校验失败，也会保留审核记录。
+
+审核问题会区分影响范围：
+
+- `text_only`：单纯抄错、引用 ID 或名称错误，不影响分析结论，允许确定性替换
+- `analysis`：错误数据可能改变或已经影响分析结论、风险评估或情景设定，第一阶段会直接失败并提示用户决定是否重新分析，不自动重跑
+
+每次审核尝试都保存在 `report/attempts/<NNN>/`：
+
+```text
+report/
+  attempts/
+    001/
+      draft.md
+      review.json
+      final.md        # 通过时存在
+    002/
+      ...
+  review_history.json
+```
+
+`outputs/report_review.json` 仅作为兼容入口，保存最新审核摘要和 `history_path`；不可变历史在 `report/attempts/` 中，因此后续重新生成报告不会覆盖之前的审核痕迹。
 
 ## 编排亮点：生产/消费契约驱动
 

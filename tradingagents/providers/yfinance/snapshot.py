@@ -17,6 +17,7 @@ from dateutil.relativedelta import relativedelta
 from stockstats import wrap
 
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
+from tradingagents.logging import mark_error_logged
 from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
@@ -296,6 +297,7 @@ class YFinanceSnapshotProvider:
             
         except Exception as e:
             logger.error(f"Failed to build verified snapshot for {symbol}: {e}")
+            mark_error_logged(e)
             raise
         
         return results

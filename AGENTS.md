@@ -431,9 +431,13 @@ evidence_types:
 - Reporter spec 解析（`team.report_generator` / PM 内联 `args.reporters`）、Reporter 调度、草稿引用（`report_validation.cited_evidence_ids`）与 PM 引用收集都在 PM 内完成；Orchestrator 不解析 Reporter spec，只把 PM finalize 输出的 `citations` 写入 manifest。
 - 若 Team 未配置 Reporter，可兼容 PM `args.reporters` / `args.reporter` 中的单个内联配置；多份内联配置必须转换为独立的 Team role 配置，避免共用角色缓存和产物路径。
 - Reporter 只生成草稿并做确定性校验，不执行内部 LLM 修订；PM 审核结果先持久化，再进入 finalize。resume 命中 PM 缓存时仍应运行或复用 Analyst 和 Reporter 输出，使报告失败后可以只恢复未完成步骤。
-- PM 审核使用 `templates/review/pm_review_spec.yaml`（YAML + Jinja2），通过有界只读证据工具检查客观性、引用、多空平衡、数据限制、角色覆盖、交易语言是否标注为情景参考以及结构完整性；输出 `verdict`、`issues`、`analytical_bias`、`confidence`、`section_patches`、`data_gaps`、`review_summary`。审核最多一次无工具格式修复。
-- `forbidden_terms` 只拦截高风险表述（如保证收益、稳赚不赔、内幕消息）；买卖方向、止损/目标价、仓位示例等参考性语言允许出现，但必须配合免责声明。`BUY/SELL/HOLD` 不再作为硬禁用词。finalize 会从当前审核模板刷新这些确定性规则，避免 resume 复用旧缓存时沿用过期词表。
-- PM 只输出章节补丁，不重写全文；`finalize_report()` 用代码应用补丁，并调用 `tradingagents/report/validation.py` 重新校验引用、必需章节、禁止交易建议词和必需披露项。校验失败时写入 `outputs/report_review.json` 并显式抛错，不得把草稿当作最终报告。
+- PM 审核使用 `templates/review/pm_review_spec.yaml`（YAML + Jinja2），通过有界只读证据工具检查客观性、引用、多空平衡、数据限制、角色覆盖、交易语言是否标注为情景参考以及结构完整性；输出 `verdict`、`issues`、`analytical_bias`、`confidence`、`section_patches`、`literal_replacements`、`data_gaps`、`review_summary`。审核最多一次无工具格式修复。
+- `literal_replacements` 用于精确修正错误数字、证据 ID 或名称，每条包含 `scope`（`section` / `context` / `report`）、`old`、`new`、可选 `expected_occurrences`、`fixes_issues`、`evidence_ids`。`section` 只替换目标章节，`context` 需前后文匹配，`report` 必须声明预期出现次数；平台按顺序应用并验证匹配数、替换数、作用域内是否残留旧值，以及 `occurrence=all` 时全文是否仍有旧值。替换失败或残留不得静默放行。`evidence_ids` 只接受 `ev-*`；`df-*` 等 data-feedback ID 会被过滤并记录 warning，不得因此中止审核。`cited_evidence` 同理，但未知 `ev-*` 仍须显式失败。
+- PM issue 必须区分 `impact`：`text_only` 表示单纯抄错、引用 ID 或名称错误，不影响任何分析结论；`analysis` 表示错误数据可能改变或已经影响分析师结论、研究结论、价格结构、风险评估或情景设定。`impact=analysis` 的问题第一阶段只失败并提示，由用户决定是否重新分析，不自动重跑。
+- `_issue_addressed()` 同时接受章节补丁和已应用的字面替换：章节匹配优先按章节号（如 `4.1`），再按标题文本；替换可通过 `fixes_issues` 或问题描述中的 `old` 文本关联。高风险问题未被覆盖时，`finalize_report()` 必须失败。
+- 报告审核历史必须保留在 `runs/<run_id>/report/attempts/<NNN>/`（至少 `draft.md` 和 `review.json`，通过时再包含 `final.md`/`final.html`），并在 `report/review_history.json` 维护 attempt 索引和最终报告指针。首次启用 attempt 布局时，旧的 `outputs/report_review.json` 必须迁移到 `report/attempts/000_legacy/`，不得直接覆盖。`outputs/report_review.json` 仅作为兼容入口，写入最新 attempt 摘要、`attempt_path` 和 `history_path`，不得覆盖或替代不可变的 attempt 历史。
+- `outputs/report_review.json` 兼容摘要至少包含 `schema_version`、`review_id`、`attempt`、run/ticker/preset、审核角色与模型档位、草稿路径/`sha256`、审核内容、章节补丁与字面替换的应用明细、校验前后状态、最终报告路径与 `sha256`。校验失败时也必须写入，便于复盘。
+- PM 只输出章节补丁和字面替换，不重写全文；`finalize_report()` 用代码应用补丁与替换，并调用 `tradingagents/report/validation.py` 重新校验引用、必需章节、禁止交易建议词和必需披露项。校验失败时写入 attempt 历史、`outputs/report_review.json`、记录 `run.log` 错误并显式抛错，不得把草稿当作最终报告。
 - Reporter preset 的 `report_spec.yaml` 是该 preset 的配置入口，集中定义 Jinja2 system/user/forced-final 提示词、有界工具轮次及可选的 `required_sections`；未配置固定章节时由模型根据资料组织结构，提示词仍应要求覆盖适用的分析维度并明确披露缺失数据。先用 Jinja2 渲染，再交给 LangChain `ChatPromptTemplate`，不得在 Python 中维护平行的提示词正文。
 - 最终报告以“分析倾向：偏积极/中性/偏谨慎”为主。如报告包含买卖方向、价格区间、止损/目标价或仓位示例，必须明确标注为情景参考，并在报告开头或结尾保留免责声明（仅供参考、不构成投资建议、风险自担）。禁止保证收益、稳赚不赔、必涨必跌、零风险或内幕消息等表述。
 - Reporter 详细执行日志由 `roles.report_generator.args.verbose` 控制，默认 `false`；启用后记录模型请求、工具调用和耗时。警告与错误不受此开关影响，始终写入 run 日志；不要用全局 LangChain debug 或 `print()` 输出运行诊断。
@@ -449,6 +453,7 @@ evidence_types:
 - 若 Analyst 的最终结构化输出无法解析，最多执行一次 YAML/Jinja 配置的无工具格式修复；仍不符合合同必须显式失败，不得用空字段或默认结论伪装成功。
 - Analyst 的 YAML/Jinja 模板应同时作为 RoleRunner 校验和持久化的 `role.template`，`analyze()` 使用同一份渲染配置生成实际消息；不得在 Python 中维护另一套提示正文。配置至少拆分 system/user，并对工具轮次等运行边界进行校验。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
+- 已经通过 logging 写入 `run.log` 后继续抛出的异常，应在抛出前调用 `tradingagents.logging.mark_error_logged()` 标记；`run` 子命令只对未标记异常补充终端错误输出，避免同一个错误在终端重复打印。
 - `RoleRunner` 通过 `llm_service.resolve(tier)` 提供 `model_config`，通过 `llm_service.client(tier)` / `llm_service.chat_model(tier)` 注入 `llm_client` 和 `langchain_llm`；不得再保留自建客户端或全局共享 deep 模型的旁路。
 - PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。
 - 缓存仍按同一 `run_id` 和 `role_id` 复用，不做配置差异检查或自动失效；Reporter 输出独立于 PM 决策保存，便于 resume 时只重试未完成步骤。

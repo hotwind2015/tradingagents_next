@@ -14,7 +14,7 @@ from tradingagents.config.validation import validate_config
 from tradingagents.evidence.store import EvidenceStore
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.llm.service import LLMService
-from tradingagents.logging import setup_logging
+from tradingagents.logging import mark_error_logged, setup_logging
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
 from tradingagents.models.evidence import Citation, EvidenceManifest
 from tradingagents.models.recipe import Recipe
@@ -234,7 +234,7 @@ class Orchestrator:
                 "run.recipe_validation_failed", errors=val_res.errors
             )
             logger.error(error_message)
-            raise ValueError(error_message)
+            raise mark_error_logged(ValueError(error_message))
         # 3. 数据层：加载已有 manifest，并补齐缺失的证据类型。
         if store.manifest_path.exists():
             logger.info(i18n.t("run.evidence_manifest_loaded"))
@@ -275,6 +275,7 @@ class Orchestrator:
                 except DataFetchError as e:
                     logger.error(i18n.t("run.data_fetch_aborted", error=e))
                     logger.error(i18n.t("run.analysis_aborted"))
+                    mark_error_logged(e)
                     raise
 
         # 传递 raw_dir 给 EvidenceView 以支持 get_raw()

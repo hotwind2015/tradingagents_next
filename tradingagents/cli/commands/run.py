@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from tradingagents.config.settings import get_env_settings
+from tradingagents.logging.setup import is_error_logged
 from tradingagents.run.orchestrator import Orchestrator
 from tradingagents.utils import I18n
 from tradingagents.utils.debug import is_debug
@@ -72,6 +73,6 @@ def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
         if is_debug():
             import traceback
             traceback.print_exc()
-        else:
+        elif not is_error_logged(e):
             print(f"\n{i18n.t('cli.error', error=e)}", file=sys.stderr)
         return 1

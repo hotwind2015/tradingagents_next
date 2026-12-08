@@ -18,6 +18,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 
+from tradingagents.logging import mark_error_logged
+
 from tradingagents.evidence.context import create_evidence_tools
 from tradingagents.evidence.data_feedback import report_data_feedback
 from tradingagents.report.llm_generator import LLMReportGenerator, ReportSpec
@@ -435,8 +437,10 @@ class LangGraphReportGenerator:
                         additional.get("refusal"),
                         metadata,
                     )
-                    raise RuntimeError(
-                        "LLM returned an empty report after tool rounds were exhausted"
+                    raise mark_error_logged(
+                        RuntimeError(
+                            "LLM returned an empty report after tool rounds were exhausted"
+                        )
                     )
                 return {
                     "messages": [response],

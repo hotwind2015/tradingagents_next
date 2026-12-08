@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -20,11 +21,22 @@ from tradingagents.evidence.data_feedback import (
     aggregate_data_feedback,
     write_data_feedback,
 )
+from tradingagents.logging.setup import mark_error_logged
 from tradingagents.report.citations import collect_citation_records
-from tradingagents.report.output import save_report_files, write_review_metadata
+from tradingagents.report.output import (
+    next_review_attempt,
+    preserve_legacy_review,
+    save_report_files,
+    update_review_history,
+    write_review_attempt,
+    write_review_metadata,
+)
 from tradingagents.report.validation import (
     ReportValidationError,
-    apply_section_patches,
+    apply_literal_replacements,
+    apply_section_patches_detailed,
+    normalize_literal_replacements,
+    sections_overlap,
     validate_report,
 )
 from tradingagents.models.recipe import AnalystOrchestrationConfig, RoleSpec
@@ -42,9 +54,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _VERDICTS = {"approved", "needs_revision"}
+_REVIEW_SCHEMA_VERSION = 2
 _BIASES = {"positive", "neutral", "cautious"}
 _CONFIDENCE_LEVELS = {"low", "medium", "high"}
 _SEVERITIES = {"high", "medium", "low"}
+_IMPACTS = {"text_only", "analysis"}
 _CATEGORIES = {
     "trading_advice",
     "citation",
@@ -286,11 +300,8 @@ class ProjectManager(RoleBase):
             review = self.parse_review_output(repaired)
 
         valid_ids = set(ctx.evidence.evidence_ids)
-        invalid = sorted(set(review.cited_evidence) - valid_ids)
-        if invalid:
-            raise ValueError(
-                "PM review cited unknown evidence IDs: " + ", ".join(invalid)
-            )
+        self._filter_cited_evidence(review, valid_ids)
+        self._filter_literal_replacement_evidence(review, valid_ids)
 
         review.fields["forbidden_terms"] = spec.get("forbidden_terms", {})
         review.fields["disclosure_groups"] = spec.get("disclosure_groups", [])
@@ -333,10 +344,23 @@ class ProjectManager(RoleBase):
             problem = item.get("problem")
             if not isinstance(problem, str) or not problem.strip():
                 raise ValueError("PM review issue is missing a problem description")
+            impact = item.get("impact")
+            if impact is None:
+                impact = (
+                    "analysis"
+                    if severity == "high" and category in {"evidence", "consistency"}
+                    else "text_only"
+                )
+            if impact not in _IMPACTS:
+                raise ValueError("PM review issue impact must be text_only or analysis")
             issues.append(
                 {
+                    "issue_id": str(
+                        item.get("issue_id") or f"i-{len(issues) + 1:04d}"
+                    ),
                     "severity": severity,
                     "category": category,
+                    "impact": impact,
                     "location": str(item.get("location", "")),
                     "problem": problem.strip(),
                     "required_fix": str(item.get("required_fix", "")).strip(),
@@ -365,6 +389,10 @@ class ProjectManager(RoleBase):
                 }
             )
 
+        literal_replacements = normalize_literal_replacements(
+            data.get("literal_replacements", [])
+        )
+
         if verdict == "needs_revision" and not issues:
             raise ValueError("PM review needs_revision requires at least one issue")
         if verdict == "approved" and any(
@@ -387,10 +415,12 @@ class ProjectManager(RoleBase):
             stance=analytical_bias,
             fields={
                 "verdict": verdict,
+                "review_schema_version": _REVIEW_SCHEMA_VERSION,
                 "issues": issues,
                 "analytical_bias": analytical_bias,
                 "confidence": confidence,
                 "section_patches": patches,
+                "literal_replacements": literal_replacements,
                 "data_gaps": data_gaps,
                 "review_summary": review_summary.strip(),
             },
@@ -401,6 +431,67 @@ class ProjectManager(RoleBase):
     def parse_output(self, raw_response: str) -> RoleOutput:
         """兼容 AnalystRole 协议；PM 的实际输出是审核结果。"""
         return self.parse_review_output(raw_response)
+
+    def _filter_cited_evidence(
+        self,
+        review: RoleOutput,
+        valid_ids: set[str],
+    ) -> list[str]:
+        """Ignore data-feedback IDs in cited_evidence, but reject unknown ev-*."""
+        invalid = sorted(set(review.cited_evidence) - valid_ids)
+        if not invalid:
+            return []
+        non_evidence = [item for item in invalid if not item.startswith("ev-")]
+        unknown_evidence = [item for item in invalid if item.startswith("ev-")]
+        if non_evidence:
+            warning = (
+                "Ignored non-evidence IDs in PM review cited_evidence: "
+                + ", ".join(non_evidence)
+            )
+            logger.warning(warning)
+            review.fields.setdefault("review_warnings", []).append(warning)
+            review.cited_evidence[:] = [
+                item for item in review.cited_evidence if item not in non_evidence
+            ]
+        if unknown_evidence:
+            raise ValueError(
+                "PM review cited unknown evidence IDs: "
+                + ", ".join(unknown_evidence)
+            )
+        return non_evidence
+
+    def _filter_literal_replacement_evidence(
+        self,
+        review: RoleOutput,
+        valid_ids: set[str],
+    ) -> list[str]:
+        """Drop non-evidence IDs from literal replacements instead of failing.
+
+        PM reviews sometimes put data-feedback IDs such as ``df-0013`` into
+        ``evidence_ids`` when correcting a feedback reference. Those IDs are
+        not evidence records, so they are kept as audit warnings only.
+        """
+        replacement_evidence = {
+            evidence_id
+            for replacement in review.fields.get("literal_replacements", [])
+            for evidence_id in replacement.get("evidence_ids", [])
+        }
+        invalid = sorted(replacement_evidence - valid_ids)
+        if not invalid:
+            return []
+        warning = (
+            "Ignored non-evidence IDs in literal_replacements.evidence_ids: "
+            + ", ".join(invalid)
+        )
+        logger.warning(warning)
+        review.fields.setdefault("literal_replacement_warnings", []).append(warning)
+        for replacement in review.fields.get("literal_replacements", []):
+            replacement["evidence_ids"] = [
+                evidence_id
+                for evidence_id in replacement.get("evidence_ids", [])
+                if evidence_id in valid_ids
+            ]
+        return invalid
 
     def _load_review_rules(
         self,
@@ -463,8 +554,21 @@ class ProjectManager(RoleBase):
         draft_report: str,
         review: RoleOutput,
     ) -> RoleOutput:
-        """应用 PM 补丁、重新校验并写入最终报告。"""
+        """应用 PM 补丁、重新校验并写入最终报告与审核审计记录。"""
         draft_output = self._find_reporter_output(ctx)
+        preserve_legacy_review(ctx.run_dir)
+        attempt = next_review_attempt(ctx.run_dir)
+        review_id = f"rr-{attempt:04d}"
+        if attempt > 1:
+            logger.warning(
+                "Starting report review attempt %s; previous attempts remain "
+                "under report/attempts.",
+                attempt,
+            )
+        attempt_path = (
+            Path(ctx.run_dir) / "report" / "attempts" / f"{attempt:03d}" / "review.json"
+        )
+        history_path = Path(ctx.run_dir) / "report" / "review_history.json"
         required_sections = draft_output.fields.get("required_sections", [])
         current_rules = self._load_review_rules(ctx, draft_report)
         if current_rules is None:
@@ -474,10 +578,24 @@ class ProjectManager(RoleBase):
             forbidden_terms, disclosure_groups = current_rules
         review.fields["forbidden_terms"] = forbidden_terms
         review.fields["disclosure_groups"] = disclosure_groups
-        patches = review.fields.get("section_patches", [])
-        issues = review.fields.get("issues", [])
+        patches = review.fields.get("section_patches", []) or []
+        replacements = review.fields.get("literal_replacements", []) or []
+        issues = review.fields.get("issues", []) or []
 
-        final_report = apply_section_patches(draft_report, patches)
+        validation_before = validate_report(
+            draft_report,
+            required_sections=required_sections,
+            evidence_ids=ctx.evidence.evidence_ids,
+            forbidden_terms=forbidden_terms,
+            disclosure_groups=disclosure_groups,
+        )
+        report_after_patches, patch_results = apply_section_patches_detailed(
+            draft_report, patches
+        )
+        final_report, replacement_results = apply_literal_replacements(
+            report_after_patches, replacements
+        )
+
         errors = validate_report(
             final_report,
             required_sections=required_sections,
@@ -485,40 +603,141 @@ class ProjectManager(RoleBase):
             forbidden_terms=forbidden_terms,
             disclosure_groups=disclosure_groups,
         )
+        errors.extend(self._literal_replacement_errors(replacement_results))
 
         unresolved_high = [
             issue
             for issue in issues
             if issue.get("severity") == "high"
-            and not self._issue_covered_by_patch(issue, patches)
+            and not self._issue_addressed(issue, patches, replacement_results)
         ]
         if unresolved_high:
             errors.append(
                 "unresolved high-severity review issues: "
                 + "; ".join(issue["problem"] for issue in unresolved_high)
             )
+        analysis_issues = [
+            issue for issue in issues if issue.get("impact") == "analysis"
+        ]
+        if analysis_issues:
+            details = "; ".join(
+                f"[{issue.get('location') or 'report'}] {issue['problem']}"
+                + (
+                    f" -> required fix: {issue['required_fix']}"
+                    if issue.get("required_fix")
+                    else ""
+                )
+                for issue in analysis_issues
+            )
+            errors.append(
+                "analysis-impacting review issues require user-initiated "
+                "re-analysis: " + details
+            )
+        errors = self._dedupe(errors)
 
         preset = draft_output.fields.get("preset", "us-simple")
-        metadata = {
+        audit = {
+            "schema_version": "2",
+            "review_id": review_id,
+            "attempt": attempt,
+            "run_id": getattr(ctx, "run_id", None),
+            "ticker": getattr(ctx, "ticker", None),
+            "lang": getattr(ctx, "lang", None),
+            "preset": preset,
+            "reviewed_at": datetime.now().isoformat(timespec="seconds"),
+            "attempt_path": str(attempt_path),
+            "history_path": str(history_path),
+            "draft_snapshot": str(attempt_path.with_name("draft.md")),
+            "reviewer": {
+                "role_id": self.role_id,
+                "model_tier": getattr(ctx, "model_tier", "unknown"),
+            },
+            "draft": {
+                "path": draft_output.fields.get("draft_path", ""),
+                "sha256": self._text_digest(draft_report),
+                "chars": len(draft_report),
+            },
+            "review": {
+                "review_schema_version": review.fields.get(
+                    "review_schema_version", _REVIEW_SCHEMA_VERSION
+                ),
+                "verdict": review.fields.get("verdict"),
+                "analytical_bias": review.fields.get("analytical_bias"),
+                "confidence": review.fields.get("confidence"),
+                "issues": issues,
+                "section_patches": patches,
+                "literal_replacements": replacements,
+                "data_gaps": review.fields.get("data_gaps", []),
+                "review_summary": review.narrative,
+            },
+            "application": {
+                "section_patches": patch_results,
+                "literal_replacements": replacement_results,
+            },
+            "validation": {
+                "before": validation_before,
+                "after": errors,
+                "status": "failed" if errors else "passed",
+            },
+            "warnings": [
+                f"literal replacement {result['id']} left "
+                f"{result['remaining_outside_scope']} occurrence(s) of "
+                f"{result['old']!r} outside its scope"
+                for result in replacement_results
+                if result.get("status") == "applied"
+                and result.get("occurrence") == "all"
+                and int(result.get("remaining_outside_scope") or 0) > 0
+            ]
+            + list(review.fields.get("literal_replacement_warnings", []))
+            + list(review.fields.get("review_warnings", [])),
+            "final": {
+                "path": "",
+                "sha256": "",
+                "chars": 0,
+                "generated_files": [],
+            },
+            # Backward-compatible summary fields.
             "verdict": review.fields.get("verdict"),
             "analytical_bias": review.fields.get("analytical_bias"),
             "confidence": review.fields.get("confidence"),
             "issues": issues,
             "section_patches_applied": len(patches),
+            "literal_replacements_applied": sum(
+                1
+                for result in replacement_results
+                if result.get("status") == "applied"
+            ),
             "data_gaps": review.fields.get("data_gaps", []),
             "review_summary": review.narrative,
             "cited_evidence": review.cited_evidence,
             "validation_errors": errors,
             "required_sections": required_sections,
             "generated_files": [],
+            "status": "failed" if errors else "passed",
         }
 
         if errors:
-            metadata["status"] = "failed"
-            metadata["review_path"] = write_review_metadata(
-                ctx.run_dir, metadata
+            audit["status"] = "failed"
+            attempt_files = write_review_attempt(
+                ctx.run_dir,
+                attempt,
+                audit,
+                draft_report,
             )
-            raise ReportValidationError(errors)
+            audit["attempt_final_paths"] = attempt_files["final_paths"]
+            history = update_review_history(
+                ctx.run_dir,
+                self._review_history_entry(audit),
+            )
+            audit["last_passed_final"] = history.get("final")
+            audit["review_path"] = write_review_metadata(ctx.run_dir, audit)
+            logger.error(
+                get_i18n().t(
+                    "run.report_validation_failed",
+                    errors="; ".join(errors),
+                )
+            )
+            raise mark_error_logged(ReportValidationError(errors))
 
         generated_files = save_report_files(
             run_dir=ctx.run_dir,
@@ -537,10 +756,38 @@ class ProjectManager(RoleBase):
             logger,
             get_i18n(),
         )
-        metadata["citations"] = citations
-        metadata["status"] = "passed"
-        metadata["generated_files"] = generated_files
-        metadata["review_path"] = write_review_metadata(ctx.run_dir, metadata)
+        audit["citations"] = citations
+        audit["generated_files"] = generated_files
+        audit["final"] = {
+            "path": generated_files[0],
+            "sha256": self._text_digest(final_report),
+            "chars": len(final_report),
+            "generated_files": generated_files,
+        }
+        audit["status"] = "passed"
+        attempt_files = write_review_attempt(
+            ctx.run_dir,
+            attempt,
+            audit,
+            draft_report,
+            final_report,
+            generated_files,
+        )
+        audit["attempt_final_paths"] = attempt_files["final_paths"]
+        history = update_review_history(
+            ctx.run_dir,
+            self._review_history_entry(audit),
+            final={
+                "path": generated_files[0],
+                "sha256": audit["final"]["sha256"],
+                "review_id": review_id,
+                "attempt": attempt,
+                "generated_files": generated_files,
+                "attempt_final_paths": attempt_files["final_paths"],
+            },
+        )
+        audit["last_passed_final"] = history.get("final")
+        audit["review_path"] = write_review_metadata(ctx.run_dir, audit)
 
         return RoleOutput(
             role_id=self.role_id,
@@ -554,10 +801,113 @@ class ProjectManager(RoleBase):
                 "review_summary": review.narrative,
                 "generated_files": generated_files,
                 "citations": citations,
-                "report_metadata": metadata,
+                "report_metadata": audit,
             },
             narrative=review.narrative,
             cited_evidence=review.cited_evidence,
+        )
+
+    def record_review_failure(
+        self,
+        ctx: "AnalystContext",
+        draft_output: RoleOutput,
+        draft_report: str,
+        error: Exception,
+    ) -> None:
+        """Persist and log a PM review failure that happened before finalize."""
+        attempt = next_review_attempt(ctx.run_dir)
+        review_id = f"rr-{attempt:04d}"
+        attempt_path = (
+            Path(ctx.run_dir) / "report" / "attempts" / f"{attempt:03d}" / "review.json"
+        )
+        history_path = Path(ctx.run_dir) / "report" / "review_history.json"
+        preset = draft_output.fields.get("preset", "us-simple")
+        message = str(error)
+        audit = {
+            "schema_version": "2",
+            "review_id": review_id,
+            "attempt": attempt,
+            "run_id": getattr(ctx, "run_id", None),
+            "ticker": getattr(ctx, "ticker", None),
+            "lang": getattr(ctx, "lang", None),
+            "preset": preset,
+            "reviewed_at": datetime.now().isoformat(timespec="seconds"),
+            "attempt_path": str(attempt_path),
+            "history_path": str(history_path),
+            "draft_snapshot": str(attempt_path.with_name("draft.md")),
+            "reviewer": {
+                "role_id": self.role_id,
+                "model_tier": getattr(ctx, "model_tier", "unknown"),
+            },
+            "draft": {
+                "path": draft_output.fields.get("draft_path", ""),
+                "sha256": self._text_digest(draft_report),
+                "chars": len(draft_report),
+            },
+            "failure_stage": "pm_review",
+            "error": message,
+            "review": {
+                "review_schema_version": _REVIEW_SCHEMA_VERSION,
+                "verdict": None,
+                "analytical_bias": None,
+                "confidence": None,
+                "issues": [],
+                "section_patches": [],
+                "literal_replacements": [],
+                "data_gaps": [],
+                "review_summary": "",
+            },
+            "application": {
+                "section_patches": [],
+                "literal_replacements": [],
+            },
+            "validation": {
+                "before": [],
+                "after": [message],
+                "status": "failed",
+            },
+            "warnings": [],
+            "final": {
+                "path": "",
+                "sha256": "",
+                "chars": 0,
+                "generated_files": [],
+            },
+            "verdict": None,
+            "analytical_bias": None,
+            "confidence": None,
+            "issues": [],
+            "section_patches_applied": 0,
+            "literal_replacements_applied": 0,
+            "data_gaps": [],
+            "review_summary": "",
+            "cited_evidence": [],
+            "validation_errors": [message],
+            "required_sections": draft_output.fields.get("required_sections", []),
+            "generated_files": [],
+            "status": "failed",
+        }
+        try:
+            attempt_files = write_review_attempt(
+                ctx.run_dir,
+                attempt,
+                audit,
+                draft_report,
+            )
+            audit["attempt_final_paths"] = attempt_files["final_paths"]
+            history = update_review_history(
+                ctx.run_dir,
+                self._review_history_entry(audit),
+            )
+            audit["last_passed_final"] = history.get("final")
+            audit["review_path"] = write_review_metadata(ctx.run_dir, audit)
+        except Exception:
+            logger.exception(
+                "Failed to persist PM review failure audit for attempt %s",
+                attempt,
+            )
+        logger.error(
+            get_i18n().t("run.report_review_failed", error=message)
         )
 
     def run_team(
@@ -566,6 +916,8 @@ class ProjectManager(RoleBase):
         cached_decision: RoleOutput | None = None,
     ) -> RoleOutput:
         """运行 analysts -> reporters(draft) -> pm_review -> finalize。"""
+        if getattr(ctx, "run_dir", None) is not None:
+            preserve_legacy_review(ctx.run_dir)
         mode, max_parallel, respect_dependencies = self._execution_config()
         analyst_specs = self._ordered_analyst_specs(
             ctx.recipe,
@@ -609,7 +961,11 @@ class ProjectManager(RoleBase):
             )
 
         cached_review = cached_decision
-        if cached_review is not None and cached_review.fields.get("verdict") not in _VERDICTS:
+        if cached_review is not None and (
+            cached_review.fields.get("verdict") not in _VERDICTS
+            or cached_review.fields.get("review_schema_version")
+            != _REVIEW_SCHEMA_VERSION
+        ):
             cached_review = None
 
         workflow = StateGraph(ProjectManagerWorkflowState)
@@ -707,13 +1063,20 @@ class ProjectManager(RoleBase):
                         raise RuntimeError(
                             "Reporter produced no draft report for PM review"
                         )
-                    review = self.review_report(
-                        ctx,
-                        draft,
-                        self._validation_errors_for_review(
-                            ctx, draft_output, draft
-                        ),
-                    )
+                    try:
+                        review = self.review_report(
+                            ctx,
+                            draft,
+                            self._validation_errors_for_review(
+                                ctx, draft_output, draft
+                            ),
+                        )
+                    except Exception as exc:
+                        self.record_review_failure(
+                            ctx, draft_output, draft, exc
+                        )
+                        mark_error_logged(exc)
+                        raise
                     persist_output = ctx.shared_state.get(
                         "role_output_persister"
                     )
@@ -1044,6 +1407,7 @@ class ProjectManager(RoleBase):
                     error=exc,
                 )
             )
+            mark_error_logged(exc)
             raise
         logger.info(
             i18n.t(
@@ -1125,6 +1489,7 @@ class ProjectManager(RoleBase):
                     error=exc,
                 )
             )
+            mark_error_logged(exc)
             raise
         logger.info(
             i18n.t(
@@ -1188,18 +1553,95 @@ class ProjectManager(RoleBase):
         return json.loads(json.dumps(items, ensure_ascii=False, default=str))
 
     @staticmethod
-    def _issue_covered_by_patch(
+    def _issue_addressed(
         issue: dict[str, Any],
         patches: list[dict[str, Any]],
+        replacement_results: list[dict[str, Any]],
     ) -> bool:
-        location = str(issue.get("location", "")).casefold()
-        if not location or location in {"全文", "whole report", "global"}:
-            return bool(patches)
+        """Return True when a patch or applied replacement targets the issue."""
+        location = str(issue.get("location", "")).strip()
+        applied_replacements = [
+            result
+            for result in replacement_results
+            if result.get("status") == "applied"
+        ]
+        if not location or location.casefold() in {"全文", "whole report", "global"}:
+            return bool(patches) or bool(applied_replacements)
+
         for patch in patches:
-            section = str(patch.get("section", "")).casefold()
-            if section and (section in location or location in section):
+            section = str(patch.get("section", ""))
+            if section and sections_overlap(section, location):
+                return True
+
+        issue_id = str(issue.get("issue_id", ""))
+        issue_text = " ".join(
+            str(issue.get(key, ""))
+            for key in ("location", "problem", "required_fix")
+        ).casefold()
+        for result in applied_replacements:
+            if issue_id and issue_id in (result.get("fixes_issues") or []):
+                return True
+            old = str(result.get("old", "")).casefold()
+            if old and old in issue_text:
                 return True
         return False
+
+    @staticmethod
+    def _review_history_entry(audit: dict[str, Any]) -> dict[str, Any]:
+        issues = audit.get("issues") or []
+        return {
+            "attempt": audit.get("attempt"),
+            "review_id": audit.get("review_id"),
+            "status": audit.get("status"),
+            "verdict": audit.get("verdict"),
+            "draft_sha256": (audit.get("draft") or {}).get("sha256"),
+            "final_sha256": (audit.get("final") or {}).get("sha256"),
+            "review_path": audit.get("attempt_path"),
+            "draft_path": audit.get("draft_snapshot"),
+            "generated_files": audit.get("generated_files", []),
+            "validation_status": (audit.get("validation") or {}).get("status"),
+            "issue_count": len(issues),
+            "high_issue_count": sum(
+                1 for issue in issues if issue.get("severity") == "high"
+            ),
+            "analysis_impact_count": sum(
+                1 for issue in issues if issue.get("impact") == "analysis"
+            ),
+        }
+
+    @staticmethod
+    def _literal_replacement_errors(
+        replacement_results: list[dict[str, Any]],
+    ) -> list[str]:
+        errors: list[str] = []
+        for result in replacement_results:
+            if result.get("status") != "applied":
+                errors.append(
+                    f"literal replacement {result.get('id')} failed: "
+                    f"{result.get('error') or 'unknown error'}"
+                )
+                continue
+            leftovers = int(result.get("remaining_outside_scope") or 0)
+            if result.get("occurrence") == "all" and leftovers > 0:
+                errors.append(
+                    f"literal replacement {result.get('id')} left {leftovers} "
+                    f"occurrence(s) of {result.get('old')!r} outside its scope"
+                )
+        return errors
+
+    @staticmethod
+    def _dedupe(errors: list[str]) -> list[str]:
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for error in errors:
+            if error not in seen:
+                seen.add(error)
+                ordered.append(error)
+        return ordered
+
+    @staticmethod
+    def _text_digest(text: str) -> str:
+        return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
     @staticmethod
     def _get_display_name(role_id: str) -> str:

@@ -142,6 +142,8 @@ run:
   multiple_inline_reporters_unsupported: "PM inline configuration supports one Reporter; define multiple Reporter roles under team.report_generator."
   inline_reporter_config_invalid: "PM inline Reporter configuration must be a mapping."
   recipe_validation_failed: "Recipe validation failed after merging: {errors}"
+  report_review_failed: "PM review failed: {error}"
+  report_validation_failed: "Final report validation failed: {errors}"
   data_fetch_aborted: "Evidence retrieval failed; analysis was aborted: {error}"
   analysis_aborted: "Check the network or data provider, then retry with --resume."
   evidence_manifest_loaded: "Found an existing evidence manifest; loading it from disk."

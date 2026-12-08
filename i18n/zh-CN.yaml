@@ -142,6 +142,8 @@ run:
   multiple_inline_reporters_unsupported: "PM 内联配置当前只支持一个 Reporter；多个 Reporter 请在 team.report_generator 中分别配置角色。"
   inline_reporter_config_invalid: "PM 内联 Reporter 配置必须是映射对象。"
   recipe_validation_failed: "合并后的配方校验失败：{errors}"
+  report_review_failed: "PM 审核失败：{error}"
+  report_validation_failed: "报告最终校验失败：{errors}"
   data_fetch_aborted: "证据数据获取失败，分析已中止：{error}"
   analysis_aborted: "请检查网络或数据源后，使用 --resume 重新尝试。"
   evidence_manifest_loaded: "发现已有证据清单，正在从磁盘加载。"

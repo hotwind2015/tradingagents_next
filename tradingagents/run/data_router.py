@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from tradingagents.evidence.store import EvidenceStore
+from tradingagents.logging import mark_error_logged
 from tradingagents.models.evidence import EvidenceItem, EvidenceMetadata, ProcessingLevel
 from tradingagents.providers.base import DataRequest
 from tradingagents.run.plugin_manager import PluginManager
@@ -102,7 +103,7 @@ class DataRouter:
         # 如果循环结束还没 return，说明全挂了。直接抛异常！
         error_message = i18n.t("errors.data_fetch_failed", evidence_type=ev_type)
         logger.error(error_message)
-        raise DataFetchError(error_message)
+        raise mark_error_logged(DataFetchError(error_message))
 
     def _assess_quality(self, payload: dict[str, Any], ev_type: str) -> dict[str, float]:
         """简单的质量评估，返回 0-1 评分"""
