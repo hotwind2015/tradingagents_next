@@ -11,6 +11,8 @@ from typing import Any
 from tradingagents.cli.commands.run import parse_set_args
 from tradingagents.roles.project_manager import ProjectManager
 from tradingagents.run.orchestrator import load_config
+from tradingagents.run.plugin_manager import PluginManager
+from tradingagents.run.role_contracts import fill_role_contracts
 from tradingagents.utils import I18n
 
 
@@ -28,6 +30,12 @@ def add_plan_subparser(
         description=i18n.t(n("help")),
     )
     parser.add_argument("--config", type=Path, help=i18n.t(n("config_help")))
+    parser.add_argument(
+        "--plugin-dir",
+        action="append",
+        default=[],
+        help=i18n.t("cli.plugin_dir_help"),
+    )
     parser.add_argument(
         "--set",
         action="append",
@@ -52,6 +60,11 @@ def run_plan_command(args: argparse.Namespace, i18n: I18n) -> int:
     try:
         overrides = parse_set_args(args.set, i18n)
         config = load_config(args.config, overrides)
+        plugin_manager = PluginManager()
+        plugin_manager.discover_all(
+            [Path(directory) for directory in (args.plugin_dir or [])]
+        )
+        fill_role_contracts(config, plugin_manager)
     except Exception as exc:
         print(i18n.t(n("load_failed"), error=exc), file=sys.stderr)
         return 1

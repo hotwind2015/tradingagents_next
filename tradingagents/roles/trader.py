@@ -53,6 +53,7 @@ class Trader(LangChainAnalystMixin, RoleBase):
 
     role_id = "trader"
     consumes = {
+        "research_conclusion",
         "market_outlook",
         "market_raw_kline",
         "market_indicators",

@@ -70,13 +70,23 @@ roles:
         mode: upstream_transitive
         max_reads: 10
         lineage_depth: 1
+      debate:
+        max_rounds: 1
+        max_tool_rounds_per_turn: 1
+        max_output_repairs: 1
+        max_citations_per_turn: 24
+        max_key_points: 10
+        max_evidence_per_claim: 3
+        bull_model_tier: quick
+        bear_model_tier: quick
+        judge_model_tier: deep
 
   # === Price Structure Layer ===
   # role_id remains trader for compatibility; semantics are price structure.
   trader:
     role_id: "trader"
     display_name_key: "report.analyst_views.trader"
-    consumes: ["market_outlook", "market_raw_kline", "market_indicators", "market_verified_snapshot"]
+    consumes: ["research_conclusion", "market_outlook", "market_raw_kline", "market_indicators", "market_verified_snapshot"]
     produces: ["price_structure_analysis"]
     template: "analysts/price_structure_spec.yaml"
     model_tier: "deep"

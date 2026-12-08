@@ -5,15 +5,15 @@
 
 ## 当前阶段
 
-**分析能力演进**
+**阶段二：Research Manager 多空辩论**
 
 推进顺序：
 
-1. PM 分析编排配置（`sequential / parallel / auto`）
-2. Research Manager 多空多轮辩论
+1. Research Manager 多空辩论：完成 2 轮 rebuttal，保留 3 轮配置能力
+2. Risk Manager 风险辩论：aggressive / conservative / neutral 独立调用 + judge
 3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
 
-当前优先级：阶段一，先把 PM 编排做稳，保持 `sequential` 完全兼容，再引入 `auto` 分层并行。
+当前优先级：先完成 Research Manager 多轮辩论并验证，再把同一套辩论与引用约束复用到 Risk Manager；两者都坚持客观分析，不输出交易建议。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
 
 ## 推荐阅读顺序
 
@@ -51,6 +51,7 @@
 - PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验
+- Research Manager 最小多空辩论（Bull/Bear 独立生成 + Judge 综合，transcript 落盘）
 
 ## 编排亮点：生产/消费契约驱动
 

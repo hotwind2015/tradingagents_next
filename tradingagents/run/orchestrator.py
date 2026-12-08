@@ -27,6 +27,7 @@ from tradingagents.prompt.renderer import PromptRenderer
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
+from tradingagents.run.role_contracts import fill_role_contracts
 from tradingagents.run.role_runner import RoleRunner
 from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
@@ -195,6 +196,8 @@ class Orchestrator:
         else:
             logger.info(i18n.t("run.no_custom_plugins"))
             plugin_manager.discover_all([]) # 内部只加载官方内置
+
+        fill_role_contracts(self.recipe, plugin_manager)
 
         # 统一按 quick/deep 解析并初始化 LLM。Key 从环境变量/.env 读取，
         # 端点与运行参数来自配置文件。

@@ -1,8 +1,8 @@
 # 分析能力演进路线图
 
 > 状态：草案  
-> 更新日期：2026-12-06  
-> 当前阶段：阶段一（PM 分析编排配置）  
+> 更新日期：2026-12-07  
+> 当前阶段：阶段二（Research Manager 多空辩论）  
 > 适用范围：PM 编排、Research Manager 多空辩论、专业分析师扩展
 
 ## 0. 新会话入口
@@ -152,17 +152,27 @@ bull_opening -> bear_opening -> judge_synthesis
 
 再扩展到多轮 rebuttal。
 
+当前实现状态：已完成最小闭环（`max_rounds=1`），Bull/Bear/Judge 使用同一个 `research_manager_spec.yaml` 中的 `debate` 配置，完整 transcript 写入 `outputs/research_debate.json`；下一阶段加入 `bull_rebuttal` / `bear_rebuttal`，默认 2 轮，允许配置到 3 轮。
+
 ### 4.3 配置草案
 
 ```yaml
 roles:
   research_manager:
     args:
-      debate_rounds: 2
-      max_tool_rounds_per_round: 1
-      debate_style: bull_bear_judge
-      judge_model_tier: deep
+      debate:
+        max_rounds: 2
+        max_tool_rounds_per_turn: 1
+        max_output_repairs: 1
+        max_citations_per_turn: 24
+        max_key_points: 10
+        max_evidence_per_claim: 3
+        bull_model_tier: quick
+        bear_model_tier: quick
+        judge_model_tier: deep
 ```
+
+提示词仍放在 `templates/analysts/research_manager_spec.yaml` 的 `debate.bull` / `debate.bear` / `debate.judge` 段；`args.debate` 覆盖运行时轮数、工具轮次和模型档位。
 
 ### 4.4 输出合同
 
@@ -181,14 +191,36 @@ roles:
 
 这样 PM、Risk Manager 和 Reporter 不需要改接口。
 
+Bull/Bear 的中间输出使用 `key_points: [{claim, evidence_ids}]`，平台汇总生成 `cited_evidence`；Judge 的 `key_evidence_summary` 同样使用 `claim + evidence_ids`，最终引用从该摘要派生，避免把上游全部引用复制进最终结论。
+
 ### 4.5 验收标准
 
 - 多空观点分别由独立调用生成
 - 每轮都能读取上游分析师输出和本地证据
-- 轮数可配置，默认不超过 2 轮
+- 轮数可配置，默认 2 轮，允许配置到 3 轮
 - 输出结构不变，PM 审核可直接使用
 - 工具轮次、延迟和 token 成本有明确上限
 - 辩论失败或输出无法解析时显式失败，不静默降级
+
+### 4.6 Risk Manager 风险辩论
+
+Risk Manager 采用与 Research Manager 相同的内部辩论模式：
+
+```text
+aggressive_risk -> conservative_risk -> neutral_risk -> risk_judge
+```
+
+原则：
+
+- 三方独立调用，不作为 Team 顶层角色
+- 围绕 `research_conclusion`、`price_structure_analysis` 和四份基础分析讨论风险、情景和失效条件
+- 不围绕买卖计划辩论，不输出买卖方向、目标价、止损、仓位或交易指令
+- 继续使用 `evidence_access: upstream_transitive` 和有界只读核验
+- Bull/Bear 使用的 `key_points: [{claim, evidence_ids}]` 和引用上限同样适用于风险辩论
+- transcript 写入 `outputs/risk_debate.json`
+- 默认 `max_rounds: 1`，支持配置到 2-3；以后如需要交易建议，以官方插件形式扩展，不进入主流程
+
+输出合同保持现有风险字段不变。
 
 ## 5. 阶段三：专业分析师扩展
 
