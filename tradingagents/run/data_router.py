@@ -8,6 +8,10 @@ from tradingagents.evidence.store import EvidenceStore
 from tradingagents.logging import mark_error_logged
 from tradingagents.models.evidence import EvidenceItem, EvidenceMetadata, ProcessingLevel
 from tradingagents.providers.base import DataRequest
+from tradingagents.providers.canonical import (
+    canonical_schema_errors,
+    canonicalize_payload,
+)
 from tradingagents.run.plugin_manager import PluginManager
 from tradingagents.utils import get_i18n
 
@@ -55,6 +59,43 @@ class DataRouter:
                             )
 
                     for raw_ev in raw_evs:
+                        canonical_params = {
+                            **dict(raw_ev.params),
+                            "ticker": ticker,
+                            "as_of_date": req.as_of.isoformat(),
+                        }
+                        try:
+                            payload = canonicalize_payload(
+                                raw_ev.evidence_type,
+                                raw_ev.provider,
+                                raw_ev.method,
+                                raw_ev.raw_payload,
+                                canonical_params,
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                i18n.t(
+                                    "run.canonical_payload_failed",
+                                    provider_id=raw_ev.provider,
+                                    evidence_type=raw_ev.evidence_type,
+                                    error=exc,
+                                )
+                            )
+                            payload = raw_ev.raw_payload
+
+                        schema_errors = canonical_schema_errors(
+                            raw_ev.evidence_type, payload
+                        )
+                        if schema_errors:
+                            logger.warning(
+                                i18n.t(
+                                    "run.canonical_schema_warning",
+                                    provider_id=raw_ev.provider,
+                                    evidence_type=raw_ev.evidence_type,
+                                    errors="; ".join(schema_errors),
+                                )
+                            )
+
                         # 组装元数据
                         metadata = EvidenceMetadata(
                             source_provider=raw_ev.provider,
@@ -62,7 +103,7 @@ class DataRouter:
                             fetched_at=datetime.now(timezone.utc),
                             processing_level=processing_level,
                             processing_chain=["fetch"],
-                            quality_scores=self._assess_quality(raw_ev.raw_payload, ev_type),
+                            quality_scores=self._assess_quality(payload, ev_type),
                         )
                         
                         # 基因链：根据当前 manifest 中的同类型证据构建 lineage
@@ -80,7 +121,7 @@ class DataRouter:
                             metadata=metadata,
                             lineage=lineage,
                         )
-                        self.store.append(item, raw_ev.raw_payload)
+                        self.store.append(item, payload)
                         logger.info(
                             i18n.t(
                                 "run.fetched_evidence",

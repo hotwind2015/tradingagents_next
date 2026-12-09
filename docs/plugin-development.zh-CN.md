@@ -308,4 +308,139 @@ tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
 
 ### 9.4 Provider 开发最佳实践
 
-实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**，并保留 provider 自身的数据结构。Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段，不能假设所有来源的载荷结构相同。
+实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**。报告关键类型必须归一化到本节约定的 canonical schema；不能把 `Close` / `close` / `c`、CSV / list、`N/A` 字符串等差异直接留给模型处理。
+
+`DataRouter` 在落盘前调用 `tradingagents/providers/canonical.py`：
+
+- 能识别的源结构会被转换成 canonical payload；
+- 无法转换时回退到原始 payload，并记录 `run.canonical_payload_failed`；
+- 不符合 canonical schema 时记录 `run.canonical_schema_warning`，提前暴露 provider 问题。
+
+Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段。
+
+### 9.5 Canonical Payload 合同
+
+以下类型必须满足 canonical schema。字段名统一使用小写 `snake_case`；数值字段必须是 JSON number 或 `null`，不能是 `"N/A"`、`"1.2B"`、带货币符号的字符串；时间序列按日期升序排列。
+
+> `canonical.py` 中的字段映射只用于兼容现有预置 provider 的已知源结构，不是可扩展的字段 alias 注册表。新增 provider 应直接输出 canonical payload；不要把更多 provider 变体堆进映射表。
+
+#### `market_raw_kline`
+
+```json
+{
+  "schema_version": "1",
+  "source": "sina",
+  "records": 243,
+  "date_range": {"start": "2025-12-08", "end": "2026-12-08"},
+  "columns": ["date", "open", "high", "low", "close", "volume", "amount"],
+  "data": [
+    {"date": "2026-12-08", "open": 3.6, "high": 3.82, "low": 3.57, "close": 3.8, "volume": 21883926.0, "amount": 81335012.0}
+  ]
+}
+```
+
+- 只允许一个 canonical `data` 列表，不再同时保存 `csv` 或 `sample`。
+- `date` 使用 `YYYY-MM-DD`；数值字段统一为 number 或 null。
+- 必须保存请求窗口内的完整数据，不能只保存 `head(N)` 预览。
+
+#### `market_indicators`
+
+```json
+{
+  "schema_version": "1",
+  "indicator": "rsi",
+  "config": {"func": "rsi", "window": 14, "col": "close"},
+  "description": "RSI...",
+  "as_of_date": "2026-12-08",
+  "look_back_days": 365,
+  "values": {"2026-12-08": 51.195, "2026-12-07": null}
+}
+```
+
+- `values` 必须是日期到 number/null 的映射。
+- 非交易日或缺失值使用 `null`，不要写 `"N/A: Not a trading day"` 等字符串。
+
+#### `market_verified_snapshot`
+
+```json
+{
+  "schema_version": "1",
+  "symbol": "300737",
+  "latest_date": "2026-12-08",
+  "as_of_date": "2026-12-08",
+  "price": 3.8,
+  "open": 3.6,
+  "high": 3.82,
+  "low": 3.57,
+  "close": 3.8,
+  "prev_close": 3.61,
+  "pct_change": 5.263,
+  "volume": 21883926.0,
+  "amount": 81335012.0,
+  "indicators": {"rsi": 51.195},
+  "recent_closes": {"2026-12-08": 3.8}
+}
+```
+
+- 快照字段必须平铺；不能只放在 `snapshot` 文本块里。
+- `snapshot` 文本不再作为 canonical 字段保存。
+
+#### `news_raw` / `global_news_raw`
+
+```json
+{
+  "schema_version": "1",
+  "symbol": "300737",
+  "articles": [
+    {
+      "title": "...",
+      "summary": "...",
+      "published_at": "2026-10-30T09:57:59",
+      "url": "https://...",
+      "source": "..."
+    }
+  ]
+}
+```
+
+- 文章字段统一为 `title`、`summary`、`published_at`、`url`、`source`。
+- 不接受 `pub_time`、`pub_date`、`link`、`publisher`、`content` 等 provider 变体作为最终字段。
+
+#### `macro_raw`
+
+```json
+{
+  "schema_version": "1",
+  "indicator": "cpi",
+  "name": "CPI",
+  "as_of_date": "2026-12-08",
+  "latest_data_date": "2026-10",
+  "look_back_days": 365,
+  "data": [{"date": "2026-10", "value": 100.7}],
+  "report": "optional provider narrative"
+}
+```
+
+- `data` 按日期升序排列；FRED 等文本型 provider 也必须补充结构化 `data`。
+- `report` 只能作为补充叙述，不能替代 `data`。
+
+#### 常见 `source_path` 示例
+
+```text
+market_raw_kline        -> data.242.close
+market_indicators       -> values.2026-12-08
+market_verified_snapshot -> price
+news_raw                -> articles.0.summary
+macro_raw               -> data.0.value
+```
+
+#### Provider-specific 类型
+
+`financials_raw`、`fundamentals_raw`、`insider_raw`、`sentiment_social_*` 暂不做跨 provider 语义归一化。它们仍必须：
+
+- 使用 JSON-serializable dict；
+- 在 provider schema 中明确字段含义、单位和 provider/method 限定；
+- `financials_raw` 保持 `statement_type`、`freq`、`csv` 三个 envelope 字段，CSV 行项目名称可以保留 provider 原始标签；
+- 不允许把 provider 字段差异伪装成 canonical 字段。
+
+新增或修改 provider 时，至少添加 canonical payload 测试和 `DataRouter` 落盘测试。不能只验证 provider 能返回数据，还要验证下游看到的结构符合本节合同。

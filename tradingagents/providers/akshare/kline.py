@@ -285,9 +285,10 @@ class AKShareKlineProvider:
         col_map = col_maps.get(source, {})
         df = df.rename(columns={k: v for k, v in col_map.items() if k in df.columns})
 
-        # Ensure date column is standardized
+        # Ensure date column is standardized and rows are chronological
         if "date" in df.columns:
             df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+            df = df.sort_values("date").reset_index(drop=True)
 
         # Ensure numeric columns
         numeric_cols = ["open", "high", "low", "close", "volume", "amount"]
@@ -318,7 +319,7 @@ class AKShareKlineProvider:
         )
 
     def _df_to_raw_payload(self, df: pd.DataFrame, source: str) -> dict:
-        """Convert DataFrame to raw payload for storage."""
+        """Convert the full requested window to raw payload without truncation."""
         return {
             "source": source,
             "records": len(df),
@@ -327,7 +328,7 @@ class AKShareKlineProvider:
                 "end": df["date"].iloc[-1] if "date" in df.columns and not df.empty else None,
             },
             "columns": list(df.columns),
-            "sample": df.head(5).to_dict(orient="records") if not df.empty else [],
+            "data": df.to_dict(orient="records") if not df.empty else [],
         }
 
     # -------------------------------------------------------------------------

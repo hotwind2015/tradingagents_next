@@ -411,6 +411,10 @@ def _coverage(
     sources = [payload, params]
     start_date = _first_value(sources, "start_date", "from_date")
     end_date = _first_value(sources, "end_date", "to_date")
+    date_range = payload.get("date_range")
+    if isinstance(date_range, dict):
+        start_date = start_date or date_range.get("start")
+        end_date = end_date or date_range.get("end")
     records = _first_value(sources, "records", "record_count")
     frequency = _first_value(sources, "interval", "period", "frequency")
 

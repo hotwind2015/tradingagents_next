@@ -192,10 +192,14 @@ class AKShareIndicatorsProvider:
             )
             results = kline_provider.fetch(kline_req)
             if results:
-                # Get the raw payload from the first result
+                # Use the full requested window. Older payloads only stored a
+                # five-row "sample", so keep reading it as a legacy fallback.
                 raw_payload = results[0].raw_payload
-                if "sample" in raw_payload:
-                    return pd.DataFrame(raw_payload["sample"])
+                rows = raw_payload.get("data")
+                if rows is None:
+                    rows = raw_payload.get("sample")
+                if rows:
+                    return pd.DataFrame(rows)
         except Exception as e:
             logger.warning(f"Failed to fetch kline data for indicators: {e}")
 

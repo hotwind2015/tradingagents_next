@@ -1,6 +1,16 @@
 evidence_types:
   macro_raw:
-    description: Macroeconomic observations and indicators from configured providers.
+    description: >-
+      Canonical macroeconomic observations. Providers emit one `data` list of
+      period/value records sorted ascending by date; numeric fields are JSON
+      numbers or null. A provider may also include `report` text for narration.
+    fields:
+      data: Canonical period/value records sorted ascending by date.
+      latest_data_date: Latest period label in the canonical data.
+      indicator: Macro indicator identifier.
+      as_of_date: Requested analysis date.
+      look_back_days: Requested look-back window.
+      report: Optional provider narrative report.
 
   macro_raw_fred:
     description: Macroeconomic observations specifically sourced from FRED.

@@ -477,32 +477,41 @@ class EvidenceToolContext:
         unmatched = requested - matched_top_level
         if unmatched:
             nested: dict[str, Any] = {}
+            selected_latest = False
             for key, value in payload.items():
                 if key == "csv":
                     continue
                 if isinstance(value, list) and value and all(
                     isinstance(item, dict) for item in value[:5]
                 ):
-                    item_keys = {
-                        item_key.casefold()
+                    key_map = {
+                        item_key.casefold(): item_key
                         for item in value[:5]
                         for item_key in item
                     }
-                    matched = sorted(unmatched & item_keys)
-                    if matched:
-                        nested[key] = [
-                            {field: item.get(field) for field in matched}
-                            for item in value[:limit]
-                        ]
+                    matched = sorted(unmatched & set(key_map))
+                    if not matched:
+                        continue
+                    if _is_time_series_records(value):
+                        rows = value[-limit:]
+                        selected_latest = True
+                    else:
+                        rows = value[:limit]
+                    nested[key] = [
+                        _select_record_fields(item, matched) for item in rows
+                    ]
                 elif isinstance(value, dict):
-                    value_keys = {item_key.casefold() for item_key in value}
-                    matched = sorted(unmatched & value_keys)
+                    value_map = {item_key.casefold(): item_key for item_key in value}
+                    matched = sorted(unmatched & set(value_map))
                     if matched:
                         nested[key] = {
-                            field: value.get(field) for field in matched
+                            value_map[field]: value.get(value_map[field])
+                            for field in matched
                         }
             if nested:
                 result["nested_fields"] = nested
+                if selected_latest:
+                    result["nested_row_selection"] = "latest"
             if not result or set(result) == {"nested_fields"}:
                 result["available_fields"] = list(payload.keys())
         return result
@@ -1118,6 +1127,29 @@ def _optional_string(value: Any) -> str | None:
     if value is None:
         return None
     return str(value)
+
+
+_TIME_SERIES_KEYS = {"date", "datetime", "time", "timestamp", "日期", "时间"}
+
+
+def _is_time_series_records(rows: list[dict[str, Any]]) -> bool:
+    if not rows:
+        return False
+    return any(
+        str(key).strip().casefold() in _TIME_SERIES_KEYS for key in rows[0]
+    )
+
+
+def _select_record_fields(
+    item: dict[str, Any],
+    fields: list[str],
+) -> dict[str, Any]:
+    key_map = {str(key).casefold(): key for key in item}
+    return {
+        field: item.get(key_map[field])
+        for field in fields
+        if field in key_map
+    }
 
 
 def _parse_csv(

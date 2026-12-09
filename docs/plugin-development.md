@@ -449,4 +449,118 @@ Inspect the actual provider schema or raw file before referencing fields. Use br
 
 ### 11.4 Provider Best Practice
 
-When implementing a new `DataProvider`, ensure `RawEvidence.raw_payload` is a **JSON-serializable dict**. Preserve the provider's payload structure. Describe provider-specific fields in that provider's schema; use `config/evidence_types/` only for semantics that are valid across roles and providers. The Evidence index/schema tools should reflect the fields actually present rather than assuming a uniform payload.
+When implementing a new `DataProvider`, ensure `RawEvidence.raw_payload` is a **JSON-serializable dict**. Report-critical evidence types must use the canonical schemas below rather than passing provider-specific variations (`Close` / `close` / `c`, CSV / list, `"N/A"` strings) through to the model.
+
+`DataRouter` calls `tradingagents/providers/canonical.py` before persisting evidence. Recognized source shapes are normalized; unrecognized payloads fall back to the original payload with `run.canonical_payload_failed`, and schema violations are logged as `run.canonical_schema_warning`.
+
+### 11.5 Canonical Payload Contract
+
+Canonical fields use lowercase `snake_case`. Numeric fields must be JSON numbers or `null`, never formatted strings such as `"N/A"` or `"1.2B"`. Time series are sorted ascending by date.
+
+> The field mappings in `canonical.py` only support the known source shapes of existing preset providers. They are not an extensible field-alias registry. New providers should emit canonical payloads directly instead of adding more provider variants to the mapping table.
+
+#### `market_raw_kline`
+
+One canonical `data` list; no `csv` or `sample` previews.
+
+```json
+{
+  "schema_version": "1",
+  "source": "sina",
+  "records": 243,
+  "date_range": {"start": "2025-12-08", "end": "2026-12-08"},
+  "columns": ["date", "open", "high", "low", "close", "volume", "amount"],
+  "data": [
+    {"date": "2026-12-08", "open": 3.6, "high": 3.82, "low": 3.57, "close": 3.8, "volume": 21883926.0, "amount": 81335012.0}
+  ]
+}
+```
+
+Store the full requested window. Do not persist `head(N)` previews.
+
+#### `market_indicators`
+
+```json
+{
+  "schema_version": "1",
+  "indicator": "rsi",
+  "config": {"func": "rsi", "window": 14, "col": "close"},
+  "as_of_date": "2026-12-08",
+  "look_back_days": 365,
+  "values": {"2026-12-08": 51.195, "2026-12-07": null}
+}
+```
+
+#### `market_verified_snapshot`
+
+Flat numeric fields; the `snapshot` text block is not a canonical field.
+
+```json
+{
+  "schema_version": "1",
+  "symbol": "300737",
+  "latest_date": "2026-12-08",
+  "as_of_date": "2026-12-08",
+  "price": 3.8,
+  "open": 3.6,
+  "high": 3.82,
+  "low": 3.57,
+  "close": 3.8,
+  "prev_close": 3.61,
+  "pct_change": 5.263,
+  "volume": 21883926.0,
+  "indicators": {"rsi": 51.195},
+  "recent_closes": {"2026-12-08": 3.8}
+}
+```
+
+#### `news_raw` / `global_news_raw`
+
+```json
+{
+  "schema_version": "1",
+  "symbol": "300737",
+  "articles": [
+    {
+      "title": "...",
+      "summary": "...",
+      "published_at": "2026-10-30T09:57:59",
+      "url": "https://...",
+      "source": "..."
+    }
+  ]
+}
+```
+
+#### `macro_raw`
+
+```json
+{
+  "schema_version": "1",
+  "indicator": "cpi",
+  "name": "CPI",
+  "as_of_date": "2026-12-08",
+  "latest_data_date": "2026-10",
+  "look_back_days": 365,
+  "data": [{"date": "2026-10", "value": 100.7}],
+  "report": "optional provider narrative"
+}
+```
+
+`data` is sorted ascending. Text-only providers such as FRED must also provide structured `data`; `report` is supplementary.
+
+#### Common `source_path` examples
+
+```text
+market_raw_kline         -> data.242.close
+market_indicators        -> values.2026-12-08
+market_verified_snapshot -> price
+news_raw                 -> articles.0.summary
+macro_raw                -> data.0.value
+```
+
+#### Provider-specific types
+
+`financials_raw`, `fundamentals_raw`, `insider_raw`, and `sentiment_social_*` are not semantically normalized across providers yet. They must still be JSON-serializable dicts, document their fields and units in the provider schema, and keep the `financials_raw` envelope (`statement_type`, `freq`, `csv`). Statement line-item names may remain provider-native. Do not present provider-specific fields as canonical fields.
+
+Every provider change must include canonical payload tests and a `DataRouter` persistence test.

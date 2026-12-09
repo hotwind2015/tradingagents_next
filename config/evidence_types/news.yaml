@@ -4,10 +4,11 @@ evidence_types:
     aliases:
       - evidence_type: news_raw
     fields:
-      title: News headline when supplied.
+      title: News headline.
       summary: Provider-supplied article summary when available.
       published_at: Publication time when supplied.
-      publisher: Publisher or source attribution when supplied.
+      url: Article URL when supplied.
+      source: Publisher or source attribution when supplied.
       ticker: Related ticker when supplied.
       event_type: Provider-reported event category when supplied.
       sentiment: Provider-reported sentiment when supplied.
@@ -19,7 +20,8 @@ evidence_types:
     aliases:
       - evidence_type: global_news_raw
     fields:
-      title: News headline when supplied.
+      title: News headline.
       summary: Provider-supplied article summary when available.
       published_at: Publication time when supplied.
-      publisher: Publisher or source attribution when supplied.
+      url: Article URL when supplied.
+      source: Publisher or source attribution when supplied.
