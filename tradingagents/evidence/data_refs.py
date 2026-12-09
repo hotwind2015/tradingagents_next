@@ -40,6 +40,10 @@ _UNIT_MULTIPLIERS = {
     "usd billion": 1e9,
     "billion usd": 1e9,
     "usd bn": 1e9,
+    "billion cny": 1e9,
+    "cny billion": 1e9,
+    "billion rmb": 1e9,
+    "rmb billion": 1e9,
     "千元": 1e3,
     "万元": 1e4,
     "万": 1e4,
@@ -113,6 +117,13 @@ _UNITLESS_UNITS = {
     "笔",
     "subreddits",
     "subreddit",
+    "articles",
+    "article",
+    "posts",
+    "post",
+    "messages",
+    "message",
+    "records",
 }
 _UNITLESS_KEYS = {_unit_key(key) for key in _UNITLESS_UNITS}
 
