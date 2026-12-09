@@ -236,6 +236,48 @@ len(failed_subreddits) = 2
 
 补完后状态为 `partial`，带 warning，但不再阻断下游。
 
+## 5.1 示例 C：前 N 大股东集中度不能直接加百分比
+
+`ref-027` 这类派生值要特别注意：前 5 大股东集中度不能用 `hold_ratio` 百分比直接相加，尤其不能因为某个股东的 `hold_shares` 缺失就跳过它、再补进第 6/7 名股东。
+
+正确方法：
+
+1. 所有股东必须来自同一个 `截止日期`，不要混用不同报告期；
+2. 汇总所选股东的 `hold_shares`；
+3. 除以总股本，再乘 100。
+
+如果证据里没有直接的总股本，可以从同时有 `hold_shares` 和 `hold_ratio` 的股东行反推：
+
+```text
+total_shares = hold_shares / (hold_ratio / 100)
+```
+
+例如 `ev-0006` 的 2026-09-30 数据中，某股东持股 374,456,779、比例 19.52%，可反推总股本约 1,918,323,663。再用前 5 名股东的持股数合计除以总股本，得到约 44.40%。
+
+如果某个股东的 `hold_shares` 缺失，应：
+
+- 用 `hold_ratio × total_shares` 推算其持股数，并在 `formula`/`inputs` 中说明；或
+- 明确标记集中度不可计算，不要把第 6 名股东补进前 5 名。
+
+错误写法：
+
+```json
+{
+  "formula": "19.52 + 8.01 + 6.57 + 3.35 + 2.76"
+}
+```
+
+正确写法示例：
+
+```json
+{
+  "formula": "(hold_shares_1 + hold_shares_2 + hold_shares_3 + hold_shares_4 + hold_shares_5) / total_shares * 100",
+  "inputs": ["ref-holder-1", "ref-holder-2", "ref-holder-3", "ref-holder-4", "ref-holder-5", "ref-total-shares"]
+}
+```
+
+预置规则 `holder_concentration_method` 会拦截“只加 `hold_ratio` 百分比”的公式；`data_refs` 仍然负责检查数值、quote 和 `source_path`。
+
 ## 6. failure_kind 速查
 
 | failure_kind | 含义 | 常见处理 |
@@ -249,6 +291,8 @@ len(failed_subreddits) = 2
 | `source_path_mismatch` | source_path 指向的值不一致 | 检查 raw 路径与字段 |
 | `basis_mismatch` | 字段口径与 metric/basis 不一致 | 换字段或改 basis |
 | `unknown_evidence` | evidence ID 不存在 | 检查 manifest |
+
+> `ratio`、`times`、`multiple`、`dimensionless` 现在按无量纲单位处理。quote 以 `Derived:` 开头但没有 `formula` 时，会判为 `derived_unverified`，应补 `formula` 和 `inputs`，而不是只改 `unit`。
 
 ## 7. 是规则、模型还是数据问题
 

@@ -15,14 +15,22 @@ prompts:
     - Financial statements are encoded as CSV. Use get_evidence_fields with fields ["csv"] to retrieve all columns, or specific column names for selected line items. Do not spend one call per filing.
     - Distinguish between income statement (fundamentals_raw_income), balance sheet (fundamentals_raw_balance), cash flow (fundamentals_raw_cashflow), ratios (fundamentals_raw_ratios), and insider data (fundamentals_raw_insider).
     - Pay attention to reporting frequency (quarterly/annual) and as-of dates; stale filings should be flagged.
+    - Currency and scale conversion: 1亿元 = 0.1 billion RMB = 100 million RMB. If the source says X亿元 and you report in billion RMB, use X/10, not X. If unsure, keep the source unit (亿元) and the original number.
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
 
     Structured data references:
     - Output data_refs for every material numeric fact you use. Each item must contain ref_id, metric, value (number), unit, period, basis, evidence_ids (ev-* only), and quote or source_path.
     - Use basis consolidated for 净利润, attributable for 归母净利润, and state the period explicitly (for example 2026Q3). Do not relabel one basis as another.
     - Every number in narrative must appear in data_refs. Do not convert units, annualize, or compute TTM unless the conversion is explicit in the ref with formula and inputs.
-    - For derived metrics, set formula and inputs (ref_ids) instead of pretending the number is a raw evidence value.
+    - For derived metrics, set formula and inputs (ref_ids) instead of pretending the number is a raw evidence value. If a quote starts with "Derived:", the calculation must also be placed in formula with inputs; do not leave formula empty.
     - Do not create data_refs for missing datasets, provider errors, availability flags, or empty-list counts. Put those in narrative/data_suggestions. If a count is genuinely material, derive it with formula and inputs.
+
+    Ownership concentration:
+    - When reporting top-N shareholder concentration, use holders from the same 截止日期 (report date). Do not mix rows from different dates.
+    - Compute concentration from share counts: sum hold_shares for the selected holders, then divide by total share capital. Do not sum hold_ratio percentages directly.
+    - If total share capital is not a direct field, derive it from a holder row that reports both hold_shares and hold_ratio: total_shares = hold_shares / (hold_ratio / 100), and state the derivation in formula/inputs.
+    - If a selected holder's hold_shares is missing, derive it from hold_ratio × total_shares or mark the concentration unavailable; do not silently omit the holder.
+    - A data_ref formula that only adds hold_ratio percentages is invalid for aggregate ownership concentration.
 
     Assess the fundamental health and valuation:
     - Profitability: margins, returns (ROE, ROIC), earnings quality

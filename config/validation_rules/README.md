@@ -78,6 +78,7 @@ Python 规则必须定义 `RULE_ID` 和 `check(ctx)`。
 | `data_refs` | 内置规则，校验 data_refs 数值、quote、source_path、口径 |
 | `news_fund_flow_scale` | 检测资金流出/流入数值的 10x 缩放错误 |
 | `profit_attribution` | 检测把合并净利润标成归母净利润 |
+| `holder_concentration_method` | 检测前 N 大股东集中度用持股比例直接相加、而不是按持股数合计除以总股本 |
 | `period_label` | 检查 TTM 标签和季度数据不一致 |
 | `report_numeric_scale` | 报告阶段检查资金流/融资余额的 10x 缩放错误 |
 

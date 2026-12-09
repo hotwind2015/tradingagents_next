@@ -111,6 +111,13 @@ _UNITLESS_UNITS = {
     "pct",
     "倍",
     "x",
+    "ratio",
+    "ratios",
+    "times",
+    "multiple",
+    "multiples",
+    "dimensionless",
+    "无量纲",
     "index",
     "price",
     "点",
@@ -451,8 +458,21 @@ def _quote_has_calculation(ref: Mapping[str, Any]) -> bool:
     return "=" in quote and len(list(_iter_numbers(quote))) >= 3
 
 
+_DERIVED_METRIC_PATTERN = re.compile(
+    r"(?:"
+    r"\b(?:ratio|rate|margin|turnover|coverage|percent|pct)\b"
+    r"|debt[-\s]?to"
+    r"|to[-\s]?(?:assets|equity|liabilities)"
+    r"|per[-\s]?share"
+    r"|%"
+    r")",
+    re.I,
+)
+
+
 def _looks_derived(ref: Mapping[str, Any]) -> bool:
     metric = str(ref.get("metric") or "").casefold()
+    quote = str(ref.get("quote") or "").casefold()
     if any(
         marker in metric
         for marker in (
@@ -463,6 +483,14 @@ def _looks_derived(ref: Mapping[str, Any]) -> bool:
             "合计",
             "汇总",
         )
+    ):
+        return True
+    if _DERIVED_METRIC_PATTERN.search(metric):
+        return True
+    # 模型常把计算过程写在 quote 里（例如 "Derived: A / B"），但漏填 formula。
+    if any(
+        marker in quote
+        for marker in ("derived", "derived:", "计算", "公式", "推算", "推导")
     ):
         return True
     return _quote_has_calculation(ref)

@@ -19,6 +19,7 @@ prompts:
     Structured data references:
     - Output data_refs for every material numeric fact you use. Each item must contain ref_id, metric, value (number), unit, period, basis, evidence_ids (ev-* only), and quote or source_path.
     - For dated news or fund-flow figures, set period to the exact date and basis to sector or company as appropriate. Preserve the source's scale: do not turn 14.76 亿元 into 147.6 or 250.
+    - Currency and scale conversion: 1亿元 = 0.1 billion RMB = 100 million RMB. If the source says X亿元 and you report in billion RMB, use X/10, not X. Examples: 0.5亿元 = 0.05 billion RMB; 1亿元 = 0.1 billion RMB; 14.38亿元 = 1.438 billion RMB; 59.21亿元 = 5.921 billion RMB. If unsure, keep the source unit (亿元) and the original number in both data_refs and narrative.
     - Every number in narrative must appear in data_refs. Do not aggregate several dated flows into a monthly total unless the aggregation is explicit in the ref with formula and inputs.
     - For derived metrics, set formula and inputs (ref_ids) instead of pretending the number is a raw evidence value.
 
