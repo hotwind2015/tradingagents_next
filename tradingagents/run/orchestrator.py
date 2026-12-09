@@ -11,7 +11,7 @@ from tradingagents.config.loader import flatten
 from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
 from tradingagents.config.validation import validate_config
-from tradingagents.evidence.store import EvidenceStore
+from tradingagents.evidence.store import EvidenceStore, read_manifest_ticker
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.llm.service import LLMService
 from tradingagents.logging import mark_error_logged, setup_logging
@@ -98,17 +98,18 @@ def _required_provider_evidence_types(recipe: Recipe) -> set[str]:
 class Orchestrator:
     def __init__(
         self,
-        ticker: str,
+        ticker: str | None,
         cli_overrides: dict,
         config_path: Path | None = None,
         template_dir: Path = Path("templates"),
         resume_run_id: str | None = None,
         cli_plugin_dirs: list[str] | None = None,
     ):
-        self.ticker = ticker
+        self.ticker = (ticker or "").strip()
         self.cli_overrides = cli_overrides
         self.config_path = config_path
         self.template_dir = template_dir
+        self.resume_run_id = resume_run_id
         self.cli_plugin_dirs = cli_plugin_dirs or []
 
         env = get_env_settings()
@@ -117,6 +118,38 @@ class Orchestrator:
         else:
             self.run_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_") + str(uuid.uuid4())[:6]
         self.run_dir = env.runs_dir / self.run_id
+
+    def _manifest_ticker(self) -> str:
+        """Return the ticker recorded in an existing run, if available."""
+        return read_manifest_ticker(self.run_dir)
+
+    def _resolve_ticker(self, i18n) -> str:
+        """Resolve the ticker, forbidding silent changes on resume."""
+        if not self.resume_run_id:
+            if not self.ticker:
+                raise ValueError(i18n.t("run.ticker_required"))
+            return self.ticker
+
+        if not self.run_dir.exists():
+            raise ValueError(
+                i18n.t("run.resume_run_missing", run_id=self.run_id)
+            )
+
+        recorded = self._manifest_ticker()
+        if self.ticker and recorded and self.ticker.upper() != recorded.upper():
+            raise ValueError(
+                i18n.t(
+                    "run.resume_ticker_mismatch",
+                    ticker=self.ticker,
+                    expected=recorded,
+                )
+            )
+        resolved = recorded or self.ticker
+        if not resolved:
+            raise ValueError(
+                i18n.t("run.resume_ticker_unknown", run_id=self.run_id)
+            )
+        return resolved
 
     def run(self) -> Path:
         (
@@ -147,13 +180,29 @@ class Orchestrator:
         final_lang = effective_cfg.get("output.lang") or get_env_settings().lang
         set_i18n(final_lang)
         i18n = get_i18n()
-        
+
+        self.ticker = self._resolve_ticker(i18n)
+
         logger = setup_logging(self.run_dir, get_env_settings().log_level)
+        if self.resume_run_id:
+            logger.info(
+                i18n.t(
+                    "run.resume_ticker_resolved",
+                    run_id=self.run_id,
+                    ticker=self.ticker,
+                )
+            )
         logger.info(i18n.t("run.started", run_id=self.run_id, ticker=self.ticker))
         write_snapshot(effective_cfg, self.run_dir / "effective_config.yaml", recipe_data=self.recipe.model_dump())
 
         persister = PromptPersister(self.run_dir, strategy=self.recipe.prompt_persistence)
-        store = EvidenceStore(self.run_dir, self.run_id, self.recipe.id, self.recipe.version)
+        store = EvidenceStore(
+            self.run_dir,
+            self.run_id,
+            self.recipe.id,
+            self.recipe.version,
+            ticker=self.ticker,
+        )
         state_mgr = StateManager(self.run_dir)
 
         lang_name_map = {
@@ -241,6 +290,8 @@ class Orchestrator:
             store.manifest = EvidenceManifest.model_validate_json(
                 store.manifest_path.read_text(encoding="utf-8")
             )
+            # Backfill legacy manifests so later resumes keep the original symbol.
+            store.set_ticker(self.ticker)
         else:
             logger.info(i18n.t("run.fetching_evidence"))
 

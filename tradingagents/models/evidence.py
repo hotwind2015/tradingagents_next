@@ -68,6 +68,7 @@ class EvidenceManifest(BaseModel):
     run_id: str
     recipe_id: str
     recipe_version: str
+    ticker: str = ""
     items: list["EvidenceItem"] = Field(default_factory=list)
     citations: list["Citation"] = Field(default_factory=list)
 
