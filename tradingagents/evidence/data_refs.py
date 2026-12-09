@@ -44,6 +44,13 @@ _UNIT_MULTIPLIERS = {
     "cny billion": 1e9,
     "billion rmb": 1e9,
     "rmb billion": 1e9,
+    "10k tons": 1e4,
+    "10k tonnes": 1e4,
+    "万吨": 1e4,
+    "ktons": 1e3,
+    "tons": 1.0,
+    "tonnes": 1.0,
+    "吨": 1.0,
     "千元": 1e3,
     "万元": 1e4,
     "万": 1e4,
@@ -311,6 +318,14 @@ def _numbers_match(value: float, candidates: Sequence[float]) -> bool:
     return False
 
 
+def _quote_unit_amounts(quote: str) -> list[float]:
+    return [
+        number * multiplier
+        for number, multiplier in _iter_numbers_with_units(quote)
+        if multiplier is not None
+    ]
+
+
 def _value_in_text(value: float, unit: str, text: str) -> bool:
     multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
     base_value = value * multiplier
@@ -440,7 +455,14 @@ def _looks_derived(ref: Mapping[str, Any]) -> bool:
     metric = str(ref.get("metric") or "").casefold()
     if any(
         marker in metric
-        for marker in ("sum", "total", "concentration", "合计", "汇总")
+        for marker in (
+            "sum",
+            "total",
+            "count",
+            "concentration",
+            "合计",
+            "汇总",
+        )
     ):
         return True
     return _quote_has_calculation(ref)
@@ -799,6 +821,17 @@ def validate_data_refs(
             )
             continue
 
+        if _quote_has_calculation(ref):
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    "derived_unverified",
+                    "derived value has no formula/inputs",
+                    evidence_view,
+                )
+            )
+            continue
+
         unit = str(ref.get("unit") or "")
         if _unit_key(unit) in _NON_NUMERIC_KEYS:
             quote = str(ref.get("quote") or "").strip()
@@ -879,25 +912,53 @@ def validate_data_refs(
                     )
                     continue
 
-        value_found = any(_value_in_text(value, unit, text) for text in texts)
-        if not value_found and value < 0:
+        quote_amounts = _quote_unit_amounts(quote) if quote else []
+        if quote_amounts:
+            multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+            base_value = value * multiplier
             value_found = any(
-                _value_in_text(abs(value), unit, text) for text in texts
+                _numbers_match(amount, [base_value]) for amount in quote_amounts
             )
-            if value_found:
-                warnings.append(
-                    f"{ref_id}: negative sign was not found as a literal; "
-                    "value matched by absolute amount and direction context"
+            if not value_found and value < 0:
+                value_found = any(
+                    _numbers_match(amount, [abs(base_value)])
+                    for amount in quote_amounts
                 )
-        elif not value_found and value > 0:
-            value_found = any(
-                _value_in_text(-value, unit, text) for text in texts
-            )
-            if value_found:
-                warnings.append(
-                    f"{ref_id}: evidence contains the negative of the reported "
-                    "magnitude; value matched by absolute amount"
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: negative sign was not found as a literal; "
+                        "value matched by absolute amount and direction context"
+                    )
+            elif not value_found and value > 0:
+                value_found = any(
+                    _numbers_match(amount, [-base_value])
+                    for amount in quote_amounts
                 )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: evidence contains the negative of the reported "
+                        "magnitude; value matched by absolute amount"
+                    )
+        else:
+            value_found = any(_value_in_text(value, unit, text) for text in texts)
+            if not value_found and value < 0:
+                value_found = any(
+                    _value_in_text(abs(value), unit, text) for text in texts
+                )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: negative sign was not found as a literal; "
+                        "value matched by absolute amount and direction context"
+                    )
+            elif not value_found and value > 0:
+                value_found = any(
+                    _value_in_text(-value, unit, text) for text in texts
+                )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: evidence contains the negative of the reported "
+                        "magnitude; value matched by absolute amount"
+                    )
         if not value_found:
             if not _unit_supported(unit):
                 failure_kind = "unsupported_unit"
