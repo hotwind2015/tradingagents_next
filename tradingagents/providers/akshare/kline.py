@@ -114,6 +114,14 @@ SNAPSHOT_COL_MAP_EM = {
 }
 
 
+def _as_float(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if pd.isna(number) else number
+
+
 class AKShareKlineProvider:
     """AKShare K-line and Snapshot Provider.
 
@@ -168,6 +176,7 @@ class AKShareKlineProvider:
                 if df is not None and not df.empty:
                     # Standardize columns first
                     df = self._standardize_kline_columns(df, source)
+                    df = self._append_latest_snapshot(df, symbol, req)
 
                     # Validate data quality after standardization
                     warnings = validate_kline_data(df, symbol)
@@ -317,6 +326,65 @@ class AKShareKlineProvider:
             close=close_val,
             pct_change=pct_change,
         )
+
+    def _append_latest_snapshot(
+        self,
+        df: pd.DataFrame,
+        symbol: str,
+        req: DataRequest,
+    ) -> pd.DataFrame:
+        """Append today's real-time bar when daily history lags by one day."""
+        if df.empty or "date" not in df.columns:
+            return df
+        today = datetime.now().strftime("%Y-%m-%d")
+        as_of = str(req.params.get("as_of_date") or today)
+        if as_of != today or pd.Timestamp(today).weekday() >= 5:
+            return df
+        last_date = str(df["date"].iloc[-1])
+        if today <= last_date:
+            return df
+
+        for source in self.snapshot_sources:
+            try:
+                snapshot_df = self._fetch_snapshot_from_source(source, symbol)
+                if snapshot_df is None or snapshot_df.empty:
+                    continue
+                snapshot = self._extract_snapshot_data(snapshot_df, symbol)
+                close = _as_float(snapshot.get("price"))
+                volume = _as_float(snapshot.get("volume"))
+                if close is None or close <= 0 or not volume or volume <= 0:
+                    continue
+
+                row = {
+                    "date": today,
+                    "open": _as_float(snapshot.get("open")),
+                    "high": _as_float(snapshot.get("high")),
+                    "low": _as_float(snapshot.get("low")),
+                    "close": close,
+                    "volume": volume,
+                    "amount": _as_float(snapshot.get("amount")),
+                }
+                turnover = _as_float(snapshot.get("turnover_rate"))
+                if turnover is not None:
+                    row["turnover"] = turnover / 100 if turnover > 1 else turnover
+
+                df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+                df = df.sort_values("date").reset_index(drop=True)
+                logger.info(
+                    "Appended latest %s snapshot bar for %s on %s",
+                    source,
+                    symbol,
+                    today,
+                )
+                return df
+            except Exception as exc:
+                logger.warning(
+                    "Failed to append latest snapshot for %s from %s: %s",
+                    symbol,
+                    source,
+                    exc,
+                )
+        return df
 
     def _df_to_raw_payload(self, df: pd.DataFrame, source: str) -> dict:
         """Convert the full requested window to raw payload without truncation."""
