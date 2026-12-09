@@ -20,6 +20,7 @@ prompts:
     - For dated news or fund-flow figures, set period to the exact date and preserve the source's scale. Do not turn 14.76 亿元 into 147.6 or 250.
     - Every number in narrative must appear in data_refs. Do not aggregate several dated flows into a monthly total unless the aggregation is explicit in the ref with formula and inputs.
     - Any percentage or ratio computed from counts (for example bullish / (bullish + bearish)) must include formula and inputs; otherwise the deterministic validator rejects it as an unformulated derived value.
+    - Counts derived from list fields (for example failed_subreddits, articles, or messages) must also include formula and inputs; do not quote the list itself as the numeric count.
 
     Analyze sentiment across three complementary data sources:
     1. News Headlines (news_raw): Institutional framing, fact-driven, slower-moving signal. Look for earnings news, product launches, regulatory actions, analyst upgrades/downgrades.

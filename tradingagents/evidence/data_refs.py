@@ -75,6 +75,10 @@ _NON_NUMERIC_UNITS = {
     "季度",
     "boolean",
     "bool",
+    "yyyymmdd",
+    "yyyymm",
+    "yyyymmddhhmmss",
+    "iso8601",
 }
 
 
@@ -107,6 +111,8 @@ _UNITLESS_UNITS = {
     "条",
     "个",
     "笔",
+    "subreddits",
+    "subreddit",
 }
 _UNITLESS_KEYS = {_unit_key(key) for key in _UNITLESS_UNITS}
 
