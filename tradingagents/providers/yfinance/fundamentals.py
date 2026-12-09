@@ -156,11 +156,6 @@ def _raise_for_empty(ticker: str, canonical: str, what: str):
     raise NoMarketDataError(ticker, canonical, f"no {what}")
 
 
-def _raise_for_empty(ticker: str, canonical: str, what: str):
-    from tradingagents.dataflows.errors import NoMarketDataError
-    raise NoMarketDataError(ticker, canonical, f"no {what}")
-
-
 def _statement(ticker: str, freq: str, as_of_date: str, title: str, quarterly_attr: str, annual_attr: str) -> str:
     """One financial statement as CSV, for a run dated today."""
     canonical = normalize_symbol(ticker)
@@ -360,11 +355,6 @@ class YFinanceFundamentalsProvider:
             ))
         
         return results
-
-
-def _raise_for_empty(ticker: str, canonical: str, what: str):
-    from tradingagents.dataflows.errors import NoMarketDataError
-    raise NoMarketDataError(ticker, canonical, f"no {what}")
 
 
 YFinanceFundamentalsProvider = YFinanceFundamentalsProvider
