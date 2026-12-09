@@ -297,7 +297,8 @@ def _canonical_kline(
         # visible to the schema warning and downstream diagnostics.
         return dict(payload)
 
-    records.sort(key=lambda item: item["date"])
+    by_date = {record["date"]: record for record in records}
+    records = [by_date[date] for date in sorted(by_date)]
     columns = [
         field
         for field in (

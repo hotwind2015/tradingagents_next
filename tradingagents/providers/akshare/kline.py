@@ -369,7 +369,11 @@ class AKShareKlineProvider:
                     row["turnover"] = turnover / 100 if turnover > 1 else turnover
 
                 df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
-                df = df.sort_values("date").reset_index(drop=True)
+                df = (
+                    df.drop_duplicates(subset=["date"], keep="last")
+                    .sort_values("date")
+                    .reset_index(drop=True)
+                )
                 logger.info(
                     "Appended latest %s snapshot bar for %s on %s",
                     source,
