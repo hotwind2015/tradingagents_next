@@ -116,11 +116,11 @@ roles:
     display_name_key: "report.analyst_views.report_generator"
     consumes: []
     produces: ["report_files"]
-    template: "report/us/simple/report_spec.yaml"
+    template: "report/default/report_spec.yaml"
     model_tier: "deep"
     args:
-      preset: "us-simple"
-      template_dir: "templates/report/us/simple"
+      preset: "default"
+      template_dir: "templates/report/default"
       output_formats: ["md", "html"]
       verbose: false
       model_config:

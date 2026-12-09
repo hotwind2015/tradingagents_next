@@ -290,14 +290,13 @@ class LangGraphReportGenerator:
             Path(__file__).resolve().parents[2]
             / "templates"
             / "report"
-            / "us"
-            / "professional"
+            / "default"
         )
         return LLMReportGenerator(
             self.llm_client,
             self.model_config,
             str(default_dir),
-        ).load_spec("us-professional").reporter_prompts
+        ).load_spec("default").reporter_prompts
 
     def _persist_reporter_prompt(
         self,

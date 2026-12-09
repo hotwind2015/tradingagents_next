@@ -14,8 +14,8 @@ from tradingagents.report.langgraph_generator import LangGraphReportGenerator
 @dataclass
 class ReportConfig:
     """报告生成配置"""
-    preset: str = "us-professional"
-    template_dir: str = "report/us/professional"
+    preset: str = "default"
+    template_dir: str = "templates/report/default"
     output_formats: List[str] = None
     model_config: Dict = None
     verbose: bool = False
@@ -34,7 +34,7 @@ class ReportGenerator(RoleBase):
     consumes = []  # 消费所有分析师输出 + 证据
     # 真实 Reporter 提示词由 LangGraphReportGenerator 按 preset 渲染并持久化。
     manages_own_prompt = True
-    template = "report/us/simple/report_spec.yaml"
+    template = "report/default/report_spec.yaml"
     
     def __init__(self, config: ReportConfig = None):
         self.config = config or ReportConfig()

@@ -176,7 +176,7 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 
 配置中的 provider、role 和 LLM ID 必须与插件声明的 ID 一致。自定义分析师、项目经理和报告审核的提示词模板可以放在插件目录下的 `templates/` 中，并在角色配置中引用；模板以 Jinja2 渲染。插件模板搜索目录为每个 `--plugin-dir` 下的 `templates/`，例如 `./plugins/templates/`。
 
-最终报告由 Reporter preset 的 `report_spec.yaml`（例如 `templates/report/us/simple/report_spec.yaml`）生成草稿，再由项目经理使用 `templates/review/pm_review_spec.yaml` 审核后落盘。
+最终报告由默认 Reporter preset 的 `report_spec.yaml`（`templates/report/default/report_spec.yaml`）生成草稿，再由项目经理使用 `templates/review/pm_review_spec.yaml` 审核后落盘。
 
 ## 运行结果与续跑
 
