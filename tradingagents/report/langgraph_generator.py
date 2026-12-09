@@ -22,6 +22,15 @@ from tradingagents.logging import mark_error_logged
 
 from tradingagents.evidence.context import create_evidence_tools
 from tradingagents.evidence.data_feedback import report_data_feedback
+from tradingagents.llm.context import (
+    budget_kwargs,
+    count_tokens,
+    is_context_length_error,
+    prepare_messages_for_request,
+    record_event,
+    reduce_context_budget,
+    truncate_tool_output,
+)
 from tradingagents.report.llm_generator import LLMReportGenerator, ReportSpec
 from tradingagents.report.validation import (
     ReportValidationError,
@@ -50,9 +59,18 @@ class ReportState(TypedDict):
 class SafeToolNode(ToolNode):
     """记录工具执行耗时，并将工具异常作为结果交还给模型。"""
 
-    def __init__(self, *args, verbose: bool = False, **kwargs):
+    def __init__(
+        self,
+        *args,
+        verbose: bool = False,
+        max_tool_output_tokens: int | None = None,
+        audit: Dict[str, Any] | None = None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.verbose = verbose
+        self.max_tool_output_tokens = max_tool_output_tokens
+        self.audit = audit
 
     def _execute_tool_sync(self, tool_request, input_type, config):
         tool_call = getattr(tool_request, "tool_call", {})
@@ -86,6 +104,34 @@ class SafeToolNode(ToolNode):
                 "[REPORTER][TOOL] done %s after %.1fs",
                 tool_name,
                 time.monotonic() - started,
+            )
+        tool_cap = (
+            max(1, self.max_tool_output_tokens - 200)
+            if self.max_tool_output_tokens
+            else 0
+        )
+        if (
+            isinstance(result, ToolMessage)
+            and tool_cap
+            and count_tokens(str(result.content)) > tool_cap
+        ):
+            before = count_tokens(str(result.content))
+            result = ToolMessage(
+                content=truncate_tool_output(str(result.content), tool_cap),
+                tool_call_id=result.tool_call_id,
+                name=result.name,
+            )
+            record_event(
+                self.audit,
+                "tool_output_truncated",
+                tool=tool_name,
+                tokens_before=before,
+                tokens_after=count_tokens(str(result.content)),
+            )
+            logger.warning(
+                "[REPORTER][TOOL] %s output truncated from %s tokens",
+                tool_name,
+                before,
             )
         return result
 
@@ -363,36 +409,78 @@ class LangGraphReportGenerator:
         max_tool_rounds = (
             DEFAULT_MAX_TOOL_ROUNDS if max_tool_rounds is None else max_tool_rounds
         )
-        tool_node = SafeToolNode(
-            tools, handle_tool_errors=False, verbose=verbose
-        )
         model_requests = 0
+        budget = budget_kwargs(self.model_config)
+        budget_audit: Dict[str, Any] = {}
+        tool_node = SafeToolNode(
+            tools,
+            handle_tool_errors=False,
+            verbose=verbose,
+            max_tool_output_tokens=budget["max_tool_output_tokens"],
+            audit=budget_audit,
+        )
 
         def invoke_model(model, messages, purpose):
             nonlocal model_requests
             model_requests += 1
-            started = time.monotonic()
-            if verbose:
-                logger.info(
-                    "[REPORTER][LLM] request #%s start (%s, tool_rounds=%s)",
-                    model_requests,
-                    purpose,
-                    max_tool_rounds,
+            context_retries = 0
+            while True:
+                started = time.monotonic()
+                request_messages = prepare_messages_for_request(
+                    prompt_template.format_messages(messages=messages),
+                    llm=llm,
+                    max_context_tokens=budget["max_context_tokens"],
+                    max_response_tokens=budget["max_response_tokens"],
+                    max_tool_output_tokens=budget["max_tool_output_tokens"],
+                    role_id="REPORTER",
+                    audit=budget_audit,
                 )
-            try:
-                response = model.invoke(
-                    prompt_template.format_messages(messages=messages)
-                )
-            except Exception as exc:
-                log_exception(
-                    logger,
-                    (
-                        f"[REPORTER][LLM] request #{model_requests} failed "
-                        f"after {time.monotonic() - started:.1f}s"
-                    ),
-                    exc,
-                )
-                raise
+                if verbose:
+                    logger.info(
+                        "[REPORTER][LLM] request #%s start (%s, tool_rounds=%s)",
+                        model_requests,
+                        purpose,
+                        max_tool_rounds,
+                    )
+                try:
+                    response = model.invoke(request_messages)
+                    break
+                except Exception as exc:
+                    if (
+                        is_context_length_error(exc)
+                        and context_retries < budget["max_context_retries"]
+                    ):
+                        context_retries += 1
+                        previous = budget["max_context_tokens"]
+                        budget["max_context_tokens"] = reduce_context_budget(
+                            previous
+                        )
+                        record_event(
+                            budget_audit,
+                            "context_retry",
+                            previous_budget=previous,
+                            new_budget=budget["max_context_tokens"],
+                        )
+                        logger.warning(
+                            "[REPORTER] request #%s exceeded the provider "
+                            "context window; pruning budget %s -> %s and "
+                            "retrying (%s/%s)",
+                            model_requests,
+                            previous,
+                            budget["max_context_tokens"],
+                            context_retries,
+                            budget["max_context_retries"],
+                        )
+                        continue
+                    log_exception(
+                        logger,
+                        (
+                            f"[REPORTER][LLM] request #{model_requests} failed "
+                            f"after {time.monotonic() - started:.1f}s"
+                        ),
+                        exc,
+                    )
+                    raise
             if verbose:
                 logger.info(
                     "[REPORTER][LLM] request #%s done after %.1fs",
@@ -542,6 +630,8 @@ class LangGraphReportGenerator:
             "preset": preset,
             "was_truncated": final_state.get("was_truncated", False),
         }
+        if budget_audit:
+            metadata["context_budget"] = budget_audit
         if verbose:
             logger.info(
                 "[REPORTER][DONE] model_requests=%s tool_rounds=%s "

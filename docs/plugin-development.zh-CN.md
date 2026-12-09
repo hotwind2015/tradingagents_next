@@ -103,7 +103,7 @@ class MockLLM(BaseLLMClient):
         )
 ```
 
-插件构造函数统一接收 `provider`、`model`、`base_url`、`api_key`、`temperature`、`max_tokens`、`timeout`、`rpm` 以及 `models.provider_args` 中未消费的扩展参数。只实现 `invoke()` 的旧插件会在加载时得到明确的迁移错误，不再静默降级。
+插件构造函数统一接收 `provider`、`model`、`base_url`、`api_key`、`temperature`、`max_tokens`、`timeout`、`rpm`、可选的 `tpm` 以及 `models.provider_args` 中未消费的扩展参数。只实现 `invoke()` 的旧插件会在加载时得到明确的迁移错误，不再静默降级。
 
 内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`glm`、`minimax`、`openrouter`、`ollama` 等）、`anthropic`、`google` 和用于本地验证的 `mock`。API Key 通过 `.env` 或环境变量提供；端点与运行参数通过 `models.quick` / `models.deep` / `models.provider_args` 配置。Anthropic 和 Google 需要安装可选依赖：
 

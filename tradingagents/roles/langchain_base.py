@@ -17,6 +17,19 @@ from tradingagents.evidence.context.tools import (
     create_evidence_tools,
 )
 from tradingagents.evidence.data_feedback import normalize_data_suggestions
+from tradingagents.llm.context import (
+    DEFAULT_MAX_CONTEXT_RETRIES,
+    DEFAULT_MAX_CONTEXT_TOKENS,
+    DEFAULT_MAX_RESPONSE_TOKENS,
+    DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
+    budget_kwargs,
+    count_tokens,
+    is_context_length_error,
+    prepare_messages_for_request,
+    record_event,
+    reduce_context_budget,
+    truncate_tool_output,
+)
 from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.utils import get_i18n
@@ -194,6 +207,8 @@ class LangChainAnalystMixin:
                 "RoleRunner must inject the tier-specific chat model."
             )
 
+        budget = budget_kwargs(ctx.model_config)
+        budget_audit: dict[str, Any] = {}
         response_text = self._invoke_with_tools(
             llm=llm,
             tools=tools,
@@ -202,6 +217,8 @@ class LangChainAnalystMixin:
             forced_final_prompt=forced_final_prompt,
             verbose=self.verbose,
             role_id=self.role_id,
+            audit=budget_audit,
+            **budget,
         )
         coverage = tool_context.evidence_coverage()
         try:
@@ -221,6 +238,9 @@ class LangChainAnalystMixin:
                 validation_error=str(validation_error),
                 verbose=self.verbose,
                 role_id=self.role_id,
+                max_context_tokens=budget["max_context_tokens"],
+                max_response_tokens=budget["max_response_tokens"],
+                max_tool_output_tokens=budget["max_tool_output_tokens"],
             )
             try:
                 result = self.parse_output(repaired_response)
@@ -238,6 +258,8 @@ class LangChainAnalystMixin:
                 logger.info(
                     f"{self.role_id.upper()}[OUTPUT] format repair validated"
                 )
+        if budget_audit:
+            result.fields["context_budget"] = budget_audit
         self._filter_out_of_scope_citations(result, scope)
         self._normalize_data_suggestions(result)
         self._record_evidence_usage(result, scope, coverage)
@@ -343,6 +365,11 @@ class LangChainAnalystMixin:
         forced_final_prompt: str,
         verbose: bool = False,
         role_id: str = "ANALYST",
+        max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+        max_response_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
+        max_tool_output_tokens: int = DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
+        max_context_retries: int = DEFAULT_MAX_CONTEXT_RETRIES,
+        audit: dict[str, Any] | None = None,
     ) -> str:
         if not tools:
             return LangChainAnalystMixin._invoke_without_tools(
@@ -350,10 +377,16 @@ class LangChainAnalystMixin:
                 messages,
                 verbose=verbose,
                 role_id=role_id,
+                max_context_tokens=max_context_tokens,
+                max_response_tokens=max_response_tokens,
+                max_tool_output_tokens=max_tool_output_tokens,
+                max_context_retries=max_context_retries,
+                audit=audit,
             )
         tools_by_name = {tool.name: tool for tool in tools}
         tool_rounds = 0
         model_requests = 0
+        context_retries = 0
 
         while True:
             can_call_tools = tool_rounds < max_tool_rounds
@@ -374,6 +407,15 @@ class LangChainAnalystMixin:
                         max_tool_rounds,
                     )
 
+            request_messages = prepare_messages_for_request(
+                request_messages,
+                llm=llm,
+                max_context_tokens=max_context_tokens,
+                max_response_tokens=max_response_tokens,
+                max_tool_output_tokens=max_tool_output_tokens,
+                role_id=role_id,
+                audit=audit,
+            )
             model_requests += 1
             started_at = time.perf_counter()
             if verbose:
@@ -388,6 +430,31 @@ class LangChainAnalystMixin:
             try:
                 response = model.invoke(request_messages)
             except Exception as exc:
+                if (
+                    is_context_length_error(exc)
+                    and context_retries < max_context_retries
+                ):
+                    context_retries += 1
+                    previous = max_context_tokens
+                    max_context_tokens = reduce_context_budget(previous)
+                    record_event(
+                        audit,
+                        "context_retry",
+                        previous_budget=previous,
+                        new_budget=max_context_tokens,
+                    )
+                    logger.warning(
+                        "%s request #%s exceeded the provider context window; "
+                        "pruning budget %s -> %s and retrying (%s/%s)",
+                        role_id,
+                        model_requests,
+                        previous,
+                        max_context_tokens,
+                        context_retries,
+                        max_context_retries,
+                    )
+                    model_requests -= 1
+                    continue
                 log_exception(
                     logger,
                     (
@@ -481,6 +548,24 @@ class LangChainAnalystMixin:
                         )
                         result_text = f"Tool execution failed: {exc}"
 
+                    tool_cap = max(1, max_tool_output_tokens - 200)
+                    if count_tokens(result_text) > tool_cap:
+                        before = count_tokens(result_text)
+                        result_text = truncate_tool_output(result_text, tool_cap)
+                        record_event(
+                            audit,
+                            "tool_output_truncated",
+                            tool=tool_name,
+                            tokens_before=before,
+                            tokens_after=count_tokens(result_text),
+                        )
+                        logger.warning(
+                            "%s tool output %s truncated from %s tokens to fit "
+                            "the model context window",
+                            role_id,
+                            tool_name,
+                            before,
+                        )
                     messages.append(
                         ToolMessage(
                             content=result_text,
@@ -514,25 +599,63 @@ class LangChainAnalystMixin:
         messages,
         verbose: bool = False,
         role_id: str = "ANALYST",
+        max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+        max_response_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
+        max_tool_output_tokens: int = DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
+        max_context_retries: int = DEFAULT_MAX_CONTEXT_RETRIES,
+        audit: dict[str, Any] | None = None,
     ) -> str:
         """角色没有可读取的原始证据时，直接做一次无工具综合。"""
-        started_at = time.perf_counter()
-        if verbose:
-            logger.info(
-                f"{role_id.upper()}[LLM] request start (no evidence tools)"
+        for attempt in range(max_context_retries + 1):
+            request_messages = prepare_messages_for_request(
+                messages,
+                llm=llm,
+                max_context_tokens=max_context_tokens,
+                max_response_tokens=max_response_tokens,
+                max_tool_output_tokens=max_tool_output_tokens,
+                role_id=role_id,
+                audit=audit,
             )
-        try:
-            response = llm.invoke(messages)
-        except Exception as exc:
-            log_exception(
-                logger,
-                (
-                    f"{role_id.upper()}[LLM] request failed after "
-                    f"{time.perf_counter() - started_at:.1f}s"
-                ),
-                exc,
-            )
-            raise
+            started_at = time.perf_counter()
+            if verbose:
+                logger.info(
+                    f"{role_id.upper()}[LLM] request start (no evidence tools)"
+                )
+            try:
+                response = llm.invoke(request_messages)
+                break
+            except Exception as exc:
+                if (
+                    is_context_length_error(exc)
+                    and attempt < max_context_retries
+                ):
+                    previous = max_context_tokens
+                    max_context_tokens = reduce_context_budget(previous)
+                    record_event(
+                        audit,
+                        "context_retry",
+                        previous_budget=previous,
+                        new_budget=max_context_tokens,
+                    )
+                    logger.warning(
+                        "%s request exceeded the provider context window; "
+                        "pruning budget %s -> %s and retrying (%s/%s)",
+                        role_id,
+                        previous,
+                        max_context_tokens,
+                        attempt + 1,
+                        max_context_retries,
+                    )
+                    continue
+                log_exception(
+                    logger,
+                    (
+                        f"{role_id.upper()}[LLM] request failed after "
+                        f"{time.perf_counter() - started_at:.1f}s"
+                    ),
+                    exc,
+                )
+                raise
         response_metadata = getattr(response, "response_metadata", {}) or {}
         finish_reason = response_metadata.get("finish_reason", "unknown")
         if finish_reason == "length":
@@ -562,6 +685,9 @@ class LangChainAnalystMixin:
         validation_error: str,
         verbose: bool,
         role_id: str = "ANALYST",
+        max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+        max_response_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
+        max_tool_output_tokens: int = DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
     ) -> str:
         prompt = ChatPromptTemplate.from_messages(
             [
@@ -577,6 +703,14 @@ class LangChainAnalystMixin:
         messages = prompt.format_messages(
             validation_error=validation_error,
             invalid_response_json=json.dumps(response_text, ensure_ascii=False),
+        )
+        messages = prepare_messages_for_request(
+            messages,
+            llm=llm,
+            max_context_tokens=max_context_tokens,
+            max_response_tokens=max_response_tokens,
+            max_tool_output_tokens=max_tool_output_tokens,
+            role_id=role_id,
         )
         started_at = time.perf_counter()
         if verbose:

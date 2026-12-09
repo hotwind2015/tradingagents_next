@@ -220,3 +220,5 @@ models:
   provider_args:
     openai:
       request_timeout: 300
+      # 可选：provider 级 TPM 配额（每分钟 token 数）。
+      # tpm: 200000

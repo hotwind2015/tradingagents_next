@@ -100,6 +100,7 @@ class BaseLLMClient(ABC):
         max_tokens: int | None = None,
         timeout: float = 120.0,
         rpm: int = 30,
+        tpm: int | None = None,
         max_retries: int = 5,
         retry_delay: float = 30.0,
         **extra: Any,
@@ -113,6 +114,7 @@ class BaseLLMClient(ABC):
         self.max_tokens = max_tokens
         self.timeout = timeout
         self.rpm = rpm
+        self.tpm = tpm
         self.max_retries = max_retries
         self.retry_delay = retry_delay
         self.extra = extra

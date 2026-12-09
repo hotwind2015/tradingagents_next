@@ -147,7 +147,8 @@ The default configuration is in `config/default.yaml`. A user recipe is merged w
 - `roles`: Role IDs, consumed and produced data types, prompt templates, and model tiers (`quick` or `deep`).
 - `team`: Analyst roles and the final project manager role.
 - `data.provider_chain`: Ordered data providers for each evidence type.
-- `models.provider`: Default LLM provider ID; `models.quick` and `models.deep`: per-tier settings including `provider`, `model`, `base_url`, `api_key_env`, `temperature`, `max_tokens`, `timeout`, and `rpm`; `models.provider_args`: provider-specific advanced parameters.
+- `models.provider`: Default LLM provider ID; `models.quick` and `models.deep`: per-tier settings including `provider`, `model`, `base_url`, `api_key_env`, `temperature`, `max_tokens`, `timeout`, and `rpm`; `models.provider_args`: provider-specific advanced parameters, including the optional provider-level `tpm` quota.
+- Bounded analysis loops trim history with `langchain_core.messages.trim_messages` and truncate oversized tool results before each request. Optional per-tier controls are `max_context_tokens` (default `900000`), `max_tool_output_tokens` (default `30000`), and `max_context_retries` (default `3`). If a provider still reports a context-length error, the loop retries with a smaller budget.
 - `output.lang`: Report language, such as `zh-CN` or `en-US`.
 - `prompt_persistence`: Prompt persistence strategy: `full`, `digest`, or `off`.
 
@@ -211,7 +212,7 @@ roles:
 
 Analyst dependencies are derived from each role's `consumes` / `produces`; they are not duplicated in the orchestration config. This is the producer/consumer contract applied to orchestration: roles declare what they produce and consume, and PM derives the execution DAG from those contracts.
 
-`max_parallel` is a role concurrency cap. Actual LLM requests are still rate-limited by `models.quick/deep.rpm`; shared API keys, TPM limits, or provider-side concurrency limits can still produce 429 responses, so keep these settings conservative and rely on the bounded retry wrapper.
+`max_parallel` is a role concurrency cap. Actual LLM requests are still rate-limited by `models.quick/deep.rpm`; setting `models.provider_args.<provider>.tpm` additionally applies a process-local TPM window based on estimated input tokens. Shared API keys, server-side TPM limits, or provider-side concurrency limits can still produce 429 responses, so keep these settings conservative and rely on the bounded retry wrapper. Output truncation remains an explicit failure; see `docs/long-report-contingency.zh-CN.md` for the long-report plan.
 
 Downstream roles can set `evidence_access` to inherit the upstream citation closure while reading only a bounded subset of cited evidence for verification. They must not discover new evidence, recompute upstream analysis, or broaden their analytical scope.
 

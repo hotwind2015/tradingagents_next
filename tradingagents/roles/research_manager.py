@@ -19,6 +19,7 @@ from tradingagents.evidence.context.tools import (
     create_evidence_tools,
 )
 from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.llm.context import budget_kwargs
 from tradingagents.roles.langchain_base import (
     LangChainAnalystMixin,
     _escape_langchain_template,
@@ -298,8 +299,21 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             fallback_llm,
         )
 
+        def tier_config(tier: str) -> dict[str, Any]:
+            if llm_service is not None:
+                try:
+                    return llm_service.resolve(tier).to_runtime_dict()
+                except Exception:
+                    pass
+            return getattr(ctx, "model_config", None) or {}
+
+        bull_config = tier_config(debate.get("bull_model_tier", "quick"))
+        bear_config = tier_config(debate.get("bear_model_tier", "quick"))
+        judge_config = tier_config(debate.get("judge_model_tier", "deep"))
+
         turns: list[dict[str, Any]] = []
         transcript_sections: list[str] = []
+        budget_audit: dict[str, Any] = {}
 
         bull = self._run_side(
             renderer=renderer,
@@ -317,6 +331,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             max_evidence_per_claim=max_evidence_per_claim,
             opponent_argument="",
             debate_history="",
+            model_config=bull_config,
+            audit=budget_audit,
         )
         turns.append(bull)
         transcript_sections.append(
@@ -341,6 +357,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             max_evidence_per_claim=max_evidence_per_claim,
             opponent_argument=bull["argument"],
             debate_history="\n\n".join(transcript_sections),
+            model_config=bear_config,
+            audit=budget_audit,
         )
         turns.append(bear)
         transcript_sections.append(
@@ -376,6 +394,7 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             evidence_index,
             scope,
         )
+        judge_budget = budget_kwargs(judge_config)
         judge_response = self._invoke_with_tools(
             llm=judge_llm,
             tools=judge_tools if judge_rounds > 0 else [],
@@ -384,6 +403,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             forced_final_prompt=judge_prompts["forced_final"],
             verbose=self.verbose,
             role_id=self.role_id,
+            audit=budget_audit,
+            **judge_budget,
         )
         try:
             result = self.parse_output(judge_response)
@@ -397,6 +418,9 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
                 validation_error=str(validation_error),
                 verbose=self.verbose,
                 role_id=self.role_id,
+                max_context_tokens=judge_budget["max_context_tokens"],
+                max_response_tokens=judge_budget["max_response_tokens"],
+                max_tool_output_tokens=judge_budget["max_tool_output_tokens"],
             )
             result = self.parse_output(repaired)
 
@@ -455,6 +479,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
         )
         result.fields["debate_rounds"] = 1
         result.fields["debate_transcript_path"] = str(transcript_path)
+        if budget_audit:
+            result.fields["context_budget"] = budget_audit
         return result
 
     def _load_debate_config(
@@ -627,7 +653,10 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
         max_evidence_per_claim: int,
         opponent_argument: str,
         debate_history: str,
+        model_config: dict[str, Any] | None = None,
+        audit: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        budget = budget_kwargs(model_config)
         prompts = self._phase_prompts(
             renderer,
             base_ctx,
@@ -648,6 +677,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             forced_final_prompt=prompts["forced_final"],
             verbose=self.verbose,
             role_id=f"{self.role_id}_{side}",
+            audit=audit,
+            **budget,
         )
         try:
             parsed = self._parse_side_output(raw, side)
@@ -661,6 +692,9 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
                 validation_error=str(validation_error),
                 verbose=self.verbose,
                 role_id=f"{self.role_id}_{side}",
+                max_context_tokens=budget["max_context_tokens"],
+                max_response_tokens=budget["max_response_tokens"],
+                max_tool_output_tokens=budget["max_tool_output_tokens"],
             )
             parsed = self._parse_side_output(repaired, side)
 

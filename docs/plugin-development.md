@@ -103,7 +103,7 @@ class MockLLM(BaseLLMClient):
         )
 ```
 
-Plugin constructors receive `provider`, `model`, `base_url`, `api_key`, `temperature`, `max_tokens`, `timeout`, `rpm`, and any extra keys from `models.provider_args`. Legacy plugins that only implement `invoke()` now receive an explicit migration error instead of failing mysteriously at runtime.
+Plugin constructors receive `provider`, `model`, `base_url`, `api_key`, `temperature`, `max_tokens`, `timeout`, `rpm`, optional `tpm`, and any extra keys from `models.provider_args`. Legacy plugins that only implement `invoke()` now receive an explicit migration error instead of failing mysteriously at runtime.
 
 Built-in providers include the OpenAI-compatible family (`openai`, `deepseek`, `qwen`, `glm`, `minimax`, `openrouter`, `ollama`, and others), `anthropic`, `google`, and `mock` for local validation. API keys come from `.env` or environment variables; endpoints and runtime parameters come from `models.quick`, `models.deep`, and `models.provider_args`. Anthropic and Google require optional dependencies:
 

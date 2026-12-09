@@ -480,6 +480,10 @@ evidence_types:
 - 新增 provider 时在 `tradingagents/llm` 增加客户端文件并在 `registry.py` 注册；OpenAI 兼容族复用 `OpenAICompatibleClient` 和 `provider_specs`。
 - 所有 provider 的同步/异步请求共享 `tradingagents.llm.rate_limiter.get_limiter()`，限流 key 默认按 provider 隔离；429、502、503、504 使用有界指数退避，SDK 自身重试关闭。
 - 进程内 RPM 只能控制本进程发出的请求，无法统计其他进程或共用 API key 的调用，也不能绕过服务端 token/quota 限制；收到 429 时仍须保留明确错误和有限重试。
+- 有界工具循环进入模型前必须先做确定性上下文处理：工具结果超过 `max_tool_output_tokens`（默认 30000）时截断并提示改用 `get_evidence_fields`；历史消息用 `langchain_core.messages.trim_messages` 按 token 裁剪。不得默认用 LLM 摘要改写证据内容。
+- `models.provider_args.<provider>.tpm` 可选，属于 provider 级配置；配置后 LLM 包装层按估算输入 token 做进程内 TPM 窗口，未配置时只做 RPM 限流。TPM 只是近似控制，不能替代服务端配额。
+- provider 仍返回上下文超限时，预算减半后有限重试（`max_context_retries`，默认 3），不能第一次 400 就直接终止角色。只有实际发生截断、历史裁剪或重试时，才把事件写入角色输出 `fields["context_budget"]`；正常请求不记录审计事件。
+- 输出被 `max_tokens` 截断时保持显式失败，不自动续写；长报告后续按章节生成，预案见 `docs/long-report-contingency.zh-CN.md`。
 - PM 的 `max_parallel` 只限制角色并发，不绕过 LLM RPM limiter；并发 LLM 请求仍按 provider 的限流间隔排队。共享 API key、TPM 或 provider 侧并发上限仍可能触发 429，需保守配置 `max_parallel` / `rpm` 并依赖有界重试。
 
 ## 14. Agent 工作与计划管理

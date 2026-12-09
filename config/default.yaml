@@ -183,3 +183,5 @@ models:
   provider_args:
     openai:
       request_timeout: 300
+      # Optional provider-level TPM quota (tokens per minute).
+      # tpm: 200000

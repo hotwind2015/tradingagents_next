@@ -22,7 +22,8 @@
 3. [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md)：分析能力演进路线图
 4. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
 5. [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验失败后的定位、修正与恢复指南
-6. [`../README.zh-CN.md`](../README.zh-CN.md)：安装、运行、配置和产物说明
+6. [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md)：长报告输出限制的后续预案
+7. [`../README.zh-CN.md`](../README.zh-CN.md)：安装、运行、配置和产物说明
 
 英文文档：
 
@@ -37,6 +38,7 @@
 | [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md) | provider / role / LLM 插件开发，YAML 提示词和 review 模板 | 新增或修改插件时 |
 | [`plugin-development.md`](plugin-development.md) | 插件开发英文版 | 英文读者或对外文档维护时 |
 | [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) | 校验失败时的定位、raw 证据排查、adjust/resume 流程 | 出现 validation rejected 或需要理解 suggestions.json 时 |
+| [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md) | 长报告输出截断的当前策略和后续章节生成预案 | 报告变长或出现 finish_reason=length 时 |
 | [`../README.zh-CN.md`](../README.zh-CN.md) | 项目安装、运行、配置、产物 | 首次运行或配置变更时 |
 | [`../AGENTS.md`](../AGENTS.md) | Agent 开发规范和架构边界 | 所有代码修改前 |
 
@@ -58,6 +60,7 @@
 - 报告审核兼容摘要 `outputs/report_review.json` 与不可变审核历史 `report/attempts/<NNN>/`
 - 校验失败 -> validation -> adjust -> resume 的修正闭环
 - 报告关键证据类型的 canonical payload 归一化（kline、indicators、snapshot、news、macro）
+- 有界工具循环使用 `trim_messages` 裁剪历史、确定性截断过大工具结果，并支持 provider 级 TPM 限流
 
 ## 报告审核质量闸门
 

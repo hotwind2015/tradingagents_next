@@ -43,6 +43,7 @@ from tradingagents.report.validation import (
 from tradingagents.validation import run_validation_rules
 from tradingagents.models.recipe import AnalystOrchestrationConfig, RoleSpec
 from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.llm.context import budget_kwargs
 from tradingagents.roles.langchain_base import (
     LangChainAnalystMixin,
     _escape_langchain_template,
@@ -271,6 +272,8 @@ class ProjectManager(RoleBase):
                 "Missing 'langchain_llm' in AnalystContext.shared_state"
             )
 
+        budget = budget_kwargs(ctx.model_config)
+        budget_audit: dict[str, Any] = {}
         response_text = LangChainAnalystMixin._invoke_with_tools(
             llm=llm,
             tools=tools,
@@ -279,6 +282,8 @@ class ProjectManager(RoleBase):
             forced_final_prompt=forced_final_prompt,
             verbose=self.verbose,
             role_id=self.role_id,
+            audit=budget_audit,
+            **budget,
         )
         try:
             review = self.parse_review_output(response_text)
@@ -298,6 +303,9 @@ class ProjectManager(RoleBase):
                 validation_error=str(validation_error),
                 verbose=self.verbose,
                 role_id=self.role_id,
+                max_context_tokens=budget["max_context_tokens"],
+                max_response_tokens=budget["max_response_tokens"],
+                max_tool_output_tokens=budget["max_tool_output_tokens"],
             )
             review = self.parse_review_output(repaired)
 
@@ -307,6 +315,8 @@ class ProjectManager(RoleBase):
 
         review.fields["forbidden_terms"] = spec.get("forbidden_terms", {})
         review.fields["disclosure_groups"] = spec.get("disclosure_groups", [])
+        if budget_audit:
+            review.fields["context_budget"] = budget_audit
         return review
 
     def parse_review_output(self, raw_response: str) -> RoleOutput:
