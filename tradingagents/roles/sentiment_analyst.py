@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from tradingagents.evidence.data_refs import normalize_data_refs
 from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
@@ -57,6 +58,8 @@ class SentimentAnalyst(LangChainAnalystMixin, RoleBase):
         if not isinstance(data_suggestions, list):
             raise ValueError("Sentiment Analyst data_suggestions must be a list")
 
+        data_refs = normalize_data_refs(data.get("data_refs", []))
+
         return RoleOutput(
             role_id=self.role_id,
             stance=overall_band,
@@ -64,6 +67,7 @@ class SentimentAnalyst(LangChainAnalystMixin, RoleBase):
                 "overall_band": overall_band,
                 "overall_score": overall_score,
                 "confidence": confidence,
+                "data_refs": data_refs,
                 "data_suggestions": data_suggestions,
             },
             narrative=narrative,

@@ -10,6 +10,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, TYPE_CHECKING, TypedDict
 
 import yaml
@@ -39,6 +40,7 @@ from tradingagents.report.validation import (
     sections_overlap,
     validate_report,
 )
+from tradingagents.validation import run_validation_rules
 from tradingagents.models.recipe import AnalystOrchestrationConfig, RoleSpec
 from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.langchain_base import (
@@ -124,7 +126,7 @@ def _resolve_reporter_specs(
             display_name_key="report.sections.report_generator",
             consumes=[],
             produces=["report_files"],
-            template="report/us/simple/report_spec.yaml",
+            template="report/default/report_spec.yaml",
             model_tier=reporter_config.get("model_tier", "deep"),
             args=reporter_args,
         )
@@ -596,6 +598,21 @@ class ProjectManager(RoleBase):
             report_after_patches, replacements
         )
 
+        report_rule_output = SimpleNamespace(
+            role_id="report_generator",
+            fields={},
+            narrative=final_report,
+        )
+        report_rule_validation = run_validation_rules(
+            report_rule_output,
+            ctx.evidence,
+            role_id="report_generator",
+            stage="report_final",
+            logger_instance=logger,
+            report_text=final_report,
+            config={"prior_outputs": ctx.prior_outputs},
+        )
+
         errors = validate_report(
             final_report,
             required_sections=required_sections,
@@ -603,7 +620,15 @@ class ProjectManager(RoleBase):
             forbidden_terms=forbidden_terms,
             disclosure_groups=disclosure_groups,
         )
-        errors.extend(self._literal_replacement_errors(replacement_results))
+        errors.extend(
+            self._literal_replacement_errors(replacement_results, final_report)
+        )
+        if report_rule_validation:
+            for issue in report_rule_validation.get("issues", []):
+                if issue.get("blocking"):
+                    errors.append(
+                        f"report rule {issue.get('rule_id')}: {issue.get('message')}"
+                    )
 
         unresolved_high = [
             issue
@@ -635,7 +660,7 @@ class ProjectManager(RoleBase):
             )
         errors = self._dedupe(errors)
 
-        preset = draft_output.fields.get("preset", "us-simple")
+        preset = draft_output.fields.get("preset", "default")
         audit = {
             "schema_version": "2",
             "review_id": review_id,
@@ -677,6 +702,7 @@ class ProjectManager(RoleBase):
             "validation": {
                 "before": validation_before,
                 "after": errors,
+                "rules": report_rule_validation,
                 "status": "failed" if errors else "passed",
             },
             "warnings": [
@@ -821,7 +847,7 @@ class ProjectManager(RoleBase):
             Path(ctx.run_dir) / "report" / "attempts" / f"{attempt:03d}" / "review.json"
         )
         history_path = Path(ctx.run_dir) / "report" / "review_history.json"
-        preset = draft_output.fields.get("preset", "us-simple")
+        preset = draft_output.fields.get("preset", "default")
         message = str(error)
         audit = {
             "schema_version": "2",
@@ -1612,10 +1638,18 @@ class ProjectManager(RoleBase):
     @staticmethod
     def _literal_replacement_errors(
         replacement_results: list[dict[str, Any]],
+        final_report: str = "",
     ) -> list[str]:
         errors: list[str] = []
         for result in replacement_results:
             if result.get("status") != "applied":
+                old = str(result.get("old") or "")
+                if old and old not in final_report:
+                    result["status"] = "already_satisfied"
+                    result["error"] = (
+                        "old text was already absent after section patches"
+                    )
+                    continue
                 errors.append(
                     f"literal replacement {result.get('id')} failed: "
                     f"{result.get('error') or 'unknown error'}"

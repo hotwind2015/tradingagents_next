@@ -11,8 +11,31 @@ from tradingagents.models.recipe import RoleSpec
 from tradingagents.roles.base import RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.run.context import RunContext
+from tradingagents.validation import run_validation_rules
 
 _OUTPUT_LOCK = threading.RLock()
+_BASE_ANALYST_ROLES = {
+    "market_analyst",
+    "sentiment_analyst",
+    "news_analyst",
+    "fundamentals_analyst",
+}
+
+
+def _blocked_upstream_roles(prior_outputs: dict[str, Any], role_id: str) -> list[str]:
+    blocked: list[str] = []
+    for upstream_id, output in prior_outputs.items():
+        if upstream_id == role_id:
+            continue
+        fields = getattr(output, "fields", {}) or {}
+        data_ref_validation = fields.get("data_ref_validation") or {}
+        rule_validation = fields.get("rule_validation") or {}
+        if (
+            data_ref_validation.get("downstream_allowed") is False
+            or rule_validation.get("downstream_allowed") is False
+        ):
+            blocked.append(upstream_id)
+    return sorted(blocked)
 
 
 class RoleRunner:
@@ -48,6 +71,18 @@ class RoleRunner:
         state: dict[str, Any] | None = None,
     ) -> RoleOutput:
         """运行角色；命中缓存时复用输出并更新父上下文。"""
+        if role_spec.role_id not in _BASE_ANALYST_ROLES:
+            blocked = _blocked_upstream_roles(
+                parent_ctx.prior_outputs, role_spec.role_id
+            )
+            if blocked:
+                message = self.i18n.t(
+                    "run.data_refs_blocked",
+                    roles=", ".join(blocked),
+                )
+                self.logger.error(message)
+                raise mark_error_logged(RuntimeError(message))
+
         cached_output = self.state_manager.load_output(role_spec.role_id)
         if cached_output:
             self.logger.info(
@@ -56,6 +91,14 @@ class RoleRunner:
                     role_id=role_spec.role_id,
                 )
             )
+            validation = run_validation_rules(
+                cached_output,
+                parent_ctx.evidence,
+                role_spec.role_id,
+                logger_instance=self.logger,
+            )
+            if validation is not None:
+                self.state_manager.save_output(role_spec.role_id, cached_output)
             self._record_output(role_spec.role_id, cached_output, parent_ctx, state)
             return cached_output
 
@@ -90,6 +133,12 @@ class RoleRunner:
             "langchain_llm": self.llm_service.chat_model(tier),
         }
         output = role.analyze(role_ctx)
+        run_validation_rules(
+            output,
+            parent_ctx.evidence,
+            role_spec.role_id,
+            logger_instance=self.logger,
+        )
         self.state_manager.save_output(role_spec.role_id, output)
         self._record_output(role_spec.role_id, output, parent_ctx, state)
         return output

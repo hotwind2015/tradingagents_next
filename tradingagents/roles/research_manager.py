@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.prompts import ChatPromptTemplate
 
 from tradingagents.evidence.access import resolve_evidence_access
+from tradingagents.evidence.data_refs import normalize_data_refs
 from tradingagents.evidence.context.tools import (
     create_evidence_tool_context,
     create_evidence_tools,
@@ -853,6 +854,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
         else:
             cited_evidence = sorted(explicit_ids)
 
+        data_refs = normalize_data_refs(data.get("data_refs", []))
+
         return RoleOutput(
             role_id=self.role_id,
             stance="neutral",
@@ -867,6 +870,7 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
                 "scenario_analysis": _optional_list(data, "scenario_analysis"),
                 "bull_bear_table": _optional_list(data, "bull_bear_table"),
                 "key_evidence_summary": evidence_summary,
+                "data_refs": data_refs,
                 "data_suggestions": _optional_list(data, "data_suggestions"),
             },
             narrative=narrative,
