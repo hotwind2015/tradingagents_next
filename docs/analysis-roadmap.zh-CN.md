@@ -312,6 +312,8 @@ team:
 - AKShare 东方财富接口限流较明显，后续需要做缓存、退避和备用源策略
 - A 股新闻、政策、行业和社交情绪覆盖仍需加强
 - 新增 provider 应优先保持 evidence type 语义稳定，避免分析师频繁改 `consumes`
+- 报告关键类型必须遵守 canonical payload 合同；新增 provider 直接输出 canonical 结构，不通过配置 alias 注册表做兼容
+- provider 结构差异统一在 `tradingagents/providers/canonical.py` 收口，`DataRouter` 落盘前校验并记录 schema 问题
 
 ### 6.2 测试与验证
 

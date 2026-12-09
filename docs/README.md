@@ -54,6 +54,8 @@
 - Research Manager 最小多空辩论（Bull/Bear 独立生成 + Judge 综合，transcript 落盘）
 - 报告审核质量闸门：PM 审核 + 结构化补丁 + 字面替换 + 最终确定性校验
 - 报告审核兼容摘要 `outputs/report_review.json` 与不可变审核历史 `report/attempts/<NNN>/`
+- 校验失败 -> validation -> adjust -> resume 的修正闭环
+- 报告关键证据类型的 canonical payload 归一化（kline、indicators、snapshot、news、macro）
 
 ## 报告审核质量闸门
 
@@ -96,6 +98,216 @@ report/
 ```
 
 `outputs/report_review.json` 仅作为兼容入口，保存最新审核摘要和 `history_path`；不可变历史在 `report/attempts/` 中，因此后续重新生成报告不会覆盖之前的审核痕迹。
+
+## 结构化数据引用与人工修正
+
+分析师在文字结论之外输出 `data_refs`，把关键数值、单位、期间、口径和 evidence ID 绑定在一起：
+
+```json
+{
+  "ref_id": "fund-001",
+  "metric": "归属于母公司股东的净利润",
+  "value": 6.45,
+  "unit": "亿元",
+  "period": "2026Q3",
+  "basis": "attributable",
+  "evidence_ids": ["ev-0004"],
+  "quote": "归母净利润 644,782,963.88"
+}
+```
+
+平台会对 `data_refs` 做确定性校验，结果写入角色输出的 `data_ref_validation`：
+
+- `verified`：数值能在引用证据中找到，且 quote/source_path 可核对
+- `partial`：数值找到，但期间或口径未独立核对
+- `rejected`：数值、证据 ID 或 quote 不成立
+- `missing`：角色没有输出 `data_refs`
+
+需要人工修正时使用：
+
+```bash
+tradingagents adjust --run-id <run_id> --role fundamentals_analyst \
+  --ref-id fund-001 --field value --new-value 6.45 \
+  --reason "归母净利润应为 6.45 亿" --evidence-id ev-0004
+```
+
+修正不会覆盖原始输出，而是追加 `manual_adjustments` 审计记录；默认要求修正值重新通过证据校验，修正后会删除下游角色缓存，避免继续使用旧结论。
+
+文本字段也可以用同一个命令修正：
+
+```bash
+tradingagents adjust --run-id <run_id> --role news_analyst \
+  --field narrative --old-text "1832.3" --new-value "183.23" \
+  --reason "证据为 183.23 亿元"
+```
+
+Reporter 草稿也可以修正：
+
+```bash
+tradingagents adjust --run-id <run_id> --role report_generator \
+  --field draft_report --old-text "252.8" --new-value "25.28" \
+  --reason "证据为 25.28 亿元"
+```
+
+`data_ref_validation.downstream_allowed=false` 时，非基础分析师角色会停止执行，必须先修复上游事实或叙述再继续。
+
+支持用 JSON 文件一次提交多条修正：
+
+```json
+{
+  "adjustments": [
+    {
+      "role": "news_analyst",
+      "ref_id": "dr-001",
+      "field": "value",
+      "new_value": "183.23",
+      "reason": "证据为 183.23 亿元",
+      "evidence_ids": ["ev-0028"]
+    },
+    {
+      "role": "news_analyst",
+      "field": "narrative",
+      "old_text": "1832.3",
+      "new_value": "183.23",
+      "reason": "修正 10x 错误"
+    }
+  ]
+}
+```
+
+```bash
+tradingagents adjust --run-id <run_id> --file corrections.json
+```
+
+文件模式和 CLI 模式都会追加 `manual_adjustments`，其中 `source` 记录为 `cli` 或 `file`，`source_file` 记录文件路径。
+
+## 查看校验结果与生成修正建议
+
+`tradingagents validation` 可以汇总一次 run 的所有 `data_refs` 和规则校验结果：
+
+```bash
+tradingagents validation --run-id <run_id>
+tradingagents validation --run-id <run_id> --role news_analyst
+tradingagents validation --run-id <run_id> --format json
+```
+
+可以直接生成修正建议：
+
+```bash
+tradingagents validation --run-id <run_id> \
+  --suggest-corrections suggestions.json
+```
+
+建议文件包含：
+
+- `adjustments`：可以自动修正的项，例如 10x 数值错误
+- `manual_review`：需要人工判断的项，例如单位不识别、派生值缺少公式、多个候选值
+
+`manual_review` 项默认带有空白的 `field`、`new_value`、`reason`，以及 `required_fields`、`recommended_field`、`alternative_fields` 提示。例如派生值缺公式时：
+
+```json
+{
+  "recommended_field": "formula",
+  "alternative_fields": ["source_path"]
+}
+```
+
+`recommended_field` 只是建议，最终仍要填写具体的 `field`、`new_value`、`reason`。人工确认时补成类似：
+
+```json
+{
+  "role": "sentiment_analyst",
+  "ref_id": "DR-02",
+  "confirmed": true,
+  "field": "value",
+  "new_value": "1.0",
+  "reason": "回购上限 1 亿元",
+  "evidence_ids": ["ev-0028"]
+}
+```
+
+`adjust --file` 只会执行 `confirmed: true` 的 `manual_review` 项。
+
+数值校验按基础单位比较：`17.3 亿元` 和 `1,730,000,000 RMB` 是等价表达，都会被接受；`17.3 RMB` 不等价，会被拒绝。希望保留 `17.30亿元` 这种表达时，可以在同一条修正里同时写 `new_value: 17.3` 和 `new_unit: "亿元"`：
+
+```json
+{
+  "role": "news_analyst",
+  "ref_id": "DR003",
+  "confirmed": true,
+  "field": "value",
+  "new_value": 17.3,
+  "new_unit": "亿元",
+  "reason": "17.30亿元，保留亿元表达"
+}
+```
+
+`adjust --file` 会一次性应用并校验。
+
+`adjustments` 可以直接作为 `tradingagents adjust --file` 的输入，用户可以先检查、修改，再执行。
+
+## 校验不通过时的处理流程
+
+校验不通过时，当前 run 会停止，不会带着 rejected 数据继续下游。推荐的应用流程是：
+
+```text
+tradingagents run
+  -> 分析师输出 data_refs
+  -> data_refs / 规则校验
+  -> 通过：继续 Research Manager -> Trader -> Risk -> Reporter -> PM
+  -> rejected / blocking：停止当前 run
+        |
+        +-> tradingagents validation --run-id <run_id>
+        |     查看具体矛盾点：报告值、证据值、quote、failure_kind
+        |
+        +-> tradingagents validation --run-id <run_id> \
+        |      --suggest-corrections suggestions.json
+        |     生成可自动修正项和人工判断项
+        |
+        +-> 用户检查 / 修改 suggestions.json
+        |
+        +-> tradingagents adjust --run-id <run_id> --file suggestions.json
+        |     追加 manual_adjustments，重新校验，清理下游缓存
+        |
+        +-> tradingagents run --resume <run_id> [--config <同原 run>]
+              从受影响角色之后继续；标的自动使用原 run 记录
+```
+
+几个关键点：
+
+- `validation` 是只读命令，不会修改 run 数据
+- `adjust` 不覆盖原始角色输出，只追加可审计的 `manual_adjustments`
+- `suggestions.json` 包含 `adjustments` 和 `manual_review` 两部分；只应用 `adjustments` 可能仍然会被阻断，`manual_review` 也需要用户确认并处理（改值、改单位、补 `formula`，或明确接受风险）
+- `manual_review` 项默认 `confirmed: false`；用户确认后改为 `confirmed: true`，并补上具体 `field`、`new_value`、`reason`，`adjust --file` 就会按人工确认的结果执行
+- `--resume` 与 `--ticker` 互斥；续跑会自动从 `evidence_manifest.json` 读取原标的，避免文件名和报告内容不一致
+- 修正后下游缓存会失效，`--resume` 会重新执行受影响角色及后续流程
+- 分析师阶段和 Reporter/报告阶段都使用同一套“校验 -> 修正 -> resume”闭环
+- 每次修正、每次报告审核 attempt 都会落盘，便于复盘
+
+## 校验规则框架
+
+确定性校验已经抽成可动态加载的规则。规则可以放在：
+
+```text
+config/validation_rules/
+plugins/validation_rules/
+```
+
+支持 YAML 声明式规则和 Python 自定义规则。每条规则都有 `enabled` 开关，并声明作用域：
+
+- `stage`：`analyst_output` / `report_draft` / `report_final`
+- `roles`：角色 ID 列表或 `["*"]`
+- `evidence_types`：限定证据类型
+- `fields`：限定输出字段
+- `severity` / `blocking`：问题级别和是否阻断下游
+- `priority`：执行顺序
+
+执行顺序固定为：
+
+1. `priority` 升序
+2. 同一 priority 按 `rule_id` 字母序
+
+规则冲突暂不自动消解，需要按 scope、enabled 或 severity 逐案处理。当前内置的 `data_refs` 规则是规则框架的第一个基础规则；`config/validation_rules/` 预置了 `news_fund_flow_scale`、`profit_attribution`、`period_label` 和 `report_numeric_scale`，其中 `report_numeric_scale` 在 finalize 阶段检查报告中的 10x 数值错误。
 
 ## 编排亮点：生产/消费契约驱动
 

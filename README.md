@@ -176,7 +176,7 @@ The plugin manager recursively scans Python files in the specified directories. 
 
 Provider, role, and LLM IDs in the recipe must match the IDs declared by the plugins. Custom analyst, project manager, and report review prompt templates can be placed in a plugin directory's `templates/` folder and referenced in the role configuration. Templates are rendered with Jinja2. Each `--plugin-dir` contributes a `templates/` search path, for example `./my_plugins/templates/`.
 
-The final report is generated from the reporter preset's `report_spec.yaml` (for example `templates/report/us/simple/report_spec.yaml`) and then reviewed by the Project Manager using `templates/review/pm_review_spec.yaml`. Plugin template paths are used for analyst, project manager, and review prompts.
+The final report is generated from the default reporter preset's `report_spec.yaml` (`templates/report/default/report_spec.yaml`) and then reviewed by the Project Manager using `templates/review/pm_review_spec.yaml`. Plugin template paths are used for analyst, project manager, and review prompts.
 
 ## Run Artifacts and Resuming
 
@@ -189,10 +189,10 @@ By default, each run writes its records to `runs/<run_id>/`, typically including
 - `prompts/`: Prompts saved according to the configured persistence strategy
 - `run.log` and `integrity.chain`: Run log and evidence integrity record
 
-If a run is interrupted, resume it with its run ID:
+If a run is interrupted, resume it with its run ID. The ticker is read from the original run so a resume cannot silently switch symbols; `--ticker` and `--resume` cannot be combined:
 
 ```bash
-tradingagents run --ticker AAPL --resume <run_id>
+tradingagents run --resume <run_id>
 ```
 
 ## Analyst Orchestration
@@ -236,12 +236,11 @@ The plan lists the topological order, initial ready set, dependency levels, and 
 ## CLI Reference
 
 ```text
-tradingagents run --ticker <symbol>
+tradingagents run (--ticker <symbol> | --resume <run_id>)
   [--config <YAML path>]
   [--plugin-dir <plugin directory> ...]
   [--lang <language code>]
   [--set KEY=VALUE ...]
-  [--resume <run_id>]
 
 tradingagents plan [--config <YAML path>] [--set KEY=VALUE ...] [--format table|json] [--output <path>]
 

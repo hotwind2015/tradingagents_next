@@ -186,6 +186,7 @@ plugins/
 | **文件 = Provider** | 一个 `.py` = 一个 Provider，必须声明 `provider_id` |
 | **provides 精准声明** | `provides = {"market_raw_kline"}` 只声明本文件产出的类型 |
 | **能力声明** | 在类上定义 `capabilities: dict[str, ProviderCapability]` |
+| **canonical payload** | 报告关键证据类型必须符合 `tradingagents/providers/canonical.py` 的 canonical schema；详见 §9.4 和 `docs/plugin-development.zh-CN.md` §9.5 |
 | **插件目录优先级** | 本地 `--plugin-dir` > `pip install` 包 > 官方内置 |
 
 ---
@@ -340,7 +341,7 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 |------|------|
 | `evidence_id`、`evidence_type`、`provider`、`method` | 证据身份和来源 |
 | `params`、`metadata`、`summary`、`lineage` 等 | 证据元数据；具体字段以 EvidenceItem schema 为准 |
-| `raw_payload` | Provider 返回的原始业务载荷，结构随 provider 和 method 而异 |
+| `raw_payload` | 报告关键类型使用 canonical schema；provider-specific 类型保留其文档化结构 |
 
 当前 `EvidenceStore` **不会**生成 `_template_meta`、`jinja_paths` 或 `_evidence_meta`。不要要求模板作者依赖这些字段，也不要把它们描述成当前 raw 文件格式。
 
@@ -372,7 +373,11 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 ### 9.4 Provider 合规要求
 
 - `RawEvidence.raw_payload` 必须是可 JSON 序列化的 dict。
-- Provider payload 保持来源结构；索引/schema 工具反映实际字段，不得假设 EvidenceStore 会添加模板元数据或改写 payload。
+- 报告关键类型（`market_raw_kline`、`market_indicators`、`market_verified_snapshot`、`news_raw`、`global_news_raw`、`macro_raw`）必须归一化到 `tradingagents/providers/canonical.py` 约定的 canonical schema；字段统一小写 `snake_case`，数值为 JSON number 或 `null`，时间序列按日期升序。详细合同见 `docs/plugin-development.zh-CN.md` §9.5。
+- Provider payload 必须保存请求窗口内的完整数据，不得只保存 `head(N)` 预览；下游计算（如技术指标）必须读取完整数据，不能复用预览字段。
+- `DataRouter` 落盘前统一调用 canonicalization；转换失败回退原始 payload 并记录 `run.canonical_payload_failed`，不符合 canonical schema 时记录 `run.canonical_schema_warning`。新增 provider 不得把 `Close`/`close`/`c`、CSV/list、`N/A` 字符串等差异直接留给模型处理。
+- `canonical.py` 的字段映射只兼容现有预置 provider 的已知源结构，不是可扩展的 alias 注册表；新增 provider 应直接输出 canonical payload。
+- `financials_raw`、`fundamentals_raw`、`insider_raw`、`sentiment_social_*` 暂不做跨 provider 语义归一化，但必须可 JSON 序列化、在 provider schema 中说明字段和单位；`financials_raw` 保持 `statement_type`、`freq`、`csv` envelope，行项目名称可保留 provider 原始标签。
 - 新增 provider 专属字段说明时，应通过 provider schema 或对应的共享 evidence-type 配置明确表达；共享配置只放跨角色成立的数据语义。
 
 ## 10. Evidence 提取工具规范
@@ -415,11 +420,12 @@ evidence_types:
 - 工具返回当前证据实际可确认的 `params`、`metadata`、日期范围、频率、单位和记录数；无法确认的值应标记为未知，不得从 provider 名称或配置提示推断。
 - JSON 中嵌入 CSV 的 payload 必须显式报告 CSV 列，并通过字段工具按列提取；不得把 CSV 列误报为 JSON 顶层字段。大数据返回应有行数上限并报告是否截断；CSV 字段提取默认返回最新 N 行，并通过 `csv_row_selection` 标注选择策略。
 - Analyst 构造证据工具时应传入该角色的 `consumes` 作为 `allowed_evidence_types`，并默认关闭 `include_analysis_outputs`；证据类型范围必须由工具运行时对列表、搜索、schema 和 raw 提取一并执行，不能只依赖提示词约束。Reporter 等确需跨角色读取的场景保留显式宽范围配置。
-- DataRouter 只接受 provider 声明 `provides` 的请求类型，并校验返回的 `RawEvidence.evidence_type` 与请求一致；写入 manifest 时保留 provider 返回的 `params`。
+- DataRouter 只接受 provider 声明 `provides` 的请求类型，并校验返回的 `RawEvidence.evidence_type` 与请求一致；写入 manifest 时保留 provider 返回的 `params`。落盘前必须调用 `tradingagents/providers/canonical.py` 归一化报告关键类型，并按 canonical schema 校验；失败或不合规只能显式告警/回退，不能静默接受 provider 结构差异。
 
 ## 11. PM / Team 调度边界
 
 - Orchestrator 负责配置、插件、证据采集与上下文准备，随后调用 PM；不得在 Orchestrator 中编排 Analyst 或 Reporter。
+- `--resume` 与 `--ticker` 互斥；续跑标的必须从 `evidence_manifest.json` 的 `ticker` 读取，旧 run 未记录时按证据摘要中的 `for <ticker>` 回退推断。禁止用续跑参数覆盖原始标的，否则报告文件名和内容会使用不同标的。
 - PM 使用同步 LangGraph `StateGraph` 串联 Analyst、Reporter 草稿、PM 审核和最终落盘：`analysts -> reporters(draft) -> pm_review -> finalize`。分析师先按 `consumes` / `produces` 稳定拓扑排序，同一批可执行角色遵循 Team 配置顺序。缺少角色配置或存在依赖环时必须显式失败。图内不启用 checkpointer，resume 继续依赖 RoleRunner 的逐角色输出缓存。
 - `roles.project_manager.args.orchestration` 支持 `analyst_mode`（`sequential` 默认 / `parallel` / `auto`）、`max_parallel` 和 `respect_dependencies`。`auto` 按拓扑层级分批、同层线程池并行，`parallel` 按 ready 集合动态调度；依赖继续由角色 `consumes` / `produces` 推导，不在编排配置中重复声明。并行模式必须通过 `RoleRunner` 的输出锁和角色实例锁保护共享状态，单个角色失败必须显式传播。
 - Research Manager 的多空辩论在 `analyze()` 内部执行 `bull_opening -> bear_opening -> judge_synthesis`（后续扩展 rebuttal），Bull/Bear 不作为 Team 顶层角色。配置位于 `roles.research_manager.args.debate`，提示词在同一条 `research_manager_spec.yaml` 的 `debate.bull` / `debate.bear` / `debate.judge` 段；完整 transcript 写入 `outputs/research_debate.json`，对外 `ResearchManager` 输出合同保持不变。Bull/Bear 使用 `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台从 key_points 汇总；Judge 使用 `key_evidence_summary: [{claim, evidence_ids}]` 并据此派生最终引用，避免全量复制上游引用。`max_key_points` / `max_evidence_per_claim` 控制引用结构，`max_citations_per_turn` 仅作为安全上限，超限时告警但不静默裁剪论点。
@@ -453,6 +459,13 @@ evidence_types:
 - 若 Analyst 的最终结构化输出无法解析，最多执行一次 YAML/Jinja 配置的无工具格式修复；仍不符合合同必须显式失败，不得用空字段或默认结论伪装成功。
 - Analyst 的 YAML/Jinja 模板应同时作为 RoleRunner 校验和持久化的 `role.template`，`analyze()` 使用同一份渲染配置生成实际消息；不得在 Python 中维护另一套提示正文。配置至少拆分 system/user，并对工具轮次等运行边界进行校验。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
+- 分析师输出在 narrative 之外应提供 `data_refs`：每条包含 `ref_id`、`metric`、`value`、`unit`、`period`、`basis`、`evidence_ids`，并尽量提供 `quote` 或 `source_path`；派生指标提供 `formula` 和 `inputs`。`quote` 支持映射条目写法（如 `values["2026-12-08"]: 51.19`），校验器会解析路径并核对键和值，不能只靠文本包含匹配。
+- 数值校验按基础单位比较：`17.3 亿元` 与 `1,730,000,000 RMB` 等价，但 `17.3 RMB` 不等价；合法的单位表达形式应被接受，不能把单位差异误判为篡改。`3007372026年`、`30073711月` 等 ticker+日期拼接串不参与数值扫描和 closest_matches。`RoleRunner` 通过 `tradingagents/evidence/data_refs.py` 做确定性校验，结果写入 `fields["data_ref_validation"]`（`verified` / `partial` / `rejected` / `missing`）。`quote` 不是逐字匹配时降级为 warning/partial，只有数值找不到或 `source_path` 的数值/字段口径不匹配才 `rejected`；负号可以由 `下跌/减少` 等上下文推断，但必须记录 warning。缓存角色输出在 resume 时会重新执行 data_refs 校验。
+- 人工修正通过 `tradingagents adjust` 追加 `manual_adjustments`，不覆盖原始输出；修正必须重新通过证据校验，默认拒绝未验证值，只有 `--allow-unverified` 才保存为 `manual_override`。修正后删除下游 `outputs/<role>.json` 缓存，强制后续角色重跑，避免继续使用旧结论。`adjust` 同时支持 `narrative` / `research_conclusion` / `bull_case` / `bear_case` / `draft_report` 的文本修正，并重新执行 data_refs 校验；支持 `--file` 批量 JSON 修正，每条记录写入 `source`（`cli` / `file`）、`source_file` 和 `confirmed`。`manual_review` 项只有 `confirmed: true` 且补充具体 `field`/`new_value`/`reason` 后才会被 `adjust --file` 执行；需要同时改数值和单位时可在同一条修正里提供 `new_unit`（例如 `value: 17.3` + `new_unit: 亿元`）。
+- `data_ref_validation.downstream_allowed=false` 时，`RoleRunner` 在运行非基础分析师角色前必须阻断并明确提示；修复上游事实或叙述后重新校验，才能继续下游。
+- `data_ref_validation.rejected` 必须包含 `failure_kind`、`report`、`closest_matches`、`suggestion`，必要时包含 `suggestion_adjustment`；日志按角色分组，直接显示报告值、证据值、quote 和修正建议。`tradingagents validation --run-id <run_id>` 汇总本次 run 的 data_refs/规则校验，`--suggest-corrections <path>` 生成 `adjustments` + `manual_review` 建议文件，供用户判断后交给 `tradingagents adjust --file`。`manual_review` 项必须包含 `required_fields`、`recommended_field`、`alternative_fields` 和空白的 `field`/`new_value`/`reason`；`recommended_field` 只是修正方向提示，不能替代用户填写具体值。
+- 校验不通过时当前 run 必须停止，不能带 rejected 数据继续下游；推荐流程是 `validation` 查看原因 -> 用户检查/修改建议 -> `adjust` 修正 -> `--resume` 从受影响角色之后继续。`adjust` 后下游缓存失效，原始角色输出只追加 `manual_adjustments`，不覆盖。
+- 确定性校验统一通过 `tradingagents/validation/` 规则框架执行。规则可放在 `config/validation_rules/` 或 `plugins/validation_rules/`，支持 YAML 和 Python；每条规则必须声明 `id`、`enabled`、`stage`、`roles`、`severity`、`blocking`，执行顺序为 `priority` 升序、同优先级按 `rule_id` 字母序。规则冲突暂不自动消解，由规则作用域、开关和 severity 逐案处理。内置 `data_refs` 是第一个基础规则；`news_fund_flow_scale`、`profit_attribution`、`period_label`、`report_numeric_scale` 作为预置外部规则放在 `config/validation_rules/`。`report_numeric_scale` 在 `finalize_report` 的 `report_final` 阶段运行。校验结果写入 `fields["rule_validation"]` 并参与下游阻断。
 - 已经通过 logging 写入 `run.log` 后继续抛出的异常，应在抛出前调用 `tradingagents.logging.mark_error_logged()` 标记；`run` 子命令只对未标记异常补充终端错误输出，避免同一个错误在终端重复打印。
 - `RoleRunner` 通过 `llm_service.resolve(tier)` 提供 `model_config`，通过 `llm_service.client(tier)` / `llm_service.chat_model(tier)` 注入 `llm_client` 和 `langchain_llm`；不得再保留自建客户端或全局共享 deep 模型的旁路。
 - PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。
