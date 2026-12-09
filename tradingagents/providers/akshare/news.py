@@ -7,7 +7,9 @@ Provides:
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -75,6 +77,129 @@ GLOBAL_NEWS_SINA_COL_MAP = {
     "链接": "url",
 }
 
+# Eastmoney search API used directly for company news.  The akshare wrapper
+# currently strips "(<em>" and "</em>)" as whole strings, which also removes
+# the original parentheses from titles.  Calling the same endpoint with empty
+# preTag/postTag keeps the source text intact.
+_EASTMONEY_SEARCH_URL = "https://search-api-web.eastmoney.com/search/jsonp"
+_EASTMONEY_CALLBACK = "jQuery35101792940631092459_1764599530165"
+_EASTMONEY_HEADERS = {
+    "accept": "*/*",
+    "accept-encoding": "gzip, deflate, br, zstd",
+    "accept-language": "en,zh-CN;q=0.9,zh;q=0.8",
+    "cache-control": "no-cache",
+    "connection": "keep-alive",
+    "host": "search-api-web.eastmoney.com",
+    "pragma": "no-cache",
+    "sec-ch-ua": '"Chromium";v="142", "Google Chrome";v="142", "Not_A Brand";v="99"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "script",
+    "sec-fetch-mode": "no-cors",
+    "sec-fetch-site": "same-site",
+    "user-agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/142.0.0.0 Safari/537.36"
+    ),
+}
+
+
+def _clean_news_text(value: Any) -> str:
+    text = str(value or "")
+    text = re.sub(r"<[^>]+>", "", text)
+    return text.replace("\u3000", "").replace("\r\n", " ").strip()
+
+
+def _repair_ticker_title(title: str, symbol: str) -> str:
+    """Restore parentheses that akshare's fallback wrapper may have removed."""
+    code = str(symbol or "").split(".")[0]
+    if not code.isdigit():
+        return title
+    title = re.sub(
+        rf"(?<!\d){re.escape(code)}((?:19|20)\d{{2}})(?=年)",
+        rf"({code})\1",
+        title,
+    )
+    return re.sub(
+        rf"(?<!\d){re.escape(code)}(\d{{1,2}})(?=月)",
+        rf"({code})\1",
+        title,
+    )
+
+
+def _fetch_eastmoney_company_news(symbol: str, limit: int) -> list[dict[str, Any]]:
+    """Fetch company news directly from Eastmoney with original punctuation."""
+    try:
+        from curl_cffi import requests as http_requests
+    except ImportError:
+        import requests as http_requests
+
+    page_size = max(1, min(int(limit or 10), 100))
+    inner_param = {
+        "uid": "",
+        "keyword": symbol,
+        "type": ["cmsArticleWebOld"],
+        "client": "web",
+        "clientType": "web",
+        "clientVersion": "curr",
+        "param": {
+            "cmsArticleWebOld": {
+                "searchScope": "default",
+                "sort": "default",
+                "pageIndex": 1,
+                "pageSize": page_size,
+                "preTag": "",
+                "postTag": "",
+            }
+        },
+    }
+    params = {
+        "cb": _EASTMONEY_CALLBACK,
+        "param": json.dumps(inner_param, ensure_ascii=False),
+        "_": "1764599530176",
+    }
+    headers = {
+        **_EASTMONEY_HEADERS,
+        "referer": f"https://so.eastmoney.com/news/s?keyword={symbol}",
+    }
+    response = http_requests.get(
+        _EASTMONEY_SEARCH_URL, params=params, headers=headers, timeout=20
+    )
+    response.raise_for_status()
+    text = response.text.strip()
+    match = re.search(r"^[^(]*\((.*)\)\s*;?\s*$", text, re.DOTALL)
+    payload = json.loads(match.group(1) if match else text)
+    cms = (payload.get("result") or {}).get("cmsArticleWebOld")
+    if isinstance(cms, dict):
+        items = cms.get("list") or []
+    elif isinstance(cms, list):
+        items = cms
+    else:
+        items = []
+
+    articles: list[dict[str, Any]] = []
+    for item in items[:page_size]:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_news_text(item.get("title"))
+        content = _clean_news_text(item.get("content"))
+        if not title and not content:
+            continue
+        url = item.get("url") or ""
+        if not url and item.get("code"):
+            url = f"http://finance.eastmoney.com/a/{item['code']}.html"
+        articles.append(
+            {
+                "title": title,
+                "content": content,
+                "pub_time": str(item.get("date") or ""),
+                "source": str(item.get("mediaName") or ""),
+                "url": str(url),
+            }
+        )
+    return articles
+
 
 class AKShareNewsProvider:
     """AKShare News Provider.
@@ -127,8 +252,29 @@ class AKShareNewsProvider:
         start_date = req.params.get("start_date", (datetime.now().strftime("%Y-%m-%d")))
         end_date = req.params.get("end_date", datetime.now().strftime("%Y-%m-%d"))
         limit = req.params.get("limit", self.article_limit)
+        i18n = get_i18n()
 
-        # 1. 东财新闻
+        # 1. 东财搜索 API 直连（保留原始标题标点，避免 akshare 包装层的括号 bug）
+        try:
+            articles = _fetch_eastmoney_company_news(symbol, limit)
+            if articles:
+                summary = i18n.t(
+                    "providers.akshare.news.news_summary",
+                    ticker=req.ticker,
+                    count=len(articles),
+                )
+                return [RawEvidence(
+                    evidence_type="news_raw",
+                    provider=self.provider_id,
+                    method="eastmoney_search",
+                    params={"start_date": start_date, "end_date": end_date, "limit": limit},
+                    summary=summary,
+                    raw_payload={"articles": articles, "symbol": req.ticker},
+                )]
+        except Exception as e:
+            logger.warning(f"东财新闻直连获取失败 {symbol}: {e}")
+
+        # 2. akshare 东财新闻兜底
         try:
             import akshare as ak
             df = ak.stock_news_em(symbol=symbol)
@@ -148,10 +294,13 @@ class AKShareNewsProvider:
                 df = df.head(limit)
 
                 articles = self._serialize_articles(df.to_dict(orient="records"))
+                for article in articles:
+                    if isinstance(article.get("title"), str):
+                        article["title"] = _repair_ticker_title(
+                            article["title"], req.ticker
+                        )
             else:
                 articles = []
-
-            i18n = get_i18n()
 
             summary = i18n.t(
                 "providers.akshare.news.news_summary",
@@ -170,7 +319,7 @@ class AKShareNewsProvider:
         except Exception as e:
             logger.warning(f"东财新闻获取失败 {symbol}: {e}")
 
-        # 2. 财新新闻 (备选)
+        # 3. 财新新闻 (备选)
         try:
             import akshare as ak
             df = ak.stock_news_main_cx()
