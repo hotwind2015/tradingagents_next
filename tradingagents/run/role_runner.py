@@ -11,6 +11,7 @@ from tradingagents.models.recipe import RoleSpec
 from tradingagents.roles.base import RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.run.context import RunContext
+from tradingagents.run.language_check import warn_if_language_drift
 from tradingagents.validation import run_validation_rules
 
 _OUTPUT_LOCK = threading.RLock()
@@ -99,6 +100,12 @@ class RoleRunner:
             )
             if validation is not None:
                 self.state_manager.save_output(role_spec.role_id, cached_output)
+            warn_if_language_drift(
+                cached_output,
+                self.output_language,
+                logger=self.logger,
+                i18n=self.i18n,
+            )
             self._record_output(role_spec.role_id, cached_output, parent_ctx, state)
             return cached_output
 
@@ -138,6 +145,12 @@ class RoleRunner:
             parent_ctx.evidence,
             role_spec.role_id,
             logger_instance=self.logger,
+        )
+        warn_if_language_drift(
+            output,
+            self.output_language,
+            logger=self.logger,
+            i18n=self.i18n,
         )
         self.state_manager.save_output(role_spec.role_id, output)
         self._record_output(role_spec.role_id, output, parent_ctx, state)

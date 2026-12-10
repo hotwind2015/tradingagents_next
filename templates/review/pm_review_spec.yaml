@@ -81,6 +81,8 @@ prompts:
   user: |-
     Review the draft report for {{ ticker }} from run {{ run_id }}.
 
+    Write review_summary, issues, and every other text field in {{ output_language }}, even when the draft, evidence, or analyst outputs are in another language. Keep JSON keys and evidence IDs unchanged.
+
     Configured analyst outputs:
     {{ analyst_outputs | tojson }}
 

@@ -40,6 +40,8 @@ reporter:
     user: |-
       请为 {{ ticker }} 生成完整的客观分析报告。
 
+      无论证据或上游分析使用什么语言，报告正文必须使用 {{ output_language }}，JSON 键和证据 ID 保持不变。
+
       已有分析师输出（JSON）：
       {{ analyst_outputs | tojson }}
 

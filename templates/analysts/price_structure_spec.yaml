@@ -39,6 +39,8 @@ prompts:
 
     The upstream analyses are provided in the context. First inspect the available market evidence for price, volume, indicator, and volatility structure. Then produce the structural assessment. Cite every material factual claim with the corresponding evidence ID in the final JSON.
 
+    Write the narrative and every other text field in {{ output_language }}, even when the evidence or upstream analyses are in another language. Keep JSON keys and evidence IDs unchanged.
+
   forced_final: |-
     The allowed tool rounds are exhausted. Do not request more tools. Synthesize the upstream analyses and any market evidence already returned, identify any gaps, and return the required JSON object now. Do not fill gaps with assumptions.
 

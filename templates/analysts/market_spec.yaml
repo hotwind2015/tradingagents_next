@@ -28,12 +28,14 @@ prompts:
     - narrative: a clear, sufficiently detailed technical assessment for the Project Manager; include a compact Markdown table of key evidence-backed signals when useful
     - core_signals: an object containing the principal trend, momentum, volatility, volume, and level observations that are actually supported
     - cited_evidence: the evidence IDs used, copied from tool results
-    - data_refs: list of objects with ref_id, metric, value (number), unit, period, basis, evidence_ids, and quote/source_path; optional formula/inputs. Every number in the narrative must be represented here.
+    - data_refs: list of objects with ref_id, metric, value (number), unit, period, basis, evidence_ids, and quote/source_path; optional formula/inputs. Every number in the narrative must be represented here. When provided, inputs must be a list of strings (reference IDs or "name=value"), never objects or numbers.
     - data_suggestions: list of missing or insufficient data items; each item must contain category, suggested_evidence_type (an existing canonical type from the evidence index, or a proposed snake_case type for new data), suggestion, reason, and priority (high/medium/low); optionally include fields (list), coverage, and impact. Use an empty list when none.
   user: |-
     Analyze {{ ticker }} from the market evidence already stored in run {{ run_id }}. Provide a detailed, nuanced market view for downstream analysis, not a trade decision.
 
     The evidence index below lists the exact IDs available for this role. Batch-read the fields you need with get_evidence_fields using evidence_ids, and cover every evidence type before the final answer. Cite every material factual claim with the corresponding evidence ID in the final JSON.
+
+    Write the narrative and every other text field in {{ output_language }}, even when the evidence or upstream analyses are in another language. Keep JSON keys and evidence IDs unchanged.
   forced_final: |-
     The allowed tool rounds are exhausted. Do not request more tools. Synthesize the evidence already returned, identify any evidence you could not retrieve, and return the required JSON object now. Do not fill gaps with assumptions.
   output_repair: |-
