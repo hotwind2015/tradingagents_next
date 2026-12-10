@@ -514,6 +514,46 @@ evidence_types:
 - **不自动提交**：Agent 在 build/代码模式下完成修改后，**禁止自动执行 git commit**；必须等待用户明确要求才提交。
 - 最终交接简洁列出主要改动、验证结果和未完成/阻塞项；计划文件需与实际实现状态一致。
 
+## 15. 发版说明规范
+
+### 文件与命名
+
+- 发版说明统一放在 `docs/release-notes/`，版本号以 Git tag 为准。
+- 双份为准源：`<version>.md`（英文）与 `<version>.zh-CN.md`（中文）；预览版用 `<version>-preview[.N]`，正式版使用不带后缀的 `<version>`，两者可并存且互不覆盖。
+- 版本累积后维护 `docs/release-notes/README.md` 作为版本索引（版本号、发布日期、预览/正式、两份文件链接）。
+
+### 双语一致性（强制）
+
+| 规则 | 说明 |
+|------|------|
+| 章节对应 | 中英文的标题层级、编号（Highlights / New Features 1..N / Migration Guide / Stats 等）必须一一对应 |
+| 不译内容 | 命令、CLI 参数、配置键、文件路径、evidence ID、角色 ID、数字与统计口径一律保留原样 |
+| Stats 对齐 | 提交数、文件数、增删行数、模块数、命令数在两版中必须完全一致 |
+| 状态声明 | 预览版必须显式标注 preview / pre-release 及不建议生产使用；正式版标注正式发布 |
+| 导航 | 英文版顶部提供中文导航链接（`**中文版**：[…](<version>.zh-CN.md)`）；中文版可选提供反向链接 |
+
+### 内容结构
+
+按以下顺序组织，缺项应说明原因而非删除：
+
+1. 标题 + 状态 + 对比基线 + 变更规模
+2. 🎯 Highlights（领域/摘要表格）
+3. ✨ New Features（按能力编号，含角色变化表格）
+4. 🔧 Improvements & Fixes（类型/说明表格）
+5. 📦 Dependency Changes（无变化时明确写"无新增依赖"）
+6. 🔄 Migration Guide（含破坏性变更与配置迁移步骤）
+7. 📊 Stats（提交数、文件数、增删行数、新增模块与命令）
+8. 🧪 Verified（仅写实际执行过的检查；未跑 E2E 必须显式标注）
+9. ⚠️ Known Limitations（与 roadmap 的延后项对齐）
+
+### 发布流程
+
+- 顺序固定为：**文件落盘 → 人工预览确认 → 打 tag → 建 Release**；不得先发 Release 再补文件。
+- Release body 直接使用英文全文，顶部保留中文导航；仓库不可公开访问时，改为 `<details>` 折叠中文全文，内容必须与 `.zh-CN.md` 完全一致。
+- 预览版：tag 带 `-preview` 后缀，创建 Release 时必须加 `--prerelease`，避免占用 `Latest`；正式版不得复用预览版 tag。
+- 建议先 `gh release create <tag> --draft [--prerelease] --notes-file <file>` 检查排版，确认后再 `gh release edit <tag> --draft=false`。
+- 未安装 `gh` 或需要脚本化时，可通过 GitHub API 创建 Release；同一 tag 只能有一个 Release，禁止用新 Release 覆盖历史说明。
+
 ---
 
-> **更新规则**：修改架构模式、i18n 用法、目录结构、**模板规范、Evidence Schema、PM/Reporter 调度边界、角色执行合同、LLM 限流重试或 Agent 协作规范**时，**必须同步更新本文档**。
+> **更新规则**：修改架构模式、i18n 用法、目录结构、**模板规范、Evidence Schema、PM/Reporter 调度边界、角色执行合同、LLM 限流重试、发版说明规范或 Agent 协作规范**时，**必须同步更新本文档**。
