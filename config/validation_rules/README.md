@@ -71,6 +71,16 @@ def check(ctx):
 
 Python 规则必须定义 `RULE_ID` 和 `check(ctx)`。
 
+## 临时关闭拦截（仅校验）
+
+调试新分析能力时，不要逐个修改规则文件里的 `SEVERITY` / `BLOCKING`（部分规则的 `check()` 会直接设置 issue 字段）。统一使用运行开关：
+
+```dotenv
+TRADINGAGENTS_VALIDATION_BLOCKING=0
+```
+
+规则仍会执行并记录 issues，但不会阻断下游；恢复时删除该变量或设为 `1`。详见 [`docs/validation-guide.zh-CN.md`](../../docs/validation-guide.zh-CN.md) §10.1。
+
 ## 当前预置规则
 
 | 规则 | 作用 |
@@ -80,6 +90,7 @@ Python 规则必须定义 `RULE_ID` 和 `check(ctx)`。
 | `profit_attribution` | 检测把合并净利润标成归母净利润 |
 | `holder_concentration_method` | 检测前 N 大股东集中度用持股比例直接相加、而不是按持股数合计除以总股本 |
 | `period_label` | 检查 TTM 标签和季度数据不一致 |
+| `narrative_amount_scale` | 下游分析（Research/Risk/价格结构）文本中的亿元金额与引用证据仅差 10x 时告警/拦截 |
 | `report_numeric_scale` | 报告阶段检查资金流/融资余额的 10x 缩放错误 |
 
 `news_fund_flow_scale`、`profit_attribution`、`period_label`、`report_numeric_scale` 都在本目录下，修改文件里的 `ENABLED` 即可开关。

@@ -163,6 +163,37 @@ def _parse_number(value: Any) -> float:
     raise ValueError("data_refs value must be numeric")
 
 
+def _coerce_optional_text(value: Any) -> str:
+    """Coerce descriptive data_ref fields to text instead of failing the role."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _coerce_inputs(value: Any) -> list[str]:
+    """Accept strings, mappings or lists and normalise them to a string list."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, Mapping):
+        return [json.dumps(value, ensure_ascii=False, default=str)]
+    if isinstance(value, (list, tuple)):
+        items: list[str] = []
+        for item in value:
+            text = _coerce_optional_text(item)
+            if text:
+                items.append(text)
+        return items
+    text = _coerce_optional_text(value)
+    return [text] if text else []
+
+
 def normalize_data_refs(
     raw_refs: Sequence[Mapping[str, Any]] | None,
 ) -> list[dict[str, Any]]:
@@ -205,23 +236,11 @@ def normalize_data_refs(
         formula = item.get("formula")
         inputs = item.get("inputs")
         note = item.get("note")
-        if quote is not None and not isinstance(quote, str):
-            raise ValueError(f"data_refs entry {ref_id} quote must be a string")
-        if source_path is not None and not isinstance(source_path, str):
-            raise ValueError(
-                f"data_refs entry {ref_id} source_path must be a string"
-            )
-        if formula is not None and not isinstance(formula, str):
-            raise ValueError(f"data_refs entry {ref_id} formula must be a string")
-        if inputs is not None and (
-            not isinstance(inputs, list)
-            or not all(isinstance(value, str) for value in inputs)
-        ):
-            raise ValueError(
-                f"data_refs entry {ref_id} inputs must be a string list"
-            )
-        if note is not None and not isinstance(note, str):
-            raise ValueError(f"data_refs entry {ref_id} note must be a string")
+        normalized_quote = _coerce_optional_text(quote)
+        normalized_source_path = _coerce_optional_text(source_path)
+        normalized_formula = _coerce_optional_text(formula)
+        normalized_inputs = _coerce_inputs(inputs)
+        normalized_note = _coerce_optional_text(note)
 
         normalized.append(
             {
@@ -232,13 +251,11 @@ def normalize_data_refs(
                 "period": period,
                 "basis": basis,
                 "evidence_ids": [evidence_id.strip() for evidence_id in evidence_ids],
-                "quote": quote.strip() if isinstance(quote, str) else "",
-                "source_path": (
-                    source_path.strip() if isinstance(source_path, str) else ""
-                ),
-                "formula": formula.strip() if isinstance(formula, str) else "",
-                "inputs": list(inputs or []),
-                "note": note.strip() if isinstance(note, str) else "",
+                "quote": normalized_quote,
+                "source_path": normalized_source_path,
+                "formula": normalized_formula,
+                "inputs": normalized_inputs,
+                "note": normalized_note,
             }
         )
 
@@ -280,8 +297,13 @@ _UNIT_SUFFIXES = _unit_suffixes()
 
 
 def _match_unit_suffix(text: str) -> str | None:
-    tail = (text or "").lstrip()
-    tail_folded = tail.casefold()
+    # Only a short prefix can match a known unit; avoid copying the whole tail
+    # for every number in large evidence payloads.
+    index = 0
+    length = len(text)
+    while index < length and text[index].isspace():
+        index += 1
+    tail_folded = text[index : index + 32].casefold()
     for unit in _UNIT_SUFFIXES:
         if tail_folded.startswith(unit.casefold()):
             return unit
@@ -298,7 +320,7 @@ def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
             number = float(raw)
         except ValueError:
             continue
-        unit = _match_unit_suffix(text[match.end() :])
+        unit = _match_unit_suffix(text[match.end() : match.end() + 64])
         multiplier = None
         if unit is not None:
             multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
@@ -642,6 +664,19 @@ def _build_rejection(
     return details
 
 
+def evidence_texts(
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+) -> list[str]:
+    """Return the text blobs of multiple evidence records, read once each."""
+    return [_evidence_text(evidence_view, evidence_id) for evidence_id in evidence_ids]
+
+
+def value_in_texts(value: float, unit: str, texts: Sequence[str]) -> bool:
+    """Return True when a value appears in any of the prepared evidence texts."""
+    return any(_value_in_text(value, unit, text) for text in texts)
+
+
 def value_in_evidence(
     value: float,
     unit: str,
@@ -649,11 +684,42 @@ def value_in_evidence(
     evidence_view: Any,
 ) -> bool:
     """Return True when a value appears in any of the cited evidence records."""
-    for evidence_id in evidence_ids:
-        text = _evidence_text(evidence_view, evidence_id)
-        if _value_in_text(value, unit, text):
-            return True
-    return False
+    return value_in_texts(value, unit, evidence_texts(evidence_ids, evidence_view))
+
+
+def build_number_index(
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+) -> tuple[list[float], list[float]]:
+    """Parse cited evidence once into plain and unit-scaled number lists."""
+    plain: list[float] = []
+    scaled: list[float] = []
+    for text in evidence_texts(evidence_ids, evidence_view):
+        for number, multiplier in _iter_numbers_with_units(text):
+            if multiplier is None:
+                plain.append(number)
+            else:
+                scaled.append(number * multiplier)
+    return plain, scaled
+
+
+def amount_in_number_index(
+    value: float,
+    unit: str,
+    index: tuple[list[float], list[float]],
+) -> bool:
+    """Check a value as a base-unit amount against a prebuilt number index.
+
+    Both index lists are normalised to base units (for example CNY), so a
+    reported ``1674.4 亿元`` is compared as ``1.6744e11`` rather than as the
+    literal ``1674.4``. This avoids matching unrelated unitless numbers.
+    """
+    plain, scaled = index
+    multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+    base_value = value * multiplier
+    return any(_numbers_match(number, [base_value]) for number in plain) or any(
+        _numbers_match(number, [base_value]) for number in scaled
+    )
 
 
 def evidence_numbers(

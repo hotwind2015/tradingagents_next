@@ -414,6 +414,29 @@ run
 
 `manual_review` 默认是 `confirmed: false`，不会被 `adjust --file` 自动执行。
 
+## 10.1 临时"仅校验不拦截"模式
+
+调试验证新分析能力时，可以让规则继续运行并记录问题，但临时不阻断下游：
+
+```dotenv
+# .env 或进程环境变量
+TRADINGAGENTS_VALIDATION_BLOCKING=0
+```
+
+行为：
+
+- 所有规则照常执行，`fields.rule_validation` 仍记录 issues
+- 所有 `issue.blocking` 强制为 `false`，`status` 降级为 `warning`
+- `data_ref_validation.downstream_allowed` 强制为 `true`
+- PM 审核的 `unresolved high-severity` 和 `impact=analysis` 问题不再阻止定稿，改为写入 `report_review.json` 的 `validation.suppressed` 和 `run.log` warning
+- 首次生效时在 `run.log` 输出一次 `Validation-only mode is active` 警告
+
+注意：
+
+- 被抑制的审核问题仍完整保留在 attempt 历史和 `run.log`，便于事后复盘
+- 恢复拦截：删除该环境变量或设为 `1`
+- 该开关用于本地临时验证，不要写入默认配置或提交
+
 ## 11. 未来 UI 的对应关系
 
 当前 CLI/JSON 已经为未来 UI 提供了稳定的数据契约：

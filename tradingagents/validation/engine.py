@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import asdict
 from typing import Any, Iterable
 
@@ -11,12 +12,36 @@ from tradingagents.validation.models import RuleContext, RuleDefinition, Validat
 
 logger = logging.getLogger(__name__)
 
+_FALSE_VALUES = {"0", "false", "no", "off"}
+_validation_only_warned = False
+
+
+def blocking_enforced() -> bool:
+    """Whether validation issues may block downstream roles.
+
+    Controlled by ``TRADINGAGENTS_VALIDATION_BLOCKING`` (default: enabled).
+    The value may come from the process environment or ``.env``.
+    Set it to ``0``/``false`` to run rules for diagnostics only.
+    """
+    raw = os.getenv("TRADINGAGENTS_VALIDATION_BLOCKING")
+    if raw is None:
+        try:
+            from tradingagents.config.settings import get_dynamic_env
+
+            raw = get_dynamic_env("validation_blocking")
+        except Exception:
+            raw = None
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in _FALSE_VALUES
+
 
 class RuleEngine:
     """Run enabled rules in priority then rule_id order."""
 
-    def __init__(self, rules: Iterable[RuleDefinition]):
+    def __init__(self, rules: Iterable[RuleDefinition], enforce_blocking: bool = True):
         self.rules = list(rules)
+        self.enforce_blocking = enforce_blocking
 
     def _selected(self, stage: str, role_id: str) -> list[RuleDefinition]:
         selected = [
@@ -57,8 +82,11 @@ class RuleEngine:
                     issue.severity = rule.severity
                 if rule.blocking and issue.severity == "error":
                     issue.blocking = True
+                if not self.enforce_blocking:
+                    issue.blocking = False
                 issues.append(issue)
         return issues
+
 
 
 def run_validation_rules(
@@ -79,7 +107,8 @@ def run_validation_rules(
     if not isinstance(fields, dict):
         return None
     rules = load_rules(extra_dirs=extra_dirs, disabled_ids=disabled_ids)
-    engine = RuleEngine(rules)
+    enforce_blocking = blocking_enforced()
+    engine = RuleEngine(rules, enforce_blocking=enforce_blocking)
     ctx = RuleContext(
         stage=stage,
         role_id=role_id,
@@ -90,13 +119,22 @@ def run_validation_rules(
         config=config or {},
     )
     issues = engine.run(stage, ctx)
-    blocking = any(issue.blocking for issue in issues)
+    if enforce_blocking:
+        blocking = any(issue.blocking for issue in issues)
+    else:
+        blocking = False
+        data_ref_validation = fields.get("data_ref_validation")
+        if isinstance(data_ref_validation, dict):
+            data_ref_validation["downstream_allowed"] = True
     if any(issue.severity == "error" for issue in issues) or blocking:
         status = "failed"
     elif issues:
         status = "warning"
     else:
         status = "passed"
+    if not enforce_blocking and status == "failed":
+        # Validation-only mode: keep the findings visible without the "failed" gate.
+        status = "warning"
     summary = {
         "status": status,
         "blocking": blocking,
@@ -105,8 +143,18 @@ def run_validation_rules(
         "rule_count": len(engine._selected(stage, role_id)),
     }
     fields["rule_validation"] = summary
+    global _validation_only_warned
+    if not enforce_blocking and not _validation_only_warned:
+        _validation_only_warned = True
+        logger.warning(
+            "Validation-only mode is active "
+            "(TRADINGAGENTS_VALIDATION_BLOCKING=0): rules report issues "
+            "but do not block downstream roles."
+        )
     blocking_issues = [
-        issue for issue in issues if issue.blocking or issue.severity == "error"
+        issue
+        for issue in issues
+        if issue.blocking or (enforce_blocking and issue.severity == "error")
     ]
     if not log:
         return summary

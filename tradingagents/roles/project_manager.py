@@ -40,7 +40,7 @@ from tradingagents.report.validation import (
     sections_overlap,
     validate_report,
 )
-from tradingagents.validation import run_validation_rules
+from tradingagents.validation import blocking_enforced, run_validation_rules
 from tradingagents.models.recipe import AnalystOrchestrationConfig, RoleSpec
 from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.llm.context import budget_kwargs
@@ -646,14 +646,20 @@ class ProjectManager(RoleBase):
             if issue.get("severity") == "high"
             and not self._issue_addressed(issue, patches, replacement_results)
         ]
-        if unresolved_high:
-            errors.append(
-                "unresolved high-severity review issues: "
-                + "; ".join(issue["problem"] for issue in unresolved_high)
-            )
         analysis_issues = [
             issue for issue in issues if issue.get("impact") == "analysis"
         ]
+        enforce_blocking = blocking_enforced()
+        suppressed_review_issues: list[str] = []
+        if unresolved_high:
+            message = (
+                "unresolved high-severity review issues: "
+                + "; ".join(issue["problem"] for issue in unresolved_high)
+            )
+            if enforce_blocking:
+                errors.append(message)
+            else:
+                suppressed_review_issues.append(message)
         if analysis_issues:
             details = "; ".join(
                 f"[{issue.get('location') or 'report'}] {issue['problem']}"
@@ -664,9 +670,20 @@ class ProjectManager(RoleBase):
                 )
                 for issue in analysis_issues
             )
-            errors.append(
+            message = (
                 "analysis-impacting review issues require user-initiated "
                 "re-analysis: " + details
+            )
+            if enforce_blocking:
+                errors.append(message)
+            else:
+                suppressed_review_issues.append(message)
+        if suppressed_review_issues:
+            logger.warning(
+                get_i18n().t(
+                    "run.report_review_suppressed",
+                    issues="; ".join(suppressed_review_issues),
+                )
             )
         errors = self._dedupe(errors)
 
@@ -713,6 +730,8 @@ class ProjectManager(RoleBase):
                 "before": validation_before,
                 "after": errors,
                 "rules": report_rule_validation,
+                "validation_only": not enforce_blocking,
+                "suppressed": suppressed_review_issues,
                 "status": "failed" if errors else "passed",
             },
             "warnings": [
@@ -725,7 +744,8 @@ class ProjectManager(RoleBase):
                 and int(result.get("remaining_outside_scope") or 0) > 0
             ]
             + list(review.fields.get("literal_replacement_warnings", []))
-            + list(review.fields.get("review_warnings", [])),
+            + list(review.fields.get("review_warnings", []))
+            + suppressed_review_issues,
             "final": {
                 "path": "",
                 "sha256": "",
