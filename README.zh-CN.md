@@ -33,22 +33,33 @@ flowchart TD
 
 ### 默认团队的 DAG 示例
 
-各分析角色分别消费证据并产出研究结果，再由项目经理汇总。图中的分支表示依赖关系，不代表并发执行；实际 DAG 由配方决定。
+各分析角色分别消费证据并产出研究结果；研究与风险层在角色内部执行多视角辩论，随后由 Reporter 起草报告、项目经理审核并落盘。图中的分支表示依赖关系，不代表并发执行；实际 DAG 由配方决定。
 
 ```mermaid
 flowchart TD
     Evidence["数据提供者获取的证据"] --> Market["市场分析师: market_outlook"]
-    Evidence --> Fundamentals["基本面分析师: fundamental_score"]
+    Evidence --> Sentiment["情绪分析师: sentiment_report"]
     Evidence --> News["新闻分析师: news_impact"]
-    Evidence --> Bull["看多研究员: researcher_thesis"]
-    Evidence --> Bear["看空研究员: researcher_thesis"]
+    Evidence --> Fundamentals["基本面分析师: fundamental_score"]
 
-    Market --> Manager["项目经理汇总团队分析"]
-    Fundamentals --> Manager
-    News --> Manager
-    Bull --> Manager
-    Bear --> Manager
-    Manager --> Final["最终 Markdown 报告"]
+    Market --> Research["研究经理: 多空辩论 -> research_conclusion"]
+    Sentiment --> Research
+    News --> Research
+    Fundamentals --> Research
+
+    Market --> Price["价格结构: price_structure_analysis"]
+    Research --> Price
+
+    Research --> Risk["风险经理: risk_assessment（三方风险辩论）"]
+    Price --> Risk
+    Market --> Risk
+    Sentiment --> Risk
+    News --> Risk
+    Fundamentals --> Risk
+
+    Risk --> Reporter["Reporter: 报告草稿"]
+    Reporter --> Review["项目经理: 审核 + 定稿"]
+    Review --> Final["最终 Markdown/HTML 报告"]
 ```
 
 ## 环境要求
@@ -185,7 +196,7 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 - `report/<ticker>_<preset>_<语言>_<时间戳>.md` 和 `.html`：最终分析报告；未经审核的草稿保存为 `report/draft_<ticker>_<preset>_<语言>.md`
 - `effective_config.yaml`：本次运行使用的有效配置
 - `evidence_manifest.json`、`raw/`：证据清单及原始数据
-- `outputs/`：各角色的结构化输出，包括 `report_review.json`、`data_feedback.json` 和 `orchestration_plan.json`
+- `outputs/`：各角色的结构化输出，包括 `report_review.json`、`data_feedback.json`、`orchestration_plan.json`，以及辩论记录 `research_debate.json` / `risk_debate.json`
 - `prompts/`：按提示词保存策略记录的提示词
 - `run.log`、`integrity.chain`：运行日志和证据完整性记录
 
@@ -232,6 +243,19 @@ tradingagents plan --config config/default.yaml
 ```
 
 输出会列出拓扑顺序、首批可执行角色、依赖层级和上游依赖；运行日志和 `outputs/orchestration_plan.json` 使用同一份计划。
+
+### 本地调试：校验仅报告
+
+验证新分析能力时，可以让确定性校验继续运行，但临时不拦截下游：
+
+```dotenv
+TRADINGAGENTS_VALIDATION_BLOCKING=0
+```
+
+- 规则照常执行并记录 issues，`status` 降级为 `warning`，`data_ref_validation.downstream_allowed` 保持可用
+- PM 审核的 `unresolved high-severity` 和 `impact=analysis` 问题不再阻止定稿，改为写入 `report_review.json` 的 `validation.suppressed` 并记录 warning
+- 首次生效时 `run.log` 会输出一次提示
+- 正式评估前删除该变量或设为 `1`
 
 ## 命令行参数
 

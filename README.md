@@ -33,22 +33,33 @@ The recipe's `team`, `consumes`, and `produces` settings determine which analyst
 
 ### Default Team DAG Example
 
-Analyst roles consume evidence and produce their research independently. The project manager synthesizes their outputs. Branches represent dependencies, not concurrent execution; the actual graph is determined by the recipe.
+Analyst roles consume evidence and produce their research independently. The research and risk layers run internal multi-perspective debates, then the reporter drafts the report and the project manager reviews and finalizes it. Branches represent dependencies, not concurrent execution; the actual graph is determined by the recipe.
 
 ```mermaid
 flowchart TD
     Evidence["Evidence from data providers"] --> Market["Market Analyst: market_outlook"]
-    Evidence --> Fundamentals["Fundamentals Analyst: fundamental_score"]
+    Evidence --> Sentiment["Sentiment Analyst: sentiment_report"]
     Evidence --> News["News Analyst: news_impact"]
-    Evidence --> Bull["Bull Researcher: researcher_thesis"]
-    Evidence --> Bear["Bear Researcher: researcher_thesis"]
+    Evidence --> Fundamentals["Fundamentals Analyst: fundamental_score"]
 
-    Market --> Manager["Project Manager synthesizes team analysis"]
-    Fundamentals --> Manager
-    News --> Manager
-    Bull --> Manager
-    Bear --> Manager
-    Manager --> Final["Final Markdown report"]
+    Market --> Research["Research Manager: bull/bear debate -> research_conclusion"]
+    Sentiment --> Research
+    News --> Research
+    Fundamentals --> Research
+
+    Market --> Price["Price Structure: price_structure_analysis"]
+    Research --> Price
+
+    Research --> Risk["Risk Manager: risk_assessment (three-way debate)"]
+    Price --> Risk
+    Market --> Risk
+    Sentiment --> Risk
+    News --> Risk
+    Fundamentals --> Risk
+
+    Risk --> Reporter["Reporter: draft report"]
+    Reporter --> Review["Project Manager: review + finalize"]
+    Review --> Final["Final Markdown/HTML report"]
 ```
 
 ## Requirements
@@ -186,7 +197,7 @@ By default, each run writes its records to `runs/<run_id>/`, typically including
 - `report/<ticker>_<preset>_<language>_<timestamp>.md` and `.html`: Final analysis report; the unreviewed draft is saved as `report/draft_<ticker>_<preset>_<language>.md`
 - `effective_config.yaml`: Effective configuration used for the run
 - `evidence_manifest.json` and `raw/`: Evidence manifest and raw data
-- `outputs/`: Structured outputs from each role, including `report_review.json`, `data_feedback.json`, and `orchestration_plan.json`
+- `outputs/`: Structured outputs from each role, including `report_review.json`, `data_feedback.json`, `orchestration_plan.json`, and the debate transcripts `research_debate.json` / `risk_debate.json`
 - `prompts/`: Prompts saved according to the configured persistence strategy
 - `run.log` and `integrity.chain`: Run log and evidence integrity record
 
@@ -233,6 +244,19 @@ tradingagents plan --config config/default.yaml
 ```
 
 The plan lists the topological order, initial ready set, dependency levels, and upstream dependencies. The run log and `outputs/orchestration_plan.json` use the same plan.
+
+### Diagnose-only validation
+
+When developing new analysis capabilities, you can keep deterministic validation running without letting it block downstream roles:
+
+```dotenv
+TRADINGAGENTS_VALIDATION_BLOCKING=0
+```
+
+- Rules still run and record issues; `status` is downgraded to `warning` and `data_ref_validation.downstream_allowed` stays usable
+- PM review `unresolved high-severity` and `impact=analysis` issues no longer block finalization; they are recorded under `validation.suppressed` in `report_review.json` and logged as warnings
+- A one-time notice is written to `run.log` when the mode takes effect
+- Remove the variable or set it to `1` before any formal evaluation
 
 ## CLI Reference
 
