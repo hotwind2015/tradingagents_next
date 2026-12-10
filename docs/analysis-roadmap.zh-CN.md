@@ -1,9 +1,9 @@
 # 分析能力演进路线图
 
 > 状态：草案  
-> 更新日期：2026-12-07  
-> 当前阶段：阶段二（Research Manager 多空辩论）  
-> 适用范围：PM 编排、Research Manager 多空辩论、专业分析师扩展
+> 更新日期：2026-12-10  
+> 当前阶段：阶段二（Risk Manager 风险辩论）  
+> 适用范围：PM 编排、辩论式分析方法、专业分析师扩展
 
 ## 0. 新会话入口
 
@@ -124,103 +124,109 @@ roles:
 - `upstream_*` 模式必须存在上游分析依赖；否则 warning 后回退为 `own` 或 `none`
 - 上游模式不提供 `list_evidence` / `list_evidence_types`，只保留只读 `get_evidence` / `get_evidence_fields`
 
-## 4. 阶段二：Research Manager 多空多轮辩论
+## 4. 阶段二：辩论式分析方法
 
-### 4.1 当前状态
+### 4.1 定位与复用边界
 
-当前 `research_manager_spec.yaml` 在一次 LLM 调用中模拟三轮辩论：
-
-- Round 1 Bull Case
-- Round 2 Bear Case
-- Round 3 Synthesis
-
-优点是简单、成本低；缺点是多空观点没有真正独立生成，辩论深度受单次生成能力限制。
-
-### 4.2 目标形态
-
-把辩论改成 `ResearchManager.analyze()` 内部的同步 LangGraph 子图：
+辩论是分析环节的一种**标准分析方法**，用于需要独立观点、相互质疑和综合裁决的角色：
 
 ```text
-bull_opening -> bear_opening -> bull_rebuttal -> bear_rebuttal -> judge_synthesis
+side_a -> side_b -> (side_c) -> judge_synthesis
 ```
 
-可以先实现最小闭环：
+实现统一收敛在 `tradingagents/roles/debate.py`：配置读取与校验、阶段提示词渲染、单方执行（有界工具、格式修复、引用上限）、judge 执行、transcript 落盘。角色只负责自己的输出合同和阶段定义。
 
-```text
-bull_opening -> bear_opening -> judge_synthesis
-```
+当前使用该方法的角色：
 
-再扩展到多轮 rebuttal。
+| 角色 | 阶段 | 状态 |
+|---|---|---|
+| Research Manager | bull → bear → judge | 已实现最小闭环（`max_rounds=1`） |
+| Risk Manager | aggressive → conservative → neutral → judge | 当前任务 |
 
-当前实现状态：已完成最小闭环（`max_rounds=1`），Bull/Bear/Judge 使用同一个 `research_manager_spec.yaml` 中的 `debate` 配置，完整 transcript 写入 `outputs/research_debate.json`；下一阶段加入 `bull_rebuttal` / `bear_rebuttal`，默认 2 轮，允许配置到 3 轮。
+原则：
 
-### 4.3 配置草案
+- 辩论方不作为 Team 顶层角色，放在对应角色的 `analyze()` 内部
+- 辩论方独立调用，不能用单次 LLM 模拟多方（那是过渡实现，不是目标形态）
+- 新增辩论式角色复用 `debate.py`，不复制执行代码
 
-```yaml
-roles:
-  research_manager:
-    args:
-      debate:
-        max_rounds: 2
-        max_tool_rounds_per_turn: 1
-        max_output_repairs: 1
-        max_citations_per_turn: 24
-        max_key_points: 10
-        max_evidence_per_claim: 3
-        bull_model_tier: quick
-        bear_model_tier: quick
-        judge_model_tier: deep
-```
-
-提示词仍放在 `templates/analysts/research_manager_spec.yaml` 的 `debate.bull` / `debate.bear` / `debate.judge` 段；`args.debate` 覆盖运行时轮数、工具轮次和模型档位。
-
-### 4.4 输出合同
-
-保持现有 `research_conclusion` 输出字段不变，包括：
-
-- `research_conclusion`
-- `bull_case`
-- `bear_case`
-- `key_drivers`
-- `key_risks`
-- `scenario_analysis`
-- `bull_bear_table`
-- `narrative`
-- `cited_evidence`
-- `data_suggestions`
-
-这样 PM、Risk Manager 和 Reporter 不需要改接口。
-
-Bull/Bear 的中间输出使用 `key_points: [{claim, evidence_ids}]`，平台汇总生成 `cited_evidence`；Judge 的 `key_evidence_summary` 同样使用 `claim + evidence_ids`，最终引用从该摘要派生，避免把上游全部引用复制进最终结论。
-
-### 4.5 验收标准
-
-- 多空观点分别由独立调用生成
-- 每轮都能读取上游分析师输出和本地证据
-- 轮数可配置，默认 2 轮，允许配置到 3 轮
-- 输出结构不变，PM 审核可直接使用
-- 工具轮次、延迟和 token 成本有明确上限
-- 辩论失败或输出无法解析时显式失败，不静默降级
-
-### 4.6 Risk Manager 风险辩论
-
-Risk Manager 采用与 Research Manager 相同的内部辩论模式：
+### 4.2 Risk Manager 风险辩论（当前）
 
 ```text
 aggressive_risk -> conservative_risk -> neutral_risk -> risk_judge
 ```
 
-原则：
-
-- 三方独立调用，不作为 Team 顶层角色
 - 围绕 `research_conclusion`、`price_structure_analysis` 和四份基础分析讨论风险、情景和失效条件
 - 不围绕买卖计划辩论，不输出买卖方向、目标价、止损、仓位或交易指令
-- 继续使用 `evidence_access: upstream_transitive` 和有界只读核验
-- Bull/Bear 使用的 `key_points: [{claim, evidence_ids}]` 和引用上限同样适用于风险辩论
+- 使用 `evidence_access: upstream_transitive` 和有界只读核验
+- 三方输出 `key_points: [{claim, evidence_ids}]`，judge 据此派生最终 `cited_evidence`
 - transcript 写入 `outputs/risk_debate.json`
-- 默认 `max_rounds: 1`，支持配置到 2-3；以后如需要交易建议，以官方插件形式扩展，不进入主流程
+- 默认 `max_rounds: 1`；本轮只支持 1，`>1` 显式报错，后续再扩展
+- 本轮不给 Risk Manager 增加 `data_refs`；数值校验扩展是独立待办
 
-输出合同保持现有风险字段不变。
+配置草案：
+
+```yaml
+roles:
+  risk_manager:
+    args:
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+      debate:
+        max_rounds: 1
+        max_tool_rounds_per_turn: 1
+        max_output_repairs: 1
+        max_citations_per_turn: 24
+        max_key_points: 10
+        max_evidence_per_claim: 3
+        aggressive_model_tier: quick
+        conservative_model_tier: quick
+        neutral_model_tier: quick
+        judge_model_tier: deep
+```
+
+### 4.3 Research Manager 多轮 rebuttal（后置）
+
+当前已实现最小闭环：
+
+```text
+bull_opening -> bear_opening -> judge_synthesis
+```
+
+目标形态：
+
+```text
+bull_opening -> bear_opening -> bull_rebuttal -> bear_rebuttal -> judge_synthesis
+```
+
+- 将 `max_rounds` 从仅支持 1 扩展到 1-3，默认 2
+- 每轮读取对手上一轮结论和引用证据
+- 对历史做滚动摘要或限制最近轮次，控制上下文长度
+- 多轮 transcript 仍写入 `research_debate.json`
+- 保持 `ResearchManager` 输出合同和引用结构不变
+
+Risk Manager 验证通过后再启动，优先复用 `debate.py` 的轮次编排。
+
+### 4.4 输出合同
+
+Researcher 和 Risk 的最终输出字段保持不变，PM、Reporter 不需要改接口：
+
+- Research Manager：`research_conclusion`、`bull_case`、`bear_case`、`key_drivers`、`key_risks`、`scenario_analysis`、`bull_bear_table`、`narrative`、`cited_evidence`、`data_suggestions`
+- Risk Manager：`risk_assessment`、`aggressive_view`、`conservative_view`、`neutral_view`、`risk_factors`、`mitigation_strategies`、`correlation_analysis`、`stress_test_results`、`aggressive_conservative_table`、`scenario_analysis`、`narrative`、`cited_evidence`、`data_suggestions`
+
+辩论中间输出统一使用 `key_points: [{claim, evidence_ids}]`；judge 的最终引用从这些摘要派生，避免复制上游全部引用。
+
+### 4.5 验收标准
+
+- 各辩论方由独立调用生成，观点确实不同
+- 每方都能读取上游分析输出和有界证据
+- 轮数可配置，超出已实现范围显式报错
+- 输出结构不变，PM 审核可直接使用
+- 工具轮次、延迟和 token 成本有明确上限
+- 辩论失败或输出无法解析时显式失败，不静默降级
+- transcript 完整落盘，便于复盘
+
 
 ## 5. 阶段三：专业分析师扩展
 
@@ -340,8 +346,8 @@ team:
 
 ## 8. 建议推进顺序
 
-1. **PM 编排配置**：`analyst_mode`、`auto` 分层、并发上限
-2. **Research Manager 辩论子图**：先 bull/bear/judge，再多轮
+1. **Risk Manager 风险辩论**：aggressive / conservative / neutral 独立调用 + judge，沉淀 `debate.py`
+2. **Research Manager 多轮 rebuttal**：复用同一套辩论执行与引用约束
 3. **估值/行业/政策分析师**：先角色和提示词，再补 provider
 
-PM 编排是后续所有扩展的基础。先把执行模型、依赖、缓存和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。
+PM 编排和 `debate.py` 是后续扩展的基础：先把执行模型、依赖、缓存、引用和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。

@@ -156,6 +156,46 @@ class CustomProjectManager(ProjectManager):
 
 当前本地 `mock_test_v2.yaml` 将项目经理的 `team` 配置键写为 `project_manager`，而对应角色声明的 `role_id` 是 `mock_pm`。按当前执行器的查找方式，这不会调用 ID 为 `mock_pm` 的自定义项目经理。下方可复制的配方已将三个 ID 对齐，供自定义项目经理使用。
 
+### 5.1 辩论式分析角色
+
+当角色需要多个独立立场互相质疑、再由 judge 综合时，复用 `tradingagents/roles/debate.py`，不要复制执行代码。`ResearchManager` 和 `RiskManager` 是内置参考实现。
+
+角色侧的职责只有三件事：
+
+1. 定义 `sides`（例如 `("bull", "bear")` 或 `("aggressive", "conservative", "neutral")`）
+2. 在 `prepare_context()` 注入上游输出和辩论占位变量
+3. 在 `analyze()` 中依次调用 `load_debate_config` → `prepare_evidence` → `resolve_phase_models` → `run_phase` → `run_judge` → `finalize_debate`
+
+模板在同一条 YAML 下声明 `debate` 段，每个阶段提供 `prompts.system/user/forced_final/output_repair`：
+
+```yaml
+debate:
+  max_rounds: 1
+  max_tool_rounds_per_turn: 1
+  max_output_repairs: 1
+  max_citations_per_turn: 24
+  max_key_points: 10
+  max_evidence_per_claim: 3
+  aggressive_model_tier: quick
+  conservative_model_tier: quick
+  neutral_model_tier: quick
+  judge_model_tier: deep
+  aggressive:
+    prompts: {system: ..., user: ..., forced_final: ..., output_repair: ...}
+  # conservative / neutral / judge 同理
+```
+
+约定：
+
+- 各辩论方输出 `argument` + `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台汇总
+- 每个辩方通过 `opponent_arguments` 获得其他已发言方的最近论点（`latest_by_side`），提示词应要求点名回应、不复述历史；`opponent_argument` 仍保留为最近一位发言者的论点
+- `max_key_points` / `max_evidence_per_claim` / `max_citations_per_turn` 会渲染进阶段提示词，模板应明确写出上限
+- user 消息应重申 `{{ output_language }}`，避免模型跟随证据或上游分析的语言
+- judge 输出角色最终合同字段，并用 `key_evidence_summary` 派生最终引用
+- transcript 写入 `outputs/<role>_debate.json`，不改动角色对外输出字段
+- `max_rounds` 超出已实现范围时必须显式报错，不能静默降级
+- 引用数、每条论点证据数和引用总数超限时只告警，不静默裁剪论点
+
 ## 6. Jinja2 模板
 
 分析角色的 `prepare_context()` 返回值会渲染进 YAML 提示词配置；运行器还会注入 `ticker` 和 `output_language`。配置中使用的变量必须存在于上下文中。

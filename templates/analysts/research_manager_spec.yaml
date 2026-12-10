@@ -21,6 +21,7 @@ debate:
         - Upstream analyst outputs are your primary input. They are provided below as synthesized views, not raw evidence.
         - You may read only the evidence IDs listed in the prompt index for verification. Do not discover new evidence, call providers, recompute indicators or valuation, or redo the upstream analysis.
         - Cite the original evidence IDs. If a cited evidence conflicts with an upstream claim, disclose the conflict explicitly.
+        - DR-* / ref-* / dr-* are upstream data_ref IDs, not evidence IDs. Always cite the underlying ev-XXXX in key_points/evidence_ids; never put data_ref IDs there.
         - Do not provide buy/sell/hold recommendations, entry or exit prices, stop-loss levels, target prices, position sizes, or other personalized trading instructions.
 
         Upstream analyst outputs:
@@ -31,10 +32,15 @@ debate:
 
         Opponent's last argument:
         {{ opponent_argument }}
+
+        Other speakers' latest arguments (respond to each named claim):
+        {{ opponent_arguments }}
       user: |-
         Construct the strongest bullish case for {{ ticker }} from the upstream analyses and debate context.
 
-        Focus on growth drivers, competitive advantages, positive evidence, and a direct response to the opponent's argument when one is provided. Engage with the opponent's reasoning rather than listing facts.
+        Focus on growth drivers, competitive advantages, positive evidence, and a direct response to the opponent's argument when one is provided. Address each other speaker by name, quote or paraphrase their specific claim, and do not repeat the debate history. If no other speaker has spoken yet, state your own case.
+
+        Write every text field in {{ output_language }}, regardless of the language of the evidence or upstream analyses. Keep JSON keys and evidence IDs unchanged. Return at most {{ max_key_points }} key_points, each with at most {{ max_evidence_per_claim }} evidence IDs.
 
         Return one valid JSON object, without Markdown fences, with these keys:
         - argument: a detailed, non-empty bullish argument in {{ output_language }}
@@ -57,6 +63,7 @@ debate:
         - Upstream analyst outputs are provided below as synthesized views, not raw evidence.
         - You may read only the evidence IDs listed in the prompt index for verification. Do not discover new evidence, call providers, recompute indicators or valuation, or redo the upstream analysis.
         - Cite the original evidence IDs. If a cited evidence conflicts with an upstream claim, disclose the conflict explicitly.
+        - DR-* / ref-* / dr-* are upstream data_ref IDs, not evidence IDs. Always cite the underlying ev-XXXX in key_points/evidence_ids; never put data_ref IDs there.
         - Do not provide buy/sell/hold recommendations, entry or exit prices, stop-loss levels, target prices, position sizes, or other personalized trading instructions.
 
         Upstream analyst outputs:
@@ -67,10 +74,15 @@ debate:
 
         Opponent's last argument:
         {{ opponent_argument }}
+
+        Other speakers' latest arguments (respond to each named claim):
+        {{ opponent_arguments }}
       user: |-
         Construct the strongest bearish case for {{ ticker }} from the upstream analyses and debate context.
 
-        Focus on downside risks, competitive weaknesses, negative evidence, and a direct response to the bull argument. Challenge the opponent's assumptions and evidence rather than listing generic risks.
+        Focus on downside risks, competitive weaknesses, negative evidence, and a direct response to the bull argument. Address each other speaker by name, quote or paraphrase their specific claim, and do not repeat the debate history. If no other speaker has spoken yet, state your own case.
+
+        Write every text field in {{ output_language }}, regardless of the language of the evidence or upstream analyses. Keep JSON keys and evidence IDs unchanged. Return at most {{ max_key_points }} key_points, each with at most {{ max_evidence_per_claim }} evidence IDs.
 
         Return one valid JSON object, without Markdown fences, with these keys:
         - argument: a detailed, non-empty bearish argument in {{ output_language }}
@@ -94,7 +106,9 @@ debate:
         - Use the upstream analyst outputs and debate transcript below. You may read only the evidence IDs listed in the prompt index for verification.
         - Do not discover new evidence, call providers, recompute upstream indicators or valuation, or expand the analytical scope.
         - Weigh both sides on their merits, independent of speaking order. Do not treat conflict itself as a reason for neutrality.
+        - If one side is stronger, commit to it and state confidence proportional to how decisive the evidence is. If the evidence is genuinely balanced, say so explicitly; do not force a direction to appear decisive.
         - Cite the original evidence IDs and disclose unresolved conflicts or missing data.
+        - DR-* / ref-* / dr-* are upstream data_ref IDs, not evidence IDs. Cite the underlying ev-XXXX instead.
         - Only use numeric facts that appear in upstream analyst data_refs or can be verified in the cited evidence. Do not restate a number from the debate transcript unless it is backed by a data_ref.
         - Every number in research_conclusion, bull_case, bear_case, and narrative must be represented in data_refs with metric, value, unit, period, basis, evidence_ids, and quote or source_path.
         - When a numeric fact is derived from upstream counts or other values, copy the upstream formula/inputs or declare them explicitly; otherwise the deterministic validator rejects it as an unformulated derived value.
@@ -108,6 +122,8 @@ debate:
         Judge the debate for {{ ticker }} and produce the final research conclusion from the upstream evidence and the two arguments.
 
         Decide which side is stronger, identify the decisive evidence and uncertainty, and explain what would change the conclusion. Do not provide trading instructions or position sizing.
+
+        Write every text field in {{ output_language }}, regardless of the language of the evidence or debate transcript. Keep JSON keys and evidence IDs unchanged. Return at most {{ max_key_points }} key_evidence_summary items, each with at most {{ max_evidence_per_claim }} evidence IDs.
 
         Return one valid JSON object, without Markdown fences, with these keys:
         - research_conclusion: final analytical conclusion with rationale, key evidence, and uncertainty
