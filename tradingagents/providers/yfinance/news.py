@@ -166,18 +166,6 @@ def _search_news(canonical: str, limit: int) -> tuple[list, bool]:
     return tagged, knows or bool(search.news)
 
 
-def _format_articles(articles: list[dict]) -> str:
-    out = ""
-    for data in articles:
-        out += f"### {data['title']} (source: {data['publisher']})\n"
-        if data["summary"]:
-            out += f"{data['summary']}\n"
-        if data["link"]:
-            out += f"Link: {data['link']}\n"
-        out += "\n"
-    return out
-
-
 def _yf_retry(func, max_retries=3):
     import time
     for attempt in range(max_retries):
@@ -190,14 +178,12 @@ def _yf_retry(func, max_retries=3):
 
 
 def _in_window(pub_date_str, start_dt, end_dt):
-    """Check if publication date is within window."""
+    """Check if publication date is within the inclusive date window."""
     if not pub_date_str:
         return False
     try:
         pub_date = datetime.fromisoformat(pub_date_str)
-        if pub_date.tzinfo is not None:
-            pub_date = pub_date.replace(tzinfo=None)
-        return start_dt <= pub_date <= end_dt
+        return start_dt.date() <= pub_date.date() <= end_dt.date()
     except (ValueError, TypeError):
         return False
 
@@ -250,7 +236,6 @@ class YFinanceNewsProvider:
                 summary = i18n.t(
                     "providers.yfinance.news.news_summary",
                     ticker=req.ticker,
-                    headlines=_format_articles(in_range),
                     count=len(in_range),
                 )
             else:
@@ -303,17 +288,14 @@ class YFinanceNewsProvider:
                 if len(in_window_news) >= limit:
                     break
             
-            news_str = _format_articles(in_window_news[:limit])
-            
-            if not news_str:
+            if not in_window_news:
                 summary = f"No global news found between {start_date} and {as_of_date}"
             else:
                 summary = i18n.t(
                     "providers.yfinance.news.global_news_summary",
-                    headlines=news_str,
                     start_date=start_date,
                     end_date=as_of_date,
-                    count = len(in_window_news)
+                    count=len(in_window_news),
                 )
             
             results.append(RawEvidence(

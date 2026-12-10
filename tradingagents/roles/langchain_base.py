@@ -11,9 +11,29 @@ import yaml
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
 
-from tradingagents.evidence.context.tools import create_evidence_tools
+from tradingagents.evidence.access import resolve_evidence_access
+from tradingagents.evidence.context.tools import (
+    create_evidence_tool_context,
+    create_evidence_tools,
+)
+from tradingagents.evidence.data_feedback import normalize_data_suggestions
+from tradingagents.llm.context import (
+    DEFAULT_MAX_CONTEXT_RETRIES,
+    DEFAULT_MAX_CONTEXT_TOKENS,
+    DEFAULT_MAX_RESPONSE_TOKENS,
+    DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
+    budget_kwargs,
+    count_tokens,
+    is_context_length_error,
+    prepare_messages_for_request,
+    record_event,
+    reduce_context_budget,
+    truncate_tool_output,
+)
 from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
 from tradingagents.run.analyst_context import AnalystContext
+from tradingagents.utils import get_i18n
+from tradingagents.utils.debug import log_exception
 from tradingagents.utils.json_parser import extract_json
 
 logger = logging.getLogger(__name__)
@@ -93,6 +113,47 @@ class LangChainAnalystMixin:
                 f"{self.role_id} max_output_repairs must be 0 or 1"
             )
 
+        evidence_items = getattr(getattr(ctx, "evidence", None), "items", [])
+        if not isinstance(evidence_items, list):
+            evidence_items = []
+        scope = resolve_evidence_access(
+            role_id=self.role_id,
+            role_args=getattr(ctx, "role_args", None),
+            recipe=ctx.recipe,
+            prior_outputs=getattr(ctx, "prior_outputs", None),
+            evidence_items=evidence_items,
+        )
+        for warning in scope.warnings:
+            logger.warning(
+                get_i18n().t(
+                    "run.evidence_access_ignored",
+                    role_id=self.role_id,
+                    mode=warning.get("configured_mode"),
+                    fallback=warning.get("fallback"),
+                )
+            )
+
+        allowed_types = ctx.consumes or self.consumes
+        tool_context = create_evidence_tool_context(
+            evidence_view=ctx.evidence,
+            run_dir=str(ctx.run_dir),
+            allowed_evidence_types=allowed_types,
+            allowed_evidence_ids=scope.read_ids,
+        )
+        if tool_context.has_allowed_evidence():
+            tools = create_evidence_tools(
+                evidence_view=ctx.evidence,
+                run_dir=str(ctx.run_dir),
+                allowed_evidence_types=allowed_types,
+                include_analysis_outputs=False,
+                allowed_evidence_ids=scope.read_ids,
+                include_discovery_tools=not scope.is_upstream_mode,
+                context=tool_context,
+            )
+        else:
+            tools = []
+        evidence_index = tool_context.evidence_index()
+
         prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", _escape_langchain_template(system_prompt)),
@@ -100,13 +161,42 @@ class LangChainAnalystMixin:
             ]
         )
         messages = prompt.format_messages()
-        allowed_types = ctx.consumes or self.consumes
-        tools = create_evidence_tools(
-            evidence_view=ctx.evidence,
-            run_dir=str(ctx.run_dir),
-            allowed_evidence_types=allowed_types,
-            include_analysis_outputs=False,
-        )
+        if evidence_index:
+            if scope.is_upstream_mode:
+                evidence_instruction = (
+                    "Upstream evidence usage: your primary input is the upstream "
+                    "analyses. You may read only the evidence IDs listed above, "
+                    "and only to verify material claims. Do not discover new "
+                    "evidence, do not recompute upstream analysis, and disclose "
+                    "any conflict. Cite the original evidence IDs. Prefer one "
+                    "get_evidence_fields call with evidence_ids when verification "
+                    "is needed."
+                )
+            else:
+                evidence_instruction = (
+                    "Read every evidence type listed above at least once before "
+                    "finalizing. This index is complete for the role; do not call "
+                    "list_evidence or list_evidence_types only to rediscover it. "
+                    "Prefer one get_evidence_fields call with evidence_ids to "
+                    "batch across the listed records; do not spend one round per "
+                    "record. Request only the fields shown in [fields:] for each "
+                    "record, or the literal 'csv' for CSV payloads; for a list "
+                    "field you may request the whole list. If you intentionally "
+                    "skip a type, state why in data_suggestions. Do not invent "
+                    "evidence IDs."
+                )
+            messages = [
+                *messages[:-1],
+                HumanMessage(
+                    content=(
+                        _message_content_to_text(messages[-1].content)
+                        + "\n\n"
+                        + evidence_index
+                        + "\n\n"
+                        + evidence_instruction
+                    )
+                ),
+            ]
 
         # RoleRunner 按角色 model_tier 注入对应的 ChatModel；角色不再
         # 自行创建客户端或读取环境变量。
@@ -117,6 +207,8 @@ class LangChainAnalystMixin:
                 "RoleRunner must inject the tier-specific chat model."
             )
 
+        budget = budget_kwargs(ctx.model_config)
+        budget_audit: dict[str, Any] = {}
         response_text = self._invoke_with_tools(
             llm=llm,
             tools=tools,
@@ -125,9 +217,12 @@ class LangChainAnalystMixin:
             forced_final_prompt=forced_final_prompt,
             verbose=self.verbose,
             role_id=self.role_id,
+            audit=budget_audit,
+            **budget,
         )
+        coverage = tool_context.evidence_coverage()
         try:
-            return self.parse_output(response_text)
+            result = self.parse_output(response_text)
         except ValueError as validation_error:
             if max_output_repairs == 0:
                 raise
@@ -143,20 +238,123 @@ class LangChainAnalystMixin:
                 validation_error=str(validation_error),
                 verbose=self.verbose,
                 role_id=self.role_id,
+                max_context_tokens=budget["max_context_tokens"],
+                max_response_tokens=budget["max_response_tokens"],
+                max_tool_output_tokens=budget["max_tool_output_tokens"],
             )
             try:
                 result = self.parse_output(repaired_response)
-            except ValueError:
-                logger.exception(
-                    f"{self.role_id.upper()}[OUTPUT] response remained invalid "
-                    "after the bounded format repair"
+            except ValueError as exc:
+                log_exception(
+                    logger,
+                    (
+                        f"{self.role_id.upper()}[OUTPUT] response remained invalid "
+                        "after the bounded format repair"
+                    ),
+                    exc,
                 )
                 raise
             if self.verbose:
                 logger.info(
                     f"{self.role_id.upper()}[OUTPUT] format repair validated"
                 )
-            return result
+        if budget_audit:
+            result.fields["context_budget"] = budget_audit
+        self._filter_out_of_scope_citations(result, scope)
+        self._normalize_data_suggestions(result)
+        self._record_evidence_usage(result, scope, coverage)
+        self._attach_evidence_coverage(
+            result,
+            coverage,
+            warn_missing=not scope.is_upstream_mode,
+        )
+        return result
+
+    def _filter_out_of_scope_citations(self, output: RoleOutput, scope) -> None:
+        if not output.cited_evidence:
+            return
+        allowed = set(scope.citation_ids)
+        invalid = [
+            evidence_id
+            for evidence_id in output.cited_evidence
+            if evidence_id not in allowed
+        ]
+        if not invalid:
+            return
+        logger.warning(
+            get_i18n().t(
+                "run.evidence_citation_out_of_scope",
+                role_id=self.role_id,
+                evidence_ids=", ".join(invalid),
+            )
+        )
+        output.cited_evidence = [
+            evidence_id
+            for evidence_id in output.cited_evidence
+            if evidence_id in allowed
+        ]
+
+    def _record_evidence_usage(
+        self,
+        output: RoleOutput,
+        scope,
+        coverage: dict[str, Any],
+    ) -> None:
+        if not scope.is_upstream_mode:
+            return
+        verified = sorted(
+            set(coverage.get("read_ids", [])) & set(scope.read_ids)
+        )
+        output.fields["evidence_usage"] = {
+            "mode": scope.mode,
+            "direct_evidence": list(scope.direct_ids),
+            "inherited_evidence": list(scope.inherited_ids),
+            "readable_evidence": list(scope.read_ids),
+            "verified_evidence": verified,
+            "read_truncated": scope.read_truncated,
+        }
+
+    def _normalize_data_suggestions(self, output: RoleOutput) -> None:
+        """统一字符串/对象两种 data_suggestions 形式，便于后续聚合。"""
+        if "data_suggestions" not in output.fields:
+            return
+        output.fields["data_suggestions"] = normalize_data_suggestions(
+            output.fields.get("data_suggestions"),
+            self.role_id,
+        )
+
+    def _attach_evidence_coverage(
+        self,
+        output: RoleOutput,
+        coverage: dict[str, Any],
+        warn_missing: bool = True,
+    ) -> None:
+        """记录只读证据覆盖情况；仅诊断，不中断分析。"""
+        if not coverage.get("available"):
+            return
+        output.fields["evidence_coverage"] = coverage
+        if coverage.get("missing") and warn_missing:
+            missing_ids = coverage.get("missing_ids") or []
+            preview = ", ".join(missing_ids[:20])
+            if len(missing_ids) > 20:
+                preview += ", ..."
+            logger.warning(
+                get_i18n().t(
+                    "run.evidence_coverage_missing",
+                    role_id=self.role_id,
+                    read=coverage.get("read"),
+                    available=coverage.get("available"),
+                    missing=preview,
+                )
+            )
+        elif self.verbose:
+            logger.info(
+                get_i18n().t(
+                    "run.evidence_coverage_complete",
+                    role_id=self.role_id,
+                    available=coverage.get("available"),
+                )
+            )
 
     @staticmethod
     def _invoke_with_tools(
@@ -167,10 +365,28 @@ class LangChainAnalystMixin:
         forced_final_prompt: str,
         verbose: bool = False,
         role_id: str = "ANALYST",
+        max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+        max_response_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
+        max_tool_output_tokens: int = DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
+        max_context_retries: int = DEFAULT_MAX_CONTEXT_RETRIES,
+        audit: dict[str, Any] | None = None,
     ) -> str:
+        if not tools:
+            return LangChainAnalystMixin._invoke_without_tools(
+                llm,
+                messages,
+                verbose=verbose,
+                role_id=role_id,
+                max_context_tokens=max_context_tokens,
+                max_response_tokens=max_response_tokens,
+                max_tool_output_tokens=max_tool_output_tokens,
+                max_context_retries=max_context_retries,
+                audit=audit,
+            )
         tools_by_name = {tool.name: tool for tool in tools}
         tool_rounds = 0
         model_requests = 0
+        context_retries = 0
 
         while True:
             can_call_tools = tool_rounds < max_tool_rounds
@@ -191,6 +407,15 @@ class LangChainAnalystMixin:
                         max_tool_rounds,
                     )
 
+            request_messages = prepare_messages_for_request(
+                request_messages,
+                llm=llm,
+                max_context_tokens=max_context_tokens,
+                max_response_tokens=max_response_tokens,
+                max_tool_output_tokens=max_tool_output_tokens,
+                role_id=role_id,
+                audit=audit,
+            )
             model_requests += 1
             started_at = time.perf_counter()
             if verbose:
@@ -204,21 +429,55 @@ class LangChainAnalystMixin:
                 )
             try:
                 response = model.invoke(request_messages)
-            except Exception:
-                logger.exception(
-                    f"{role_id.upper()}[LLM] request #%s failed after %.1fs",
-                    model_requests,
-                    time.perf_counter() - started_at,
+            except Exception as exc:
+                if (
+                    is_context_length_error(exc)
+                    and context_retries < max_context_retries
+                ):
+                    context_retries += 1
+                    previous = max_context_tokens
+                    max_context_tokens = reduce_context_budget(previous)
+                    record_event(
+                        audit,
+                        "context_retry",
+                        previous_budget=previous,
+                        new_budget=max_context_tokens,
+                    )
+                    logger.warning(
+                        "%s request #%s exceeded the provider context window; "
+                        "pruning budget %s -> %s and retrying (%s/%s)",
+                        role_id,
+                        model_requests,
+                        previous,
+                        max_context_tokens,
+                        context_retries,
+                        max_context_retries,
+                    )
+                    model_requests -= 1
+                    continue
+                log_exception(
+                    logger,
+                    (
+                        f"{role_id.upper()}[LLM] request #{model_requests} failed "
+                        f"after {time.perf_counter() - started_at:.1f}s"
+                    ),
+                    exc,
                 )
                 raise
+            response_metadata = getattr(response, "response_metadata", {}) or {}
+            finish_reason = response_metadata.get("finish_reason", "unknown")
             if verbose:
-                response_metadata = getattr(response, "response_metadata", {}) or {}
                 logger.info(
                     f"{role_id.upper()}[LLM] request #%s done after %.1fs "
                     "(finish_reason=%s)",
                     model_requests,
                     time.perf_counter() - started_at,
-                    response_metadata.get("finish_reason", "unknown"),
+                    finish_reason,
+                )
+            if finish_reason == "length":
+                raise RuntimeError(
+                    f"{role_id} response was truncated by max_tokens; "
+                    "increase max_tokens or reduce the prompt/response size"
                 )
 
             tool_calls = getattr(response, "tool_calls", None) or []
@@ -278,15 +537,35 @@ class LangChainAnalystMixin:
                                 time.perf_counter() - tool_started_at,
                             )
                     except Exception as exc:
-                        logger.warning(
-                            f"{role_id.upper()}[TOOL] failed %s after %.1fs: %s",
-                            tool_name,
-                            time.perf_counter() - tool_started_at,
+                        log_exception(
+                            logger,
+                            (
+                                f"{role_id.upper()}[TOOL] failed {tool_name} "
+                                f"after {time.perf_counter() - tool_started_at:.1f}s"
+                            ),
                             exc,
-                            exc_info=True,
+                            level=logging.WARNING,
                         )
                         result_text = f"Tool execution failed: {exc}"
 
+                    tool_cap = max(1, max_tool_output_tokens - 200)
+                    if count_tokens(result_text) > tool_cap:
+                        before = count_tokens(result_text)
+                        result_text = truncate_tool_output(result_text, tool_cap)
+                        record_event(
+                            audit,
+                            "tool_output_truncated",
+                            tool=tool_name,
+                            tokens_before=before,
+                            tokens_after=count_tokens(result_text),
+                        )
+                        logger.warning(
+                            "%s tool output %s truncated from %s tokens to fit "
+                            "the model context window",
+                            role_id,
+                            tool_name,
+                            before,
+                        )
                     messages.append(
                         ToolMessage(
                             content=result_text,
@@ -315,6 +594,90 @@ class LangChainAnalystMixin:
             return response_text
 
     @staticmethod
+    def _invoke_without_tools(
+        llm,
+        messages,
+        verbose: bool = False,
+        role_id: str = "ANALYST",
+        max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+        max_response_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
+        max_tool_output_tokens: int = DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
+        max_context_retries: int = DEFAULT_MAX_CONTEXT_RETRIES,
+        audit: dict[str, Any] | None = None,
+    ) -> str:
+        """角色没有可读取的原始证据时，直接做一次无工具综合。"""
+        for attempt in range(max_context_retries + 1):
+            request_messages = prepare_messages_for_request(
+                messages,
+                llm=llm,
+                max_context_tokens=max_context_tokens,
+                max_response_tokens=max_response_tokens,
+                max_tool_output_tokens=max_tool_output_tokens,
+                role_id=role_id,
+                audit=audit,
+            )
+            started_at = time.perf_counter()
+            if verbose:
+                logger.info(
+                    f"{role_id.upper()}[LLM] request start (no evidence tools)"
+                )
+            try:
+                response = llm.invoke(request_messages)
+                break
+            except Exception as exc:
+                if (
+                    is_context_length_error(exc)
+                    and attempt < max_context_retries
+                ):
+                    previous = max_context_tokens
+                    max_context_tokens = reduce_context_budget(previous)
+                    record_event(
+                        audit,
+                        "context_retry",
+                        previous_budget=previous,
+                        new_budget=max_context_tokens,
+                    )
+                    logger.warning(
+                        "%s request exceeded the provider context window; "
+                        "pruning budget %s -> %s and retrying (%s/%s)",
+                        role_id,
+                        previous,
+                        max_context_tokens,
+                        attempt + 1,
+                        max_context_retries,
+                    )
+                    continue
+                log_exception(
+                    logger,
+                    (
+                        f"{role_id.upper()}[LLM] request failed after "
+                        f"{time.perf_counter() - started_at:.1f}s"
+                    ),
+                    exc,
+                )
+                raise
+        response_metadata = getattr(response, "response_metadata", {}) or {}
+        finish_reason = response_metadata.get("finish_reason", "unknown")
+        if finish_reason == "length":
+            raise RuntimeError(
+                f"{role_id} response was truncated by max_tokens; "
+                "increase max_tokens or reduce the prompt/response size"
+            )
+        response_text = _message_content_to_text(
+            getattr(response, "content", "")
+        ).strip()
+        if not response_text:
+            raise RuntimeError(f"{role_id} returned an empty final response")
+        if verbose:
+            logger.info(
+                f"{role_id.upper()}[LLM] request done after %.1fs "
+                "(finish_reason=%s)",
+                time.perf_counter() - started_at,
+                finish_reason,
+            )
+        return response_text
+
+    @staticmethod
     def _repair_output(
         llm,
         repair_prompt: str,
@@ -322,6 +685,9 @@ class LangChainAnalystMixin:
         validation_error: str,
         verbose: bool,
         role_id: str = "ANALYST",
+        max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+        max_response_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
+        max_tool_output_tokens: int = DEFAULT_MAX_TOOL_OUTPUT_TOKENS,
     ) -> str:
         prompt = ChatPromptTemplate.from_messages(
             [
@@ -338,6 +704,14 @@ class LangChainAnalystMixin:
             validation_error=validation_error,
             invalid_response_json=json.dumps(response_text, ensure_ascii=False),
         )
+        messages = prepare_messages_for_request(
+            messages,
+            llm=llm,
+            max_context_tokens=max_context_tokens,
+            max_response_tokens=max_response_tokens,
+            max_tool_output_tokens=max_tool_output_tokens,
+            role_id=role_id,
+        )
         started_at = time.perf_counter()
         if verbose:
             logger.info(
@@ -345,17 +719,26 @@ class LangChainAnalystMixin:
             )
         try:
             response = llm.invoke(messages)
-        except Exception:
-            logger.exception(
-                f"{role_id.upper()}[LLM] output repair request failed "
-                "after %.1fs",
-                time.perf_counter() - started_at,
+        except Exception as exc:
+            log_exception(
+                logger,
+                (
+                    f"{role_id.upper()}[LLM] output repair request failed "
+                    f"after {time.perf_counter() - started_at:.1f}s"
+                ),
+                exc,
             )
             raise
         if verbose:
             logger.info(
                 f"{role_id.upper()}[LLM] output repair request done after %.1fs",
                 time.perf_counter() - started_at,
+            )
+        response_metadata = getattr(response, "response_metadata", {}) or {}
+        if response_metadata.get("finish_reason") == "length":
+            raise RuntimeError(
+                f"{role_id} output repair was truncated by max_tokens; "
+                "increase max_tokens or reduce the response size"
             )
         if getattr(response, "tool_calls", None):
             raise RuntimeError(

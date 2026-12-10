@@ -1,2 +1,3 @@
-from .setup import setup_logging
-__all__ = ["setup_logging"]
+from .setup import is_error_logged, mark_error_logged, setup_logging
+
+__all__ = ["is_error_logged", "mark_error_logged", "setup_logging"]

@@ -45,7 +45,7 @@ class LLMReportGenerator:
         
     def load_spec(self, preset: str) -> ReportSpec:
         """加载报告规格"""
-        # template_dir 已经是完整路径如 report/us/professional
+        # template_dir 已经是完整路径如 report/default
         spec_path = (self.template_dir / "report_spec.yaml").resolve()
         if not spec_path.exists():
             spec_path = self._default_spec_path()
@@ -70,7 +70,7 @@ class LLMReportGenerator:
                 f"Report spec must define a reporter mapping: {spec_path}"
             )
         prompts = reporter_config.get("prompts")
-        required_prompts = ("system", "user", "forced_final", "revision")
+        required_prompts = ("system", "user", "forced_final")
         if not isinstance(prompts, dict):
             raise ValueError(
                 f"reporter.prompts must be a mapping: {spec_path}"
@@ -136,7 +136,11 @@ class LLMReportGenerator:
             sections=sections,
             global_prompt=data.get("global_prompt", ""),
             i18n_namespace=data.get("i18n_namespace", "report"),
-            reporter_prompts={key: prompts[key] for key in required_prompts},
+            reporter_prompts={
+                key: prompts[key]
+                for key in (*required_prompts, "revision")
+                if isinstance(prompts.get(key), str) and prompts[key].strip()
+            },
             max_tool_rounds=max_tool_rounds,
             max_report_revisions=max_report_revisions,
             required_sections=required_sections,
@@ -148,8 +152,7 @@ class LLMReportGenerator:
             Path(__file__).resolve().parents[2]
             / "templates"
             / "report"
-            / "us"
-            / "professional"
+            / "default"
             / "report_spec.yaml"
         )
     
@@ -178,7 +181,7 @@ class LLMReportGenerator:
     
     def generate_report(self, ctx, pm_decision, evidence_data: dict, 
                         analyst_outputs: dict, lang: str, 
-                        preset: str = "us-professional") -> dict:
+                        preset: str = "default") -> dict:
         """生成完整报告"""
         if lang:
             from tradingagents.utils import set_i18n

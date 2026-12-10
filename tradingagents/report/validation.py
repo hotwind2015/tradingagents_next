@@ -1,0 +1,570 @@
+"""报告确定性校验与章节补丁应用。
+
+该模块只做可由代码稳定判断的检查：章节、证据引用、禁止交易建议词、
+必需披露项。语义层面的客观性与一致性由 PM review 的 LLM 审核负责。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Iterable, Mapping, Sequence
+
+_CITATION_PATTERN = re.compile(r"\b(ev-[A-Za-z0-9_-]+)\b")
+_CITATION_RANGE_PATTERN = re.compile(r"^ev-(\d+)-(\d+)$")
+_HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
+_CLAUSE_SPLIT_PATTERN = re.compile(r"[。！？!?;；\n]")
+_SECTION_NUMBER_PATTERN = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)(?![\d.])")
+_HEADING_NUMBER_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)+)")
+
+_LITERAL_SCOPES = {"section", "context", "report"}
+_LITERAL_OCCURRENCES = {"all", "first"}
+
+_NEGATION_MARKERS = (
+    "不",
+    "无",
+    "未",
+    "禁止",
+    "避免",
+    "不得",
+    "not ",
+    "no ",
+    "without ",
+    "avoid ",
+    "does not ",
+    "doesn't ",
+    "do not ",
+    "don't ",
+)
+
+
+class ReportValidationError(RuntimeError):
+    """Raised when a report remains invalid after review."""
+
+    def __init__(self, errors: list[str]):
+        self.errors = errors
+        super().__init__("Report validation failed: " + "; ".join(errors))
+
+
+def _is_negated(text: str, start: int, window: int = 40) -> bool:
+    """Return True when a negation marker governs the term in its clause."""
+    prefix = text[max(0, start - window) : start]
+    clause = _CLAUSE_SPLIT_PATTERN.split(prefix)[-1].casefold()
+    return any(marker in clause for marker in _NEGATION_MARKERS)
+
+
+def _flatten_forbidden_terms(
+    forbidden_terms: Mapping[str, Sequence[str]] | Sequence[str] | None,
+) -> list[str]:
+    if not forbidden_terms:
+        return []
+    if isinstance(forbidden_terms, Mapping):
+        terms: list[str] = []
+        for values in forbidden_terms.values():
+            if isinstance(values, str):
+                terms.append(values)
+            else:
+                terms.extend(str(value) for value in values)
+        return terms
+    return [str(term) for term in forbidden_terms]
+
+
+def find_forbidden_terms(
+    report: str,
+    forbidden_terms: Mapping[str, Sequence[str]] | Sequence[str] | None,
+) -> list[str]:
+    """Return forbidden trading-advice terms that are not negated."""
+    text = report or ""
+    hits: list[str] = []
+    for term in _flatten_forbidden_terms(forbidden_terms):
+        if not term.strip():
+            continue
+        if term.isascii():
+            # All-uppercase tokens (BUY/SELL/HOLD) are rating labels and should
+            # match case-sensitively so ordinary words like "hold" do not trip.
+            flags = 0 if term.isupper() else re.I
+            pattern = re.compile(
+                rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])", flags
+            )
+            matches = list(pattern.finditer(text))
+        else:
+            matches = [
+                match
+                for match in re.finditer(re.escape(term), text)
+            ]
+        for match in matches:
+            if not _is_negated(text, match.start()):
+                hits.append(term)
+                break
+    return sorted(set(hits))
+
+
+def _expand_citation_token(token: str) -> list[str]:
+    """Expand a numeric range like ``ev-0014-0024`` into individual IDs."""
+    match = _CITATION_RANGE_PATTERN.match(token)
+    if not match:
+        return [token]
+    start_text, end_text = match.groups()
+    start = int(start_text)
+    end = int(end_text)
+    if start > end:
+        start, end = end, start
+    width = max(len(start_text), len(end_text))
+    if end - start > 100:
+        return [f"ev-{start:0{width}d}", f"ev-{end:0{width}d}"]
+    return [f"ev-{value:0{width}d}" for value in range(start, end + 1)]
+
+
+def extract_citation_ids(text: str) -> list[str]:
+    """Return evidence IDs cited in ``text``, in first-seen order."""
+    seen: dict[str, None] = {}
+    for token in _CITATION_PATTERN.findall(text or ""):
+        for evidence_id in _expand_citation_token(token):
+            seen.setdefault(evidence_id, None)
+    return list(seen)
+
+
+def validate_report(
+    report: str,
+    required_sections: Iterable[str],
+    evidence_ids: Iterable[str],
+    forbidden_terms: Mapping[str, Sequence[str]] | Sequence[str] | None = None,
+    disclosure_groups: Sequence[Sequence[str]] | None = None,
+) -> list[str]:
+    """Return deterministic validation errors for a report draft or final report."""
+    errors: list[str] = []
+    text = report or ""
+    if not text.strip():
+        return ["report is empty"]
+
+    headings = [
+        heading.strip().casefold()
+        for _, heading in _HEADING_PATTERN.findall(text)
+    ]
+    for title in required_sections:
+        alternatives = [
+            part.strip() for part in str(title).split("|") if part.strip()
+        ]
+        if not any(
+            alternative.casefold() in heading
+            for alternative in alternatives
+            for heading in headings
+        ):
+            errors.append(f"missing required section: {title}")
+
+    valid_ids = set(evidence_ids)
+    citations = set(extract_citation_ids(text))
+    invalid_citations = sorted(citations - valid_ids)
+    if invalid_citations:
+        errors.append("unknown evidence citations: " + ", ".join(invalid_citations))
+    if valid_ids and not citations:
+        errors.append("report has no evidence citations")
+
+    forbidden_hits = find_forbidden_terms(text, forbidden_terms)
+    if forbidden_hits:
+        errors.append(
+            "report contains trading-advice language: " + ", ".join(forbidden_hits)
+        )
+
+    for alternatives in disclosure_groups or ():
+        if not alternatives:
+            continue
+        folded = text.casefold()
+        if not any(alternative.casefold() in folded for alternative in alternatives):
+            errors.append(
+                "report is missing required disclosure: " + " / ".join(alternatives)
+            )
+
+    return errors
+
+
+def _sha256(text: str) -> str:
+    """Return the hex digest used in the review audit record."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
+def extract_section_numbers(text: str) -> set[str]:
+    """Return dotted section numbers such as ``4.1`` or ``4.1.2``."""
+    return set(_SECTION_NUMBER_PATTERN.findall(text or ""))
+
+
+def section_matches(section: str, heading: str) -> bool:
+    """Match a review section to a heading by leading number, then title."""
+    target_numbers = extract_section_numbers(section)
+    heading_number = _HEADING_NUMBER_PATTERN.match(heading or "")
+    if target_numbers and heading_number is not None:
+        return heading_number.group(1) in target_numbers
+    target = section.strip().lstrip("#").strip().casefold()
+    head = (heading or "").strip().casefold()
+    if not target or not head:
+        return False
+    return target in head or head in target
+
+
+def sections_overlap(first: str, second: str) -> bool:
+    """Return True when two free-form location strings point at one section."""
+    first_numbers = extract_section_numbers(first)
+    second_numbers = extract_section_numbers(second)
+    if first_numbers and second_numbers:
+        return bool(first_numbers & second_numbers)
+    left = first.strip().lstrip("#").strip().casefold()
+    right = second.strip().lstrip("#").strip().casefold()
+    if not left or not right:
+        return False
+    return left in right or right in left
+
+
+def _section_bounds(
+    report: str,
+    section: str,
+) -> tuple[int, int, re.Match[str]] | None:
+    """Return ``(start, end, heading_match)`` for the best matching section."""
+    headings = list(_HEADING_PATTERN.finditer(report))
+    target_index = None
+    for index, match in enumerate(headings):
+        if section_matches(section, match.group(2)):
+            target_index = index
+            break
+    if target_index is None:
+        return None
+
+    match = headings[target_index]
+    level = len(match.group(1))
+    end = len(report)
+    for next_match in headings[target_index + 1 :]:
+        if len(next_match.group(1)) <= level:
+            end = next_match.start()
+            break
+    return match.start(), end, match
+
+
+def apply_section_patches_detailed(
+    report: str,
+    patches: Sequence[Mapping[str, object]],
+) -> tuple[str, list[dict[str, object]]]:
+    """Apply section patches and return per-patch audit details."""
+    updated = report or ""
+    results: list[dict[str, object]] = []
+    for patch in patches:
+        if not isinstance(patch, Mapping):
+            raise ValueError("section_patches entries must be objects")
+        section = patch.get("section")
+        replacement = patch.get("replacement_markdown")
+        if not isinstance(section, str) or not section.strip():
+            raise ValueError("section_patches entry is missing a section title")
+        section = section.strip().lstrip("#").strip()
+        if not isinstance(replacement, str):
+            raise ValueError(
+                f"section_patches entry for {section!r} is missing replacement_markdown"
+            )
+
+        before_digest = _sha256(updated)
+        bounds = _section_bounds(updated, section)
+        if bounds is None:
+            updated = (
+                updated.rstrip()
+                + f"\n\n## {section.strip()}\n\n{replacement.strip()}\n"
+            )
+            results.append(
+                {
+                    "section": section,
+                    "status": "appended",
+                    "before_sha256": before_digest,
+                    "after_sha256": _sha256(updated),
+                }
+            )
+            continue
+
+        _, end, match = bounds
+        updated = (
+            updated[: match.end()]
+            + "\n\n"
+            + replacement.strip()
+            + "\n\n"
+            + updated[end:].lstrip("\n")
+        )
+        results.append(
+            {
+                "section": section,
+                "status": "applied",
+                "before_sha256": before_digest,
+                "after_sha256": _sha256(updated),
+            }
+        )
+
+    return updated, results
+
+
+def apply_section_patches(
+    report: str,
+    patches: Sequence[Mapping[str, object]],
+) -> str:
+    """Apply section replacement patches produced by the PM review.
+
+    Each patch must contain ``section`` and ``replacement_markdown``. The
+    replacement replaces the body under the matching heading; if the heading
+    does not exist, the section is appended.
+    """
+    updated, _ = apply_section_patches_detailed(report, patches)
+    return updated
+
+
+def normalize_literal_replacements(
+    replacements: Sequence[Mapping[str, object]] | None,
+) -> list[dict[str, object]]:
+    """Validate and normalize PM ``literal_replacements`` entries."""
+    if replacements is None:
+        return []
+    if not isinstance(replacements, (list, tuple)):
+        raise ValueError("literal_replacements must be a list")
+
+    normalized: list[dict[str, object]] = []
+    for index, item in enumerate(replacements, start=1):
+        if not isinstance(item, Mapping):
+            raise ValueError("literal_replacements entries must be objects")
+        old = item.get("old")
+        new = item.get("new")
+        if not isinstance(old, str) or not old.strip():
+            raise ValueError(
+                f"literal replacement #{index} is missing non-empty old text"
+            )
+        if not isinstance(new, str) or not new.strip():
+            raise ValueError(
+                f"literal replacement #{index} is missing non-empty new text"
+            )
+        if old == new:
+            raise ValueError(
+                f"literal replacement #{index} has identical old and new text"
+            )
+
+        scope_raw = item.get("scope")
+        if isinstance(scope_raw, str):
+            scope: dict[str, object] = {"mode": scope_raw}
+        elif isinstance(scope_raw, Mapping):
+            scope = dict(scope_raw)
+        elif scope_raw is None:
+            scope = {}
+        else:
+            raise ValueError(
+                f"literal replacement #{index} scope must be an object or string"
+            )
+
+        mode = str(scope.get("mode") or "report").strip().casefold()
+        if mode not in _LITERAL_SCOPES:
+            raise ValueError(
+                f"literal replacement #{index} scope.mode must be one of "
+                "section, context, report"
+            )
+        occurrence = str(scope.get("occurrence") or "all").strip().casefold()
+        if occurrence not in _LITERAL_OCCURRENCES:
+            raise ValueError(
+                f"literal replacement #{index} scope.occurrence must be all or first"
+            )
+
+        section = scope.get("section", item.get("section"))
+        context_before = scope.get("context_before", item.get("context_before"))
+        context_after = scope.get("context_after", item.get("context_after"))
+        if mode == "section":
+            if not isinstance(section, str) or not section.strip():
+                raise ValueError(
+                    f"literal replacement #{index} section scope requires a section"
+                )
+            section = section.strip()
+        if mode == "context":
+            has_before = isinstance(context_before, str) and bool(context_before.strip())
+            has_after = isinstance(context_after, str) and bool(context_after.strip())
+            if not has_before and not has_after:
+                raise ValueError(
+                    f"literal replacement #{index} context scope requires "
+                    "context_before or context_after"
+                )
+
+        expected = item.get("expected_occurrences")
+        if expected is not None:
+            if (
+                isinstance(expected, bool)
+                or not isinstance(expected, int)
+                or expected < 1
+            ):
+                raise ValueError(
+                    f"literal replacement #{index} expected_occurrences must be "
+                    "a positive integer"
+                )
+        elif mode == "report":
+            raise ValueError(
+                f"literal replacement #{index} report scope requires "
+                "expected_occurrences"
+            )
+
+        fixes_issues = item.get("fixes_issues") or []
+        if not isinstance(fixes_issues, list) or not all(
+            isinstance(value, str) for value in fixes_issues
+        ):
+            raise ValueError(
+                f"literal replacement #{index} fixes_issues must be a string list"
+            )
+        evidence_ids = item.get("evidence_ids") or []
+        if not isinstance(evidence_ids, list) or not all(
+            isinstance(value, str) for value in evidence_ids
+        ):
+            raise ValueError(
+                f"literal replacement #{index} evidence_ids must be a string list"
+            )
+
+        normalized.append(
+            {
+                "id": str(item.get("id") or f"lr-{index:04d}"),
+                "scope": {
+                    "mode": mode,
+                    "section": section.strip() if isinstance(section, str) else "",
+                    "context_before": (
+                        context_before if isinstance(context_before, str) else ""
+                    ),
+                    "context_after": (
+                        context_after if isinstance(context_after, str) else ""
+                    ),
+                    "occurrence": occurrence,
+                },
+                "old": old,
+                "new": new,
+                "expected_occurrences": expected,
+                "fixes_issues": list(fixes_issues),
+                "evidence_ids": list(evidence_ids),
+                "reason": str(item.get("reason") or "").strip(),
+            }
+        )
+
+    return normalized
+
+
+def _replacement_scope(replacement: Mapping[str, object]) -> dict[str, object]:
+    scope = replacement.get("scope")
+    if isinstance(scope, Mapping):
+        return dict(scope)
+    return {"mode": "report", "occurrence": "all"}
+
+
+def _find_scope_matches(
+    text: str,
+    old: str,
+    scope: Mapping[str, object],
+) -> list[re.Match[str]]:
+    matches = list(re.finditer(re.escape(old), text))
+    if str(scope.get("mode") or "report") != "context":
+        return matches
+    before = str(scope.get("context_before") or "")
+    after = str(scope.get("context_after") or "")
+    filtered: list[re.Match[str]] = []
+    for match in matches:
+        if before and not text[max(0, match.start() - len(before)) : match.start()].endswith(
+            before
+        ):
+            continue
+        if after and not text[match.end() : match.end() + len(after)].startswith(after):
+            continue
+        filtered.append(match)
+    return filtered
+
+
+def _count_scope_matches(
+    report: str,
+    old: str,
+    scope: Mapping[str, object],
+) -> int:
+    mode = str(scope.get("mode") or "report")
+    if mode == "section":
+        bounds = _section_bounds(report, str(scope.get("section") or ""))
+        if bounds is None:
+            return 0
+        text = report[bounds[0] : bounds[1]]
+    else:
+        text = report
+    return len(_find_scope_matches(text, old, scope))
+
+
+def apply_literal_replacements(
+    report: str,
+    replacements: Sequence[Mapping[str, object]],
+) -> tuple[str, list[dict[str, object]]]:
+    """Apply scoped literal replacements and return per-entry audit details."""
+    updated = report or ""
+    results: list[dict[str, object]] = []
+    for index, replacement in enumerate(replacements, start=1):
+        updated, result = _apply_literal_replacement(updated, replacement, index)
+        results.append(result)
+    return updated, results
+
+
+def _apply_literal_replacement(
+    report: str,
+    replacement: Mapping[str, object],
+    index: int,
+) -> tuple[str, dict[str, object]]:
+    replacement_id = str(replacement.get("id") or f"lr-{index:04d}")
+    old = str(replacement.get("old") or "")
+    new = str(replacement.get("new") or "")
+    scope = _replacement_scope(replacement)
+    mode = str(scope.get("mode") or "report")
+    occurrence = str(scope.get("occurrence") or "all")
+    expected = replacement.get("expected_occurrences")
+
+    result: dict[str, object] = {
+        "id": replacement_id,
+        "scope": mode,
+        "section": scope.get("section"),
+        "occurrence": occurrence,
+        "old": old,
+        "new": new,
+        "expected_occurrences": expected,
+        "matched_occurrences": 0,
+        "replaced_occurrences": 0,
+        "status": "failed",
+        "fixes_issues": list(replacement.get("fixes_issues") or []),
+        "evidence_ids": list(replacement.get("evidence_ids") or []),
+        "reason": str(replacement.get("reason") or ""),
+    }
+
+    if mode == "section":
+        bounds = _section_bounds(report, str(scope.get("section") or ""))
+        if bounds is None:
+            result["error"] = f"section not found: {scope.get('section')}"
+            return report, result
+        start, end = bounds[0], bounds[1]
+    else:
+        start, end = 0, len(report)
+
+    scope_text = report[start:end]
+    matches = _find_scope_matches(scope_text, old, scope)
+    result["matched_occurrences"] = len(matches)
+    if not matches:
+        result["error"] = "old text not found in the target scope"
+        return report, result
+    if expected is not None and len(matches) != expected:
+        result["error"] = (
+            f"expected {expected} occurrence(s) but found {len(matches)}"
+        )
+        return report, result
+
+    selected = matches[:1] if occurrence == "first" else matches
+    updated_scope = scope_text
+    for match in reversed(selected):
+        updated_scope = (
+            updated_scope[: match.start()] + new + updated_scope[match.end() :]
+        )
+    updated = report[:start] + updated_scope + report[end:]
+    result["replaced_occurrences"] = len(selected)
+
+    remaining = _count_scope_matches(updated, old, scope)
+    expected_remaining = len(matches) - 1 if occurrence == "first" else 0
+    if remaining != expected_remaining:
+        result["error"] = (
+            f"{remaining} occurrence(s) of old text remain in the target scope"
+        )
+        return updated, result
+
+    result["status"] = "applied"
+    if occurrence == "all":
+        result["remaining_outside_scope"] = max(
+            0, updated.count(old) - remaining
+        )
+    return updated, result

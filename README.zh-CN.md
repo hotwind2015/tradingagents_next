@@ -33,22 +33,33 @@ flowchart TD
 
 ### 默认团队的 DAG 示例
 
-各分析角色分别消费证据并产出研究结果，再由项目经理汇总。图中的分支表示依赖关系，不代表并发执行；实际 DAG 由配方决定。
+各分析角色分别消费证据并产出研究结果；研究与风险层在角色内部执行多视角辩论，随后由 Reporter 起草报告、项目经理审核并落盘。图中的分支表示依赖关系，不代表并发执行；实际 DAG 由配方决定。
 
 ```mermaid
 flowchart TD
     Evidence["数据提供者获取的证据"] --> Market["市场分析师: market_outlook"]
-    Evidence --> Fundamentals["基本面分析师: fundamental_score"]
+    Evidence --> Sentiment["情绪分析师: sentiment_report"]
     Evidence --> News["新闻分析师: news_impact"]
-    Evidence --> Bull["看多研究员: researcher_thesis"]
-    Evidence --> Bear["看空研究员: researcher_thesis"]
+    Evidence --> Fundamentals["基本面分析师: fundamental_score"]
 
-    Market --> Manager["项目经理汇总团队分析"]
-    Fundamentals --> Manager
-    News --> Manager
-    Bull --> Manager
-    Bear --> Manager
-    Manager --> Final["最终 Markdown 报告"]
+    Market --> Research["研究经理: 多空辩论 -> research_conclusion"]
+    Sentiment --> Research
+    News --> Research
+    Fundamentals --> Research
+
+    Market --> Price["价格结构: price_structure_analysis"]
+    Research --> Price
+
+    Research --> Risk["风险经理: risk_assessment（三方风险辩论）"]
+    Price --> Risk
+    Market --> Risk
+    Sentiment --> Risk
+    News --> Risk
+    Fundamentals --> Risk
+
+    Risk --> Reporter["Reporter: 报告草稿"]
+    Reporter --> Review["项目经理: 审核 + 定稿"]
+    Review --> Final["最终 Markdown/HTML 报告"]
 ```
 
 ## 环境要求
@@ -91,6 +102,14 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` 为可选项。请勿将包含真实密钥的 `.env` 文件提交到版本库。
 
+A 股分析可使用 `config/default_cn.yaml`，数据源切换为 AKShare（行情、财务、新闻、宏观），不需要 FRED：
+
+```bash
+tradingagents run --ticker 300432 --config ./config/default_cn.yaml
+```
+
+当前 AKShare 插件没有 A 股社交情绪数据源，Sentiment Analyst 会明确披露该数据缺口。
+
 `quick` 和 `deep` 可以分别使用不同的 provider、模型、端点和 Key 环境变量。API Key 仍通过 `.env` / 环境变量提供，`config/default.yaml` 或用户配置只保存端点与运行参数：
 
 ```yaml
@@ -130,6 +149,8 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 完整的 provider、LLM、role 插件实现、Jinja2 模板和 Mock 配方示例见[插件开发参考](docs/plugin-development.zh-CN.md)。项目本地的 `tests/` 与 `plugins/` 示例目录不会发布到 GitHub，因此指南中包含了可自行复制的示例。
 
+后续分析能力演进方向见[分析能力演进路线图](docs/analysis-roadmap.zh-CN.md)：PM 编排配置、Research Manager 多空辩论和专业分析师扩展。
+
 ## 配置说明
 
 默认配置见 `config/default.yaml`。用户配置会与默认配置合并，可在其中调整：
@@ -164,18 +185,18 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 | `role` | `role_id` | 执行分析或汇总报告 |
 | `llm` | `llm_id` | 调用大语言模型 |
 
-配置中的 provider、role 和 LLM ID 必须与插件声明的 ID 一致。自定义角色和项目经理的提示词模板可以放在插件目录下的 `templates/` 中，并在角色配置中引用；模板以 Jinja2 渲染。插件模板搜索目录为每个 `--plugin-dir` 下的 `templates/`，例如 `./plugins/templates/`。
+配置中的 provider、role 和 LLM ID 必须与插件声明的 ID 一致。自定义分析师、项目经理和报告审核的提示词模板可以放在插件目录下的 `templates/` 中，并在角色配置中引用；模板以 Jinja2 渲染。插件模板搜索目录为每个 `--plugin-dir` 下的 `templates/`，例如 `./plugins/templates/`。
 
-当前最终报告模板由项目内的 `templates/report.j2` 加载；插件目录中的模板搜索路径用于角色和项目经理的提示词模板。
+最终报告由默认 Reporter preset 的 `report_spec.yaml`（`templates/report/default/report_spec.yaml`）生成草稿，再由项目经理使用 `templates/review/pm_review_spec.yaml` 审核后落盘。
 
 ## 运行结果与续跑
 
 默认情况下，每次运行都会在 `runs/<run_id>/` 下生成记录，通常包括：
 
-- `report.<语言>.md`：最终分析报告
+- `report/<ticker>_<preset>_<语言>_<时间戳>.md` 和 `.html`：最终分析报告；未经审核的草稿保存为 `report/draft_<ticker>_<preset>_<语言>.md`
 - `effective_config.yaml`：本次运行使用的有效配置
 - `evidence_manifest.json`、`raw/`：证据清单及原始数据
-- `outputs/`：各角色的结构化输出
+- `outputs/`：各角色的结构化输出，包括 `report_review.json`、`data_feedback.json`、`orchestration_plan.json`，以及辩论记录 `research_debate.json` / `risk_debate.json`
 - `prompts/`：按提示词保存策略记录的提示词
 - `run.log`、`integrity.chain`：运行日志和证据完整性记录
 
@@ -184,6 +205,57 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 ```bash
 tradingagents run --ticker AAPL --resume <run_id>
 ```
+
+### 编排模式与计划
+
+PM 的分析师编排配置位于 `roles.project_manager.args.orchestration`：
+
+```yaml
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: sequential   # sequential | parallel | auto
+        max_parallel: 4
+        respect_dependencies: true
+```
+
+分析师依赖由各自的 `consumes` / `produces` 推导，不需要在编排配置里重复声明。这就是生产/消费契约在编排阶段的应用：角色声明自己生产什么、消费什么，PM 据此推导执行 DAG。
+
+`max_parallel` 是角色并发上限；实际 LLM 请求仍受 `models.quick/deep.rpm` 限流。共享 API key、TPM 或 provider 侧并发限制仍可能触发 429，需保守配置并依赖有界重试。
+
+下游角色可以通过 `evidence_access` 继承上游引用闭包，但只能读取有界的被引用证据用于核验；不得发现新证据、重新计算上游分析或扩大分析范围。
+
+```yaml
+roles:
+  risk_manager:
+    args:
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+```
+
+运行前可以只读查看实际编排：
+
+```bash
+tradingagents plan --config config/default.yaml
+```
+
+输出会列出拓扑顺序、首批可执行角色、依赖层级和上游依赖；运行日志和 `outputs/orchestration_plan.json` 使用同一份计划。
+
+### 本地调试：校验仅报告
+
+验证新分析能力时，可以让确定性校验继续运行，但临时不拦截下游：
+
+```dotenv
+TRADINGAGENTS_VALIDATION_BLOCKING=0
+```
+
+- 规则照常执行并记录 issues，`status` 降级为 `warning`，`data_ref_validation.downstream_allowed` 保持可用
+- PM 审核的 `unresolved high-severity` 和 `impact=analysis` 问题不再阻止定稿，改为写入 `report_review.json` 的 `validation.suppressed` 并记录 warning
+- 首次生效时 `run.log` 会输出一次提示
+- 正式评估前删除该变量或设为 `1`
 
 ## 命令行参数
 
@@ -194,6 +266,10 @@ tradingagents run --ticker <标的代码>
   [--lang <语言代码>]
   [--set KEY=VALUE ...]
   [--resume <run_id>]
+
+tradingagents plan [--config <YAML路径>] [--set KEY=VALUE ...] [--format table|json] [--output <路径>]
+
+tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
 ## 项目结构

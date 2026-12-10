@@ -30,6 +30,7 @@ _KNOWN_TIER_KEYS = {
     "timeout",
     "request_timeout",
     "rpm",
+    "tpm",
     "max_retries",
     "retry_delay",
 }
@@ -48,6 +49,7 @@ class ResolvedLLMConfig:
     max_tokens: int | None = None
     timeout: float = DEFAULT_TIMEOUT
     rpm: int = DEFAULT_RPM
+    tpm: int | None = None
     max_retries: int = DEFAULT_MAX_RETRIES
     retry_delay: float = DEFAULT_RETRY_DELAY
     extra: dict[str, Any] = field(default_factory=dict)
@@ -64,6 +66,7 @@ class ResolvedLLMConfig:
             "max_tokens": self.max_tokens,
             "timeout": self.timeout,
             "rpm": self.rpm,
+            "tpm": self.tpm,
             "max_retries": self.max_retries,
             "retry_delay": self.retry_delay,
         }
@@ -83,6 +86,7 @@ class ResolvedLLMConfig:
             "max_tokens": self.max_tokens,
             "timeout": self.timeout,
             "rpm": self.rpm,
+            "tpm": self.tpm,
             "max_retries": self.max_retries,
             "retry_delay": self.retry_delay,
         }
@@ -113,13 +117,13 @@ def _tier_values(tier_config: ModelTierConfig) -> dict[str, Any]:
     return values
 
 
-def _error(key: str, **kwargs: Any) -> ValueError:
+def _error(message_key: str, **kwargs: Any) -> ValueError:
     try:
         from tradingagents.utils import get_i18n
 
-        message = get_i18n().t(key, **kwargs)
+        message = get_i18n().t(message_key, **kwargs)
     except Exception:
-        message = f"{key}: {kwargs}"
+        message = f"{message_key}: {kwargs}"
     return ValueError(message)
 
 
@@ -261,6 +265,9 @@ def resolve_llm_config(
     rpm = values.get("rpm")
     if rpm is None:
         rpm = DEFAULT_RPM
+    tpm = values.get("tpm")
+    if tpm is not None:
+        tpm = int(tpm)
     max_retries = values.get("max_retries")
     if max_retries is None:
         max_retries = DEFAULT_MAX_RETRIES
@@ -270,6 +277,8 @@ def resolve_llm_config(
 
     if rpm <= 0:
         raise _error("errors.llm_invalid_runtime_config", key="rpm", value=rpm)
+    if tpm is not None and tpm <= 0:
+        raise _error("errors.llm_invalid_runtime_config", key="tpm", value=tpm)
     if max_retries < 0:
         raise _error(
             "errors.llm_invalid_runtime_config", key="max_retries", value=max_retries
@@ -306,6 +315,7 @@ def resolve_llm_config(
         max_tokens=int(max_tokens) if max_tokens is not None else None,
         timeout=float(timeout),
         rpm=int(rpm),
+        tpm=tpm,
         max_retries=int(max_retries),
         retry_delay=float(retry_delay),
         extra=extra,

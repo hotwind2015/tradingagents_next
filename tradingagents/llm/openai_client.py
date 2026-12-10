@@ -33,6 +33,7 @@ class OpenAICompatibleClient(BaseLLMClient):
             "max_retries": 0,
             "rate_limit_key": self.provider,
             "rate_limit_rpm": self.rpm,
+            "rate_limit_tpm": self.tpm,
             "rate_limit_retries": self.max_retries,
             "rate_limit_retry_delay": self.retry_delay,
         }

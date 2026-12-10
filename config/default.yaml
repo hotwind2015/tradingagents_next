@@ -1,11 +1,11 @@
-id: "full_migration_v1"
-version: "1.0"
+id: "full_migration_v2"
+version: "2.0"
 target_profile: "AAPL"
 roles:
   # === Core Analysts (Parallel) ===
   market_analyst:
     role_id: "market_analyst"
-    display_name_key: "report.analyst_views.market"
+    display_name_key: "report.analyst_views.market_analyst"
     consumes: ["market_raw_kline", "market_verified_snapshot", "market_indicators"]
     produces: ["market_outlook"]
     template: "analysts/market_spec.yaml"
@@ -15,7 +15,7 @@ roles:
   
   sentiment_analyst:
     role_id: "sentiment_analyst"
-    display_name_key: "report.analyst_views.sentiment"
+    display_name_key: "report.analyst_views.sentiment_analyst"
     consumes: ["news_raw", "sentiment_social_stocktwits", "sentiment_social_reddit"]
     produces: ["sentiment_report"]
     template: "analysts/sentiment_spec.yaml"
@@ -25,7 +25,7 @@ roles:
   
   news_analyst:
     role_id: "news_analyst"
-    display_name_key: "report.analyst_views.news"
+    display_name_key: "report.analyst_views.news_analyst"
     consumes: ["news_raw", "global_news_raw", "macro_raw"]
     produces: ["news_impact"]
     template: "analysts/news_spec.yaml"
@@ -35,7 +35,7 @@ roles:
   
   fundamentals_analyst:
     role_id: "fundamentals_analyst"
-    display_name_key: "report.analyst_views.fundamentals"
+    display_name_key: "report.analyst_views.fundamentals_analyst"
     consumes: ["fundamentals_raw", "financials_raw", "insider_raw"]
     produces: ["fundamental_score"]
     template: "analysts/fundamentals_spec.yaml"
@@ -46,56 +46,92 @@ roles:
   # === Research Layer (Sequential - internal multi-round) ===
   research_manager:
     role_id: "research_manager"
-    display_name_key: "report.research.manager"
+    display_name_key: "report.analyst_views.research_manager"
     consumes: ["market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
-    produces: ["investment_plan"]
+    produces: ["research_conclusion"]
     template: "analysts/research_manager_spec.yaml"
     model_tier: "deep"
     args:
       verbose: false
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+      debate:
+        max_rounds: 1
+        max_tool_rounds_per_turn: 1
+        max_output_repairs: 1
+        max_citations_per_turn: 24
+        max_key_points: 10
+        max_evidence_per_claim: 3
+        bull_model_tier: quick
+        bear_model_tier: quick
+        judge_model_tier: deep
   
-  # === Trading Layer ===
+  # === Price Structure Layer ===
+  # role_id 保持 trader 以兼容既有配置；语义已改为价格结构分析。
   trader:
     role_id: "trader"
-    display_name_key: "report.trading.trader"
-    consumes: ["investment_plan", "market_outlook"]
-    produces: ["trader_plan"]
-    template: "analysts/trader_spec.yaml"
-    model_tier: "quick"
+    display_name_key: "report.analyst_views.trader"
+    consumes: ["research_conclusion", "market_outlook", "market_raw_kline", "market_indicators", "market_verified_snapshot"]
+    produces: ["price_structure_analysis"]
+    template: "analysts/price_structure_spec.yaml"
+    model_tier: "deep"
     args:
       verbose: false
   
   # === Risk Layer (Sequential - internal multi-round) ===
   risk_manager:
     role_id: "risk_manager"
-    display_name_key: "report.risk.manager"
-    consumes: ["trader_plan", "market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
+    display_name_key: "report.analyst_views.risk_manager"
+    consumes: ["research_conclusion", "price_structure_analysis", "market_outlook", "sentiment_report", "news_impact", "fundamental_score"]
     produces: ["risk_assessment"]
     template: "analysts/risk_manager_spec.yaml"
     model_tier: "deep"
     args:
       verbose: false
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+      debate:
+        max_rounds: 1
+        max_tool_rounds_per_turn: 1
+        max_output_repairs: 1
+        max_citations_per_turn: 24
+        max_key_points: 10
+        max_evidence_per_claim: 3
+        aggressive_model_tier: quick
+        conservative_model_tier: quick
+        neutral_model_tier: quick
+        judge_model_tier: deep
   
-  # === Final Decision (Project Manager) ===
+  # === Review Layer (Project Manager) ===
   project_manager:
     role_id: "project_manager"
-    display_name_key: "report.portfolio.manager"
+    display_name_key: "report.analyst_views.project_manager"
     consumes: []  # 空 = 默认消费所有 analyst 的输出
     produces: ["final_report"]
-    template: "project_manager.j2"
+    template: "review/pm_review_spec.yaml"
     model_tier: "deep"
-    args: {}
+    args:
+      verbose: false
+      orchestration:
+        analyst_mode: sequential
+        # 角色并发上限；实际 LLM 请求仍受 models.*.rpm 限流
+        max_parallel: 4
+        respect_dependencies: true
 
   report_generator:
     role_id: "report_generator"
-    display_name_key: "report.sections.report_generator"
+    display_name_key: "report.analyst_views.report_generator"
     consumes: []
     produces: ["report_files"]
-    template: "report_generator.j2"
+    template: "report/default/report_spec.yaml"
     model_tier: "deep"
     args:
-      preset: "us-simple"
-      template_dir: "templates/report/us/simple"
+      preset: "default"
+      template_dir: "templates/report/default"
       output_formats: ["md", "html"]
       verbose: false
       model_config:
@@ -153,8 +189,10 @@ data:
 
 models:
   provider: openai
-  quick: {temperature: 0.1, max_tokens: 2000}
-  deep: {temperature: 0.2, max_tokens: 8000}
+  quick: {temperature: 0.1, max_tokens: 16384}
+  deep: {temperature: 0.2, max_tokens: 32768}
   provider_args:
     openai:
       request_timeout: 300
+      # Optional provider-level TPM quota (tokens per minute).
+      # tpm: 200000

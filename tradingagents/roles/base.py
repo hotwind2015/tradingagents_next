@@ -19,7 +19,10 @@ class RoleOutput(BaseModel):
 
 class RoleBase:
     """角色基类，提供默认实现，内置角色可直接继承"""
-    
+
+    # 为 True 时由角色自行持久化真实提示词，RoleRunner 跳过通用模板持久化。
+    manages_own_prompt = False
+
     def configure(self, args: dict[str, Any]) -> None:
         """接收扩展参数（默认空实现，子类可重写）"""
         pass

@@ -14,8 +14,8 @@ from tradingagents.report.langgraph_generator import LangGraphReportGenerator
 @dataclass
 class ReportConfig:
     """报告生成配置"""
-    preset: str = "us-professional"
-    template_dir: str = "report/us/professional"
+    preset: str = "default"
+    template_dir: str = "templates/report/default"
     output_formats: List[str] = None
     model_config: Dict = None
     verbose: bool = False
@@ -32,7 +32,9 @@ class ReportGenerator(RoleBase):
     
     role_id = "report_generator"
     consumes = []  # 消费所有分析师输出 + 证据
-    template = "report_generator.j2"  # 不直接用，LangGraph 内部用
+    # 真实 Reporter 提示词由 LangGraphReportGenerator 按 preset 渲染并持久化。
+    manages_own_prompt = True
+    template = "report/default/report_spec.yaml"
     
     def __init__(self, config: ReportConfig = None):
         self.config = config or ReportConfig()
@@ -49,9 +51,12 @@ class ReportGenerator(RoleBase):
         if "model_config" in args:
             self.config.model_config = args["model_config"]
         if "verbose" in args:
-            if not isinstance(args["verbose"], bool):
+            verbose = args["verbose"]
+            if isinstance(verbose, str):
+                verbose = verbose.lower() in ("true", "1", "yes", "on")
+            if not isinstance(verbose, bool):
                 raise ValueError("report_generator.args.verbose must be a boolean")
-            self.config.verbose = args["verbose"]
+            self.config.verbose = verbose
     
     def prepare_context(self, ctx: "AnalystContext") -> Dict[str, Any]:
         """准备上下文 - 不需要，LangGraph 直接用 ctx"""
@@ -92,17 +97,22 @@ class ReportGenerator(RoleBase):
             reporter_config={"verbose": self.config.verbose},
         )
         
-        generated_files = result.get("generated_files", [])
-        if not generated_files:
-            raise RuntimeError("Report generator completed without writing report files")
-        
+        draft_report = result.get("draft_report", "")
+        if not draft_report.strip():
+            raise RuntimeError("Report generator completed without a draft report")
+
         return RoleOutput(
             role_id=self.role_id,
-            narrative=f"报告已生成: {', '.join(generated_files)}",
+            narrative=f"报告草稿已生成，等待 PM 审核: {result.get('draft_path', '')}",
             fields={
-                "generated_files": generated_files,
+                "draft_report": draft_report,
+                "draft_path": result.get("draft_path", ""),
+                "validation_errors": result.get("validation_errors", []),
+                "required_sections": result.get("required_sections", []),
+                "preset": result.get("preset", self.config.preset),
                 "report_metadata": result.get("metadata", {}),
                 "sections": list(result.get("sections", {}).keys()),
+                "generated_files": [],
             },
             cited_evidence=[],
         )

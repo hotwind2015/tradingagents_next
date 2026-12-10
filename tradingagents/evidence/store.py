@@ -1,27 +1,76 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from tradingagents.models.evidence import EvidenceItem, EvidenceManifest, sha256_payload
+
+_TICKER_SUMMARY_PATTERN = re.compile(
+    r"\bfor\s+([A-Za-z0-9][A-Za-z0-9._\-]*)\s*$"
+)
 
 
 class IntegrityError(Exception):
     pass
 
 
+def read_manifest_ticker(run_dir: Path | str) -> str:
+    """Return the ticker stored in a run manifest, including legacy runs."""
+    manifest_path = Path(run_dir) / "evidence_manifest.json"
+    if not manifest_path.exists():
+        return ""
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+
+    stored = str(payload.get("ticker") or "").strip()
+    if stored:
+        return stored
+
+    # Legacy runs did not persist a ticker. Most provider summaries include it
+    # as a trailing "for <ticker>" token.
+    for item in payload.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        match = _TICKER_SUMMARY_PATTERN.search(str(item.get("summary") or ""))
+        if match:
+            return match.group(1)
+    return ""
+
+
 class EvidenceStore:
-    def __init__(self, run_dir: Path, run_id: str, recipe_id: str, recipe_version: str):
+    def __init__(
+        self,
+        run_dir: Path,
+        run_id: str,
+        recipe_id: str,
+        recipe_version: str,
+        ticker: str = "",
+    ):
         self.run_dir = run_dir
         self.manifest_path = run_dir / "evidence_manifest.json"
         self.chain_path = run_dir / "integrity.chain"
         self.manifest = EvidenceManifest(
-            run_id=run_id, recipe_id=recipe_id, recipe_version=recipe_version
+            run_id=run_id,
+            recipe_id=recipe_id,
+            recipe_version=recipe_version,
+            ticker=ticker,
         )
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self._raw_dir = run_dir / "raw"
         self._raw_dir.mkdir(exist_ok=True)
+
+    def set_ticker(self, ticker: str) -> None:
+        """Persist the run ticker so resumes cannot silently switch symbols."""
+        if self.manifest.ticker == ticker:
+            return
+        self.manifest.ticker = ticker
+        self._flush_manifest()
 
     def append(self, item: EvidenceItem, raw_payload: dict[str, Any] | None = None) -> None:
         if item.self_hash:
@@ -40,7 +89,13 @@ class EvidenceStore:
             
             raw_path = self._raw_dir / f"{item.evidence_id}.json"
             raw_path.write_text(
-                json.dumps(save_payload, ensure_ascii=False, indent=2), encoding="utf-8"
+                json.dumps(
+                    save_payload,
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                ),
+                encoding="utf-8",
             )
             # 将 raw 文件的哈希加入 integrity chain 的覆盖范围
             self._append_chain_record("raw_file", raw_path.name, sha256_payload(raw_payload))

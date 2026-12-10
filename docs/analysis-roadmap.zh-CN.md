@@ -1,0 +1,353 @@
+# 分析能力演进路线图
+
+> 状态：草案  
+> 更新日期：2026-12-10  
+> 当前阶段：阶段二（Risk Manager 风险辩论）  
+> 适用范围：PM 编排、辩论式分析方法、专业分析师扩展
+
+## 0. 新会话入口
+
+新会话开始处理分析、编排、角色或数据 provider 相关任务时：
+
+1. 先阅读 [`AGENTS.md`](../AGENTS.md) 的“项目阶段与必读入口”
+2. 阅读 [`docs/README.md`](README.md) 的当前阶段和文档索引
+3. 再回到本文件阅读对应阶段的配置、实现建议和验收标准
+
+本文件是长期路线图；每个阶段开始或完成时，应更新顶部的“当前阶段”，并在 `docs/README.md` 同步当前状态。
+
+## 1. 背景
+
+当前分析主流程已经稳定：
+
+```text
+analysts -> reporter draft -> pm_review -> finalize
+```
+
+- 分析师、研究、价格结构、风险和 PM 使用 YAML + Jinja2 提示词配置
+- PM 使用同步 LangGraph 编排分析师、Reporter 草稿、审核和最终落盘
+- 报告由大模型生成，代码只做章节、引用、披露项和高风险表述的确定性校验
+- 美股和 A 股都可以运行，数据 provider 与 ticker 解耦
+- A 股预置配置位于 `config/default_cn.yaml`，默认使用 AKShare
+
+当前 PM 对分析师采用**拓扑排序后的顺序执行**。下一阶段的核心是把 PM 编排做得更灵活，使分析过程、辩论过程和角色扩展可以在配置层组合。
+
+## 2. 总体原则
+
+1. **PM 是唯一编排入口**  
+   分析师、Reporter、审核和 finalize 都由 PM 工作流调度，Orchestrator 只负责运行环境和上下文准备。
+
+2. **角色接口保持稳定**  
+   新能力优先通过内部 LangGraph 子图、YAML 提示词和配置扩展实现，不轻易改变 `analyze(AnalystContext) -> RoleOutput` 合同。
+
+3. **配置优先，代码兜底**  
+   执行模式、辩论轮数、启用角色等尽量做成配置；确定性代码只负责边界、校验和失败处理。
+
+4. **先编排，后内容，再扩角色**  
+   先解决“怎么跑”，再解决“辩论质量”，最后增加“更多分析师”。
+
+## 3. 阶段一：PM 分析编排配置
+
+### 3.1 目标
+
+让 PM 支持分析师顺序、并行和自动分层执行，并保持依赖关系正确。
+
+### 3.2 配置草案
+
+```yaml
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: auto          # sequential | parallel | auto
+        max_parallel: 4
+        respect_dependencies: true
+```
+
+| 模式 | 行为 |
+|---|---|
+| `sequential` | 保持现状，严格按拓扑顺序逐个执行 |
+| `parallel` | 无依赖角色并行；有依赖角色等待上游完成 |
+| `auto` | 按拓扑层级分批，同层并行，层间顺序 |
+
+推荐默认值（阶段一保持兼容）：
+
+```yaml
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: sequential
+        max_parallel: 4
+        respect_dependencies: true
+```
+
+完成 `auto` / `parallel` 的真实 run 验证后，再评估是否把默认值切换为 `auto`。
+
+### 3.3 实现建议
+
+优先采用“**批次节点 + 线程池**”方案：
+
+1. PM 按 `consumes` / `produces` 计算拓扑层级
+2. 每一层作为一个 LangGraph 节点
+3. 节点内部通过有界线程池并发执行 `RoleRunner`
+4. 全部完成后合并 `prior_outputs` 和 `role_execution_state`
+
+依赖关系以角色的 `consumes` / `produces` 为唯一来源，不在编排配置中重复声明。`tradingagents plan` 只读展示推导出的拓扑顺序、首批可执行角色、依赖层级和依赖关系，运行日志及 `outputs/orchestration_plan.json` 记录同一份计划。
+
+相比直接生成大量 LangGraph 并行分支，该方案对现有 `RoleRunner`、缓存和日志改动更小。
+
+需要处理：
+
+- `max_parallel` 上限
+- LLM RPM 限流
+- 单个分析师失败时的错误传播
+- 共享状态写入的线程安全
+- resume 时逐角色缓存复用
+
+### 3.4 验收标准
+
+- `sequential` 行为与当前完全一致
+- `auto` 能正确识别独立分析师并并行执行
+- 有依赖的角色不会提前执行
+- 单个角色失败后整条流程显式失败
+- 日志能看出批次、并行角色和耗时
+- 不改变现有 `RoleOutput` 和报告接口
+
+### 3.5 下游角色证据访问
+
+`consumes` / `produces` 只表达依赖和执行顺序；证据访问权限单独由 `roles.<role>.args.evidence_access` 控制：
+
+- `citation_scope`：自身直接证据 + 上游引用闭包，运行时自动计算
+- `read_scope`：自身直接证据 + 直接上游引用 + 有界 `lineage_depth`
+- `verified_scope`：实际工具读取记录
+- 下游以上游分析为主要输入，原始证据只用于核验；不得发现新证据、重新计算上游分析或扩大分析范围
+- `upstream_*` 模式必须存在上游分析依赖；否则 warning 后回退为 `own` 或 `none`
+- 上游模式不提供 `list_evidence` / `list_evidence_types`，只保留只读 `get_evidence` / `get_evidence_fields`
+
+## 4. 阶段二：辩论式分析方法
+
+### 4.1 定位与复用边界
+
+辩论是分析环节的一种**标准分析方法**，用于需要独立观点、相互质疑和综合裁决的角色：
+
+```text
+side_a -> side_b -> (side_c) -> judge_synthesis
+```
+
+实现统一收敛在 `tradingagents/roles/debate.py`：配置读取与校验、阶段提示词渲染、单方执行（有界工具、格式修复、引用上限）、judge 执行、transcript 落盘。角色只负责自己的输出合同和阶段定义。
+
+当前使用该方法的角色：
+
+| 角色 | 阶段 | 状态 |
+|---|---|---|
+| Research Manager | bull → bear → judge | 已实现最小闭环（`max_rounds=1`） |
+| Risk Manager | aggressive → conservative → neutral → judge | 当前任务 |
+
+原则：
+
+- 辩论方不作为 Team 顶层角色，放在对应角色的 `analyze()` 内部
+- 辩论方独立调用，不能用单次 LLM 模拟多方（那是过渡实现，不是目标形态）
+- 新增辩论式角色复用 `debate.py`，不复制执行代码
+
+### 4.2 Risk Manager 风险辩论（当前）
+
+```text
+aggressive_risk -> conservative_risk -> neutral_risk -> risk_judge
+```
+
+- 围绕 `research_conclusion`、`price_structure_analysis` 和四份基础分析讨论风险、情景和失效条件
+- 不围绕买卖计划辩论，不输出买卖方向、目标价、止损、仓位或交易指令
+- 使用 `evidence_access: upstream_transitive` 和有界只读核验
+- 三方输出 `key_points: [{claim, evidence_ids}]`，judge 据此派生最终 `cited_evidence`
+- transcript 写入 `outputs/risk_debate.json`
+- 默认 `max_rounds: 1`；本轮只支持 1，`>1` 显式报错，后续再扩展
+- 本轮不给 Risk Manager 增加 `data_refs`；数值校验扩展是独立待办
+
+配置草案：
+
+```yaml
+roles:
+  risk_manager:
+    args:
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+      debate:
+        max_rounds: 1
+        max_tool_rounds_per_turn: 1
+        max_output_repairs: 1
+        max_citations_per_turn: 24
+        max_key_points: 10
+        max_evidence_per_claim: 3
+        aggressive_model_tier: quick
+        conservative_model_tier: quick
+        neutral_model_tier: quick
+        judge_model_tier: deep
+```
+
+### 4.3 Research Manager 多轮 rebuttal（后置）
+
+当前已实现最小闭环：
+
+```text
+bull_opening -> bear_opening -> judge_synthesis
+```
+
+目标形态：
+
+```text
+bull_opening -> bear_opening -> bull_rebuttal -> bear_rebuttal -> judge_synthesis
+```
+
+- 将 `max_rounds` 从仅支持 1 扩展到 1-3，默认 2
+- 每轮读取对手上一轮结论和引用证据
+- 对历史做滚动摘要或限制最近轮次，控制上下文长度
+- 多轮 transcript 仍写入 `research_debate.json`
+- 保持 `ResearchManager` 输出合同和引用结构不变
+
+Risk Manager 验证通过后再启动，优先复用 `debate.py` 的轮次编排。
+
+### 4.4 输出合同
+
+Researcher 和 Risk 的最终输出字段保持不变，PM、Reporter 不需要改接口：
+
+- Research Manager：`research_conclusion`、`bull_case`、`bear_case`、`key_drivers`、`key_risks`、`scenario_analysis`、`bull_bear_table`、`narrative`、`cited_evidence`、`data_suggestions`
+- Risk Manager：`risk_assessment`、`aggressive_view`、`conservative_view`、`neutral_view`、`risk_factors`、`mitigation_strategies`、`correlation_analysis`、`stress_test_results`、`aggressive_conservative_table`、`scenario_analysis`、`narrative`、`cited_evidence`、`data_suggestions`
+
+辩论中间输出统一使用 `key_points: [{claim, evidence_ids}]`；judge 的最终引用从这些摘要派生，避免复制上游全部引用。
+
+### 4.5 验收标准
+
+- 各辩论方由独立调用生成，观点确实不同
+- 每方都能读取上游分析输出和有界证据
+- 轮数可配置，超出已实现范围显式报错
+- 输出结构不变，PM 审核可直接使用
+- 工具轮次、延迟和 token 成本有明确上限
+- 辩论失败或输出无法解析时显式失败，不静默降级
+- transcript 完整落盘，便于复盘
+
+
+## 5. 阶段三：专业分析师扩展
+
+### 5.1 目标
+
+参考专业研究机构的分析框架，增加可选分析师角色，并通过 team 配置决定是否启用。
+
+### 5.2 候选角色
+
+| 角色 | 价值 | 主要数据依赖 |
+|---|---|---|
+| 估值分析师 | 高 | 财务、估值历史分位、同业对比 |
+| 行业/竞争格局分析师 | 高 | 行业数据、可比公司、新闻 |
+| 政策/监管分析师 | A 股价值高 | 政策新闻、监管公告 |
+| 产业链/供应链分析师 | 中高 | 上下游新闻、公司公告 |
+| 事件/催化剂分析师 | 中 | 财报日历、公告、新闻 |
+| ESG 分析师 | 中 | ESG 数据，当前覆盖可能不足 |
+| 期权/衍生品分析师 | 特定市场 | 期权链数据，当前覆盖可能不足 |
+
+建议优先顺序：
+
+1. 估值分析师
+2. 行业/竞争格局分析师
+3. A 股政策/监管分析师
+
+### 5.3 配置方式
+
+新角色仍然是标准 role：
+
+```yaml
+roles:
+  valuation_analyst:
+    role_id: "valuation_analyst"
+    display_name_key: "report.analyst_views.valuation_analyst"
+    consumes: ["fundamentals_raw", "financials_raw"]
+    produces: ["valuation_analysis"]
+    template: "analysts/valuation_spec.yaml"
+    model_tier: "deep"
+    args:
+      verbose: false
+```
+
+通过 `team.analysts` 控制启用：
+
+```yaml
+team:
+  analysts: [
+    "market_analyst",
+    "sentiment_analyst",
+    "news_analyst",
+    "fundamentals_analyst",
+    "valuation_analyst",
+    "industry_analyst",
+    "research_manager",
+    "trader",
+    "risk_manager"
+  ]
+```
+
+### 5.4 数据提供者影响
+
+新增分析师通常会带来新的 evidence type 和 provider 需求，例如：
+
+- 同业估值与历史估值分位
+- 行业规模、增速、竞争格局
+- 政策、监管、产业链数据
+- 财报日历、电话会、公告
+- ESG 和期权数据
+
+这部分工作量不小，需要和角色扩展分开评估：
+
+1. 先定义 analyst `consumes`
+2. 再确认现有 provider 是否能提供
+3. 不足时新增 evidence type / provider
+4. 最后补充提示词和报告章节
+
+### 5.5 验收标准
+
+- 新角色可独立启用或关闭
+- 缺少数据时明确披露，不把缺失当作中性
+- 角色输出进入 PM 审核和 Reporter 上下文
+- 不破坏现有角色拓扑和报告结构
+- 新增 provider 有离线 schema/工具测试
+
+## 6. 横向工作
+
+### 6.1 数据提供者
+
+- AKShare 东方财富接口限流较明显，后续需要做缓存、退避和备用源策略
+- A 股新闻、政策、行业和社交情绪覆盖仍需加强
+- 新增 provider 应优先保持 evidence type 语义稳定，避免分析师频繁改 `consumes`
+- 报告关键类型必须遵守 canonical payload 合同；新增 provider 直接输出 canonical 结构，不通过配置 alias 注册表做兼容
+- provider 结构差异统一在 `tradingagents/providers/canonical.py` 收口，`DataRouter` 落盘前校验并记录 schema 问题
+
+### 6.2 测试与验证
+
+- PM 编排需要覆盖：顺序、并行、依赖、失败、resume
+- 辩论子图需要覆盖：轮数、输出解析、工具轮次上限
+- 新角色需要覆盖：数据缺失、引用校验、PM 审核
+- 继续保留真实模型 smoke，但离线测试应覆盖主要分支
+
+### 6.3 可观测性
+
+- PM 日志中记录批次、并行角色、耗时和失败角色
+- Reporter/Research Manager 记录模型调用轮次和工具轮次
+- 报告中保留数据缺口和证据覆盖说明
+- 数据改进建议统一写入 `outputs/data_feedback.json`，区分 `unread_existing`、`insufficient_fields` 和 `missing_capability`，报告只展示后两类中的高/中优先级项
+
+## 7. 非目标
+
+本阶段暂不做：
+
+- 恢复原项目的复杂模板编译器或多段渲染管线
+- 强制固定报告头部格式
+- 在没有数据支撑的情况下大量增加分析师角色
+- 让分析师直接调用外部数据 provider
+
+## 8. 建议推进顺序
+
+1. **Risk Manager 风险辩论**：aggressive / conservative / neutral 独立调用 + judge，沉淀 `debate.py`
+2. **Research Manager 多轮 rebuttal**：复用同一套辩论执行与引用约束
+3. **估值/行业/政策分析师**：先角色和提示词，再补 provider
+
+PM 编排和 `debate.py` 是后续扩展的基础：先把执行模型、依赖、缓存、引用和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。

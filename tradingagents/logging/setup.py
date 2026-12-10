@@ -12,6 +12,18 @@ COLORS = {
 }
 RESET = '\033[0m'
 GRAY = '\033[90m'
+_LOGGED_ATTR = '_tradingagents_error_logged'
+
+
+def mark_error_logged(exc: BaseException) -> BaseException:
+    """Mark an exception that has already been written to the run log."""
+    setattr(exc, _LOGGED_ATTR, True)
+    return exc
+
+
+def is_error_logged(exc: BaseException) -> bool:
+    """Return True when the exception was already reported through logging."""
+    return bool(getattr(exc, _LOGGED_ATTR, False))
 
 
 class ColorFormatter(logging.Formatter):
@@ -50,7 +62,12 @@ def setup_logging(run_dir: Path, level: str = "INFO"):
 
     # 1. 控制台输出（彩色，只显示级别和信息，模块名暗色）
     ch = logging.StreamHandler()
-    ch.setFormatter(ColorFormatter("[%(levelname)s] %(name)s: %(message)s"))
+    ch.setFormatter(
+        ColorFormatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            datefmt="%H:%M:%S",
+        )
+    )
     logger.addHandler(ch)
 
     # 2. 文件输出（纯文本，带时间戳，方便排查）

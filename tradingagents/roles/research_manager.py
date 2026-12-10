@@ -1,31 +1,130 @@
-"""基于上游分析师输出执行有界 LangChain 综合分析的角色。"""
+"""研究综合角色：内部多空辩论后输出客观研究结论。"""
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any
 
-from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
+from tradingagents.evidence.data_refs import normalize_data_refs
+from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.roles.debate import (
+    coerce_text,
+    finalize_debate,
+    format_turn,
+    load_debate_config,
+    normalize_key_points,
+    prepare_evidence,
+    resolve_phase_models,
+    run_judge,
+    run_phase,
+)
 from tradingagents.roles.langchain_base import LangChainAnalystMixin
+from tradingagents.utils import get_i18n
 from tradingagents.utils.json_parser import extract_json
 
+logger = logging.getLogger(__name__)
 
-class ResearchManager(RoleBase, AnalystRole, LangChainAnalystMixin):
+SIDES = ("bull", "bear")
+
+
+def _coerce_text(value: Any) -> str:
+    return coerce_text(value)
+
+
+def _require_text(data: dict[str, Any], key: str) -> str:
+    value = _coerce_text(data.get(key))
+    if not value:
+        raise ValueError(
+            f"Research Manager response is missing non-empty text field: {key}"
+        )
+    return value
+
+
+def _require_list(data: dict[str, Any], key: str) -> list[Any]:
+    if key not in data:
+        raise ValueError(f"Research Manager response is missing list field: {key}")
+    value = data.get(key)
+    if not isinstance(value, list):
+        raise ValueError(f"Research Manager field {key!r} must be a list")
+    return value
+
+
+def _optional_list(data: dict[str, Any], key: str) -> list[Any]:
+    value = data.get(key, [])
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"Research Manager field {key!r} must be a list")
+    return value
+
+
+def _normalize_key_points(items: list[Any]) -> list[dict[str, Any]]:
+    return normalize_key_points(items, label="Research debate")
+
+
+def _normalize_evidence_summary(items: list[Any]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, str):
+            claim = item.strip()
+            evidence_ids: list[str] = []
+        elif isinstance(item, dict):
+            claim = _coerce_text(
+                item.get("claim") or item.get("point") or item.get("summary")
+            )
+            evidence_ids = item.get("evidence_ids")
+            if evidence_ids is None:
+                evidence_id = item.get("evidence_id")
+                evidence_ids = [evidence_id] if evidence_id else []
+            if isinstance(evidence_ids, str):
+                evidence_ids = [evidence_ids]
+            if not isinstance(evidence_ids, list) or not all(
+                isinstance(evidence_id, str) for evidence_id in evidence_ids
+            ):
+                raise ValueError(
+                    "Research Manager key_evidence_summary evidence_ids must be a list"
+                )
+        else:
+            raise ValueError(
+                "Research Manager key_evidence_summary must contain objects"
+            )
+        if claim:
+            result.append(
+                {
+                    "claim": claim,
+                    "evidence_ids": list(evidence_ids),
+                }
+            )
+    return result
+
+
+class ResearchManager(LangChainAnalystMixin, RoleBase):
     role_id = "research_manager"
-    consumes = {"market_outlook", "sentiment_report", "news_impact", "fundamental_score"}
-    produces = {"investment_plan"}
+    consumes = {
+        "market_outlook",
+        "sentiment_report",
+        "news_impact",
+        "fundamental_score",
+    }
+    produces = {"research_conclusion"}
     template = "analysts/research_manager_spec.yaml"
     verbose = False
 
-    # Use LangChainAnalystMixin's analyze, prepare_context, and configure (MRO puts RoleBase first)
-    analyze = LangChainAnalystMixin.analyze
-    prepare_context = LangChainAnalystMixin.prepare_context
-    configure = LangChainAnalystMixin.configure
-
     def prepare_context(self, ctx) -> dict[str, Any]:
-        """注入上游分析师输出供 system prompt 使用。"""
+        """注入上游分析师输出和辩论占位变量。"""
         base = LangChainAnalystMixin.prepare_context(self, ctx)
+        role_args = getattr(ctx, "role_args", None) or {}
+        debate_args = role_args.get("debate") or {}
+        if not isinstance(debate_args, dict):
+            debate_args = {}
         upstream = {}
-        for role_id in ("market_analyst", "sentiment_analyst", "news_analyst", "fundamentals_analyst"):
+        for role_id in (
+            "market_analyst",
+            "sentiment_analyst",
+            "news_analyst",
+            "fundamentals_analyst",
+        ):
             output = ctx.prior_outputs.get(role_id)
             if output:
                 upstream[role_id] = {
@@ -33,86 +132,226 @@ class ResearchManager(RoleBase, AnalystRole, LangChainAnalystMixin):
                     "fields": output.fields,
                     "cited_evidence": output.cited_evidence,
                 }
-        base["upstream_analyses"] = upstream
+        base.update(
+            {
+                "upstream_analyses": json.dumps(
+                    upstream,
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                ),
+                "opponent_argument": "",
+                "opponent_arguments": "",
+                "debate_history": "",
+                "debate_round": 0,
+                "debate_side": "",
+                "max_key_points": debate_args.get("max_key_points", 10),
+                "max_evidence_per_claim": debate_args.get(
+                    "max_evidence_per_claim", 3
+                ),
+                "max_citations_per_turn": debate_args.get(
+                    "max_citations_per_turn", 24
+                ),
+            }
+        )
         return base
+
+    def analyze(self, ctx) -> RoleOutput:
+        """执行 bull opening -> bear opening -> judge synthesis。"""
+        renderer = ctx.shared_state.get("prompt_renderer")
+        if renderer is None:
+            raise RuntimeError(
+                "Missing 'prompt_renderer' in AnalystContext.shared_state. "
+                "RoleRunner must inject it before calling analyze()."
+            )
+
+        base_ctx = self.prepare_context(ctx)
+        debate = self._load_debate_config(
+            renderer,
+            getattr(ctx, "role_args", None),
+        )
+        evidence = prepare_evidence(
+            ctx=ctx,
+            role_id=self.role_id,
+            consumes=self.consumes,
+        )
+        llms, configs = resolve_phase_models(
+            ctx=ctx,
+            debate=debate,
+            sides=SIDES,
+        )
+
+        turns: list[dict[str, Any]] = []
+        transcript_sections: list[str] = []
+        latest_by_side: dict[str, str] = {}
+        budget_audit: dict[str, Any] = {}
+        for side in SIDES:
+            turn = run_phase(
+                owner=self,
+                renderer=renderer,
+                template=self.template,
+                label="research_manager",
+                base_ctx=base_ctx,
+                side=side,
+                llm=llms[side],
+                debate=debate,
+                evidence=evidence,
+                opponent_argument=turns[-1]["argument"] if turns else "",
+                latest_by_side=latest_by_side,
+                debate_history="\n\n".join(transcript_sections),
+                parse_side=self._parse_side_output,
+                model_config=configs[side],
+                audit=budget_audit,
+            )
+            turns.append(turn)
+            latest_by_side[side] = turn["argument"]
+            transcript_sections.append(
+                format_turn(
+                    "Bull opening" if side == "bull" else "Bear opening",
+                    turn,
+                )
+            )
+
+        result = run_judge(
+            owner=self,
+            renderer=renderer,
+            template=self.template,
+            label="research_manager",
+            base_ctx=base_ctx,
+            llm=llms["judge"],
+            debate=debate,
+            evidence=evidence,
+            debate_history="\n\n".join(transcript_sections),
+            model_config=configs["judge"],
+            audit=budget_audit,
+        )
+        finalize_debate(
+            owner=self,
+            result=result,
+            evidence=evidence,
+            turns=turns,
+            debate=debate,
+            run_dir=ctx.run_dir,
+            run_id=ctx.run_id,
+            ticker=ctx.ticker,
+            transcript_name="research_debate.json",
+            summary_key="key_evidence_summary",
+            audit=budget_audit,
+        )
+        return result
+
+    def _load_debate_config(
+        self,
+        renderer,
+        role_args: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        return load_debate_config(
+            renderer=renderer,
+            template=self.template,
+            label="research_manager",
+            role_args=role_args,
+            sides=SIDES,
+        )
+
+    @staticmethod
+    def _parse_side_output(raw_response: str, side: str) -> dict[str, Any]:
+        data = extract_json(raw_response)
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"Research debate {side} response did not contain a valid JSON object"
+            )
+        argument = _coerce_text(data.get("argument"))
+        if not argument:
+            raise ValueError(
+                f"Research debate {side} response is missing non-empty argument"
+            )
+        key_points = data.get("key_points", [])
+        if key_points is None:
+            key_points = []
+        if not isinstance(key_points, list):
+            raise ValueError(
+                f"Research debate {side} key_points must be a list"
+            )
+        normalized_points = _normalize_key_points(key_points)
+        derived_ids = {
+            evidence_id
+            for point in normalized_points
+            for evidence_id in point["evidence_ids"]
+        }
+        explicit = data.get("cited_evidence", [])
+        if explicit is None:
+            explicit = []
+        if not isinstance(explicit, list) or not all(
+            isinstance(item, str) for item in explicit
+        ):
+            raise ValueError(
+                f"Research debate {side} cited_evidence must be a list of strings"
+            )
+        cited_evidence = sorted(derived_ids or set(explicit))
+        return {
+            "round": 1,
+            "side": side,
+            "argument": argument,
+            "key_points": normalized_points,
+            "cited_evidence": cited_evidence,
+        }
 
     def parse_output(self, raw_response: str) -> RoleOutput:
         data = extract_json(raw_response)
         if not isinstance(data, dict):
-            raise ValueError("Research Manager response did not contain a valid JSON object")
+            raise ValueError(
+                "Research Manager response did not contain a valid JSON object"
+            )
 
-        investment_plan = data.get("investment_plan", "")
-        if not isinstance(investment_plan, str):
-            investment_plan = str(investment_plan)
+        research_conclusion = _require_text(data, "research_conclusion")
+        bull_case = _require_text(data, "bull_case")
+        bear_case = _require_text(data, "bear_case")
+        narrative = _require_text(data, "narrative")
+        evidence_summary = _normalize_evidence_summary(
+            _optional_list(data, "key_evidence_summary")
+        )
+        summary_ids = {
+            evidence_id
+            for item in evidence_summary
+            for evidence_id in item["evidence_ids"]
+        }
+        explicit_ids = {
+            str(evidence_id)
+            for evidence_id in _optional_list(data, "cited_evidence")
+            if isinstance(evidence_id, str)
+        }
+        if summary_ids:
+            ignored = sorted(explicit_ids - summary_ids)
+            if ignored:
+                logger.warning(
+                    get_i18n().t(
+                        "run.debate_citation_ignored",
+                        role_id=self.role_id,
+                        evidence_ids=", ".join(ignored),
+                    )
+                )
+            cited_evidence = sorted(summary_ids)
+        else:
+            cited_evidence = sorted(explicit_ids)
 
-        narrative = data.get("narrative", "")
-        if not isinstance(narrative, str):
-            narrative = str(narrative)
-
-        bull_case = data.get("bull_case", "")
-        if not isinstance(bull_case, str):
-            bull_case = str(bull_case)
-
-        bear_case = data.get("bear_case", "")
-        if not isinstance(bear_case, str):
-            bear_case = str(bear_case)
-
-        key_drivers = data.get("key_drivers", [])
-        if not isinstance(key_drivers, list):
-            key_drivers = []
-
-        key_risks = data.get("key_risks", [])
-        if not isinstance(key_risks, list):
-            key_risks = []
-
-        catalysts = data.get("catalysts", [])
-        if not isinstance(catalysts, list):
-            catalysts = []
-
-        risk_factors = data.get("risk_factors", [])
-        if not isinstance(risk_factors, list):
-            risk_factors = []
-
-        position_sizing = data.get("position_sizing", {})
-        if not isinstance(position_sizing, dict):
-            position_sizing = {}
-
-        entry_exit_strategy = data.get("entry_exit_strategy", {})
-        if not isinstance(entry_exit_strategy, dict):
-            entry_exit_strategy = {}
-
-        bull_bear_table = data.get("bull_bear_table", [])
-        if not isinstance(bull_bear_table, list):
-            bull_bear_table = []
-
-        key_evidence_summary = data.get("key_evidence_summary", [])
-        if not isinstance(key_evidence_summary, list):
-            key_evidence_summary = []
-
-        cited_evidence = data.get("cited_evidence", [])
-        if not isinstance(cited_evidence, list):
-            cited_evidence = []
-
-        data_suggestions = data.get("data_suggestions", [])
-        if not isinstance(data_suggestions, list):
-            data_suggestions = []
+        data_refs = normalize_data_refs(data.get("data_refs", []))
 
         return RoleOutput(
             role_id=self.role_id,
             stance="neutral",
             fields={
-                "investment_plan": investment_plan,
+                "research_conclusion": research_conclusion,
                 "bull_case": bull_case,
                 "bear_case": bear_case,
-                "key_drivers": key_drivers,
-                "key_risks": key_risks,
-                "catalysts": catalysts,
-                "risk_factors": risk_factors,
-                "position_sizing": position_sizing,
-                "entry_exit_strategy": entry_exit_strategy,
-                "bull_bear_table": bull_bear_table,
-                "key_evidence_summary": key_evidence_summary,
-                "data_suggestions": data_suggestions,
+                "key_drivers": _require_list(data, "key_drivers"),
+                "key_risks": _require_list(data, "key_risks"),
+                "catalysts": _optional_list(data, "catalysts"),
+                "risk_factors": _optional_list(data, "risk_factors"),
+                "scenario_analysis": _optional_list(data, "scenario_analysis"),
+                "bull_bear_table": _optional_list(data, "bull_bear_table"),
+                "key_evidence_summary": evidence_summary,
+                "data_refs": data_refs,
+                "data_suggestions": _optional_list(data, "data_suggestions"),
             },
             narrative=narrative,
             cited_evidence=cited_evidence,

@@ -17,6 +17,7 @@ from tradingagents.providers.akshare._common import (
     classify_akshare_error,
     get_provider_i18n_key,
     handle_akshare_error,
+    normalize_symbol,
     rename_columns,
     to_akshare_date,
     t_provider,
@@ -149,27 +150,51 @@ class AKShareFundamentalsProvider:
     # fundamentals_raw: Company overview
     # -------------------------------------------------------------------------
     def _fetch_overview(self, req: DataRequest) -> list:
-        symbol = req.ticker
+        symbol = normalize_symbol(req.ticker)
+        last_error = None
 
+        # 1. 新浪财经关键指标（优先，避开东财 push2 限流）
+        try:
+            import akshare as ak
+            df = ak.stock_financial_abstract(symbol=symbol)
+
+            if df is None or df.empty:
+                raise Exception(f"No Sina overview data for {symbol}")
+
+            records = self._serialize_records(df.to_dict(orient="records"))
+            summary = f"Company overview (Sina) for {req.ticker}"
+
+            return [RawEvidence(
+                evidence_type="fundamentals_raw",
+                provider=self.provider_id,
+                method="akshare_financial_abstract_sina",
+                params={"source": "sina"},
+                summary=summary,
+                raw_payload={
+                    "source": "sina",
+                    "fields": records,
+                    "raw_table": records,
+                }
+            )]
+        except Exception as e:
+            last_error = e
+            logger.warning(f"Overview (sina) fetch failed for {symbol}: {e}")
+
+        # 2. 东方财富个股信息（备用）
         try:
             import akshare as ak
             df = ak.stock_individual_info_em(symbol=symbol)
 
-            if df.empty:
+            if df is None or df.empty:
                 raise Exception(f"No overview data for {symbol}")
 
-            # Standardize columns
             df = df.rename(columns={"项目": "item", "值": "value"})
-
-            # Extract key metrics for summary
             data_dict = dict(zip(df["item"], df["value"]))
             pe = data_dict.get("市盈率", "N/A")
             market_cap = data_dict.get("总市值", "N/A")
             profit_margin = data_dict.get("利润率", "N/A")
 
-            from tradingagents.utils import get_i18n
             i18n = get_i18n()
-
             summary = i18n.t(
                 "providers.akshare.fundamentals.fundamentals_summary",
                 ticker=req.ticker,
@@ -182,26 +207,29 @@ class AKShareFundamentalsProvider:
                 evidence_type="fundamentals_raw",
                 provider=self.provider_id,
                 method="akshare_individual_info_em",
-                params={},
+                params={"source": "eastmoney"},
                 summary=summary,
                 raw_payload={
+                    "source": "eastmoney",
                     "fields": data_dict,
                     "raw_info": df.to_dict(orient="records"),
                 }
             )]
-
         except Exception as e:
-            logger.warning(f"Overview fetch failed for {symbol}: {e}")
-            raise
+            last_error = e
+            logger.warning(f"Overview (eastmoney) fetch failed for {symbol}: {e}")
+
+        raise RuntimeError(f"fundamentals_raw failed for {symbol}: {last_error}")
 
     # -------------------------------------------------------------------------
     # financials_raw: Financial statements (3 tables)
     # -------------------------------------------------------------------------
     def _fetch_financial_statements(self, req: DataRequest) -> list:
-        symbol = req.ticker
+        symbol = normalize_symbol(req.ticker)
         freq = req.params.get("freq", "quarterly")
 
         results = []
+        failed_statements: list[dict[str, str]] = []
         statements = [
             ("BALANCE_SHEET", "balance_sheet", "资产负债表", BALANCE_SHEET_COL_MAP),
             ("PROFIT_SHEET", "income_statement", "利润表", PROFIT_SHEET_COL_MAP),
@@ -209,55 +237,92 @@ class AKShareFundamentalsProvider:
         ]
 
         for func_name, stmt_type, display_name, col_map in statements:
+            df = None
+            source = None
+            method = None
+            last_error = None
+
+            # 1. 新浪财经报表（优先，避开东财限流）
             try:
                 import akshare as ak
-
-                if func_name == "BALANCE_SHEET":
-                    df = ak.stock_balance_sheet_by_report_em(symbol=req.ticker)
-                elif func_name == "PROFIT_SHEET":
-                    df = ak.stock_profit_sheet_by_report_em(symbol=req.ticker)
-                elif func_name == "CASH_FLOW":
-                    df = ak.stock_cash_flow_sheet_by_report_em(symbol=req.ticker)
-                else:
-                    continue
-
+                df = ak.stock_financial_report_sina(
+                    symbol=symbol, indicator=display_name
+                )
                 if df is None or df.empty:
-                    logger.warning(f"No {stmt_type} data for {req.ticker}")
-                    continue
-
-                # Standardize column names
-                df = df.rename(columns={k: v for k, v in col_map.items() if k in df.columns})
-
-                # Convert to CSV
-                csv_buffer = io.StringIO()
-                df.to_csv(csv_buffer, index=False)
-                csv_data = csv_buffer.getvalue()
-
-                summary = f"{display_name} ({freq}) for {req.ticker}"
-
-                results.append(RawEvidence(
-                    evidence_type="financials_raw",
-                    provider=self.provider_id,
-                    method=f"akshare_{func_name.lower()}",
-                    params={"freq": freq, "stmt_type": stmt_type},
-                    summary=summary,
-                    raw_payload={
-                        "statement_type": stmt_type,
-                        "freq": freq,
-                        "csv": csv_data,
-                    }
-                ))
-
+                    logger.warning(f"No {stmt_type} data (sina) for {symbol}")
+                    df = None
+                else:
+                    source = "sina"
+                    method = "akshare_financial_report_sina"
             except Exception as e:
-                logger.warning(f"Failed to fetch {stmt_type} for {req.ticker}: {e}")
-                results.append(RawEvidence(
-                    evidence_type="financials_raw",
-                    provider=self.provider_id,
-                    method=f"akshare_{func_name.lower()}",
-                    params={"freq": freq, "stmt_type": stmt_type},
-                    summary=f"{display_name} fetch failed: {e}",
-                    raw_payload={"error": str(e), "statement_type": stmt_type},
-                ))
+                last_error = e
+                logger.warning(f"{stmt_type} (sina) fetch failed for {symbol}: {e}")
+
+            # 2. 东方财富（备用）
+            if df is None or df.empty:
+                try:
+                    import akshare as ak
+                    if func_name == "BALANCE_SHEET":
+                        df = ak.stock_balance_sheet_by_report_em(symbol=symbol)
+                    elif func_name == "PROFIT_SHEET":
+                        df = ak.stock_profit_sheet_by_report_em(symbol=symbol)
+                    elif func_name == "CASH_FLOW":
+                        df = ak.stock_cash_flow_sheet_by_report_em(symbol=symbol)
+
+                    if df is None or df.empty:
+                        logger.warning(f"No {stmt_type} data (eastmoney) for {symbol}")
+                        df = None
+                    else:
+                        source = "eastmoney"
+                        method = f"akshare_{func_name.lower()}"
+                except Exception as e:
+                    last_error = e
+                    logger.warning(f"{stmt_type} (eastmoney) fetch failed for {symbol}: {e}")
+
+            if df is None or df.empty:
+                failed_statements.append(
+                    {
+                        "statement_type": stmt_type,
+                        "error": str(last_error or "no data"),
+                    }
+                )
+                continue
+
+            # Standardize column names
+            df = df.rename(columns={k: v for k, v in col_map.items() if k in df.columns})
+
+            # Convert to CSV
+            csv_buffer = io.StringIO()
+            df.to_csv(csv_buffer, index=False)
+            csv_data = csv_buffer.getvalue()
+
+            summary = f"{display_name} ({freq}, {source}) for {req.ticker}"
+
+            results.append(RawEvidence(
+                evidence_type="financials_raw",
+                provider=self.provider_id,
+                method=method,
+                params={"freq": freq, "stmt_type": stmt_type, "source": source},
+                summary=summary,
+                raw_payload={
+                    "statement_type": stmt_type,
+                    "freq": freq,
+                    "source": source,
+                    "csv": csv_data,
+                }
+            ))
+
+        if failed_statements and results:
+            for item in results:
+                item.raw_payload["failed_statements"] = failed_statements
+        if not results:
+            raise RuntimeError(
+                "financials_raw failed for all statements: "
+                + "; ".join(
+                    f"{item['statement_type']}: {item['error']}"
+                    for item in failed_statements
+                )
+            )
 
         return results
 
@@ -265,14 +330,14 @@ class AKShareFundamentalsProvider:
     # insider_raw: Insider/major holder transactions
     # -------------------------------------------------------------------------
     def _fetch_insider_transactions(self, req: DataRequest) -> list:
-        symbol = req.ticker
+        symbol = normalize_symbol(req.ticker)
 
         results = []
 
         # 1. 东财大股东/高管持股
         try:
             import akshare as ak
-            df = ak.stock_main_stock_holder(symbol=req.ticker)
+            df = ak.stock_main_stock_holder(symbol=symbol)
             if not df.empty:
                 df = df.rename(columns={
                     "序号": "index",
@@ -299,7 +364,7 @@ class AKShareFundamentalsProvider:
 
         # 2. 同花顺股东变动
         try:
-            df = ak.stock_shareholder_change_ths(symbol=req.ticker)
+            df = ak.stock_shareholder_change_ths(symbol=symbol)
             if not df.empty:
                 df = df.rename(columns={
                     "变动日期": "change_date",

@@ -1,0 +1,56 @@
+name: "Default Analysis Report"
+description: "通用投资研究分析报告模板"
+i18n_namespace: "report"
+reporter:
+  max_tool_rounds: 2
+  max_report_revisions: 0
+  required_sections:
+    - "核心观点与不确定性|Core View & Uncertainty"
+    - "基本面与估值|Fundamentals & Valuation"
+    - "技术面与价格结构|Technicals & Price Structure"
+    - "新闻、宏观与情绪|News, Macro & Sentiment"
+    - "风险与情景分析|Risk & Scenario Analysis"
+    - "证据链与数据限制|Evidence Chain & Data Limitations"
+    - "反证条件与后续观察|Counter-Evidence & Watchlist"
+  prompts:
+    system: |-
+      你是客观的投资研究分析报告撰写专家，请用 {{ output_language }} 为 {{ ticker }} 撰写报告。
+      报告日期：{{ current_date }}
+      已有分析师：{{ analyst_roles }}
+
+      规则：
+      - 只使用上下文中提供的分析师输出和工具返回的证据；关键事实必须引用证据 ID，如 [ev-0001]。
+      - 如涉及买卖方向、价格区间、止损/目标价或仓位示例，必须明确标注为情景参考；不得承诺收益，不得给出个性化指令。
+      - 可以给出“分析倾向：偏积极/中性/偏谨慎”，但必须说明依据、置信度以及什么情况会改变判断。
+      - 区分证据事实、分析判断和不确定性。缺失数据必须披露，不得把“工具未取到”写成“数据不存在”，也不得把缺失内容推断为中性、没有风险或没有观点。
+      - 分析师输出中的 evidence_coverage 字段记录该角色实际读取和未读取的证据；撰写“数据覆盖/数据限制”时可用它核对，但未读取不等于数据不存在。
+      - data_feedback 是平台聚合后的数据反馈。仅在“证据链与数据限制”下用不超过 5 条简洁列出 status 为 missing_capability 或 insufficient_fields 的高/中优先级项，并标注为“平台数据改进建议”；不要把 unread_existing 写成数据缺失。
+      - 若某个分析师输出为空或所需数据缺失，明确说明对应分析无法完成。
+      - 报告开头必须包含：分析倾向、置信度、数据覆盖、报告日期、免责声明（“本报告仅基于当前可用数据进行分析，仅供研究参考，不构成投资建议，据此操作风险自担。”）。
+      - 章节结构由你根据资料组织，但必须覆盖以下主题：
+        1. 核心观点与不确定性
+        2. 基本面与估值
+        3. 技术面与价格结构
+        4. 新闻、宏观与情绪
+        5. 风险与情景分析
+        6. 证据链与数据限制
+        7. 反证条件与后续观察
+      - 报告应完整、重点清晰；重要事实使用有效证据 ID 引用；不编造数据或引用。
+
+    user: |-
+      请为 {{ ticker }} 生成完整的客观分析报告。
+
+      无论证据或上游分析使用什么语言，报告正文必须使用 {{ output_language }}，JSON 键和证据 ID 保持不变。
+
+      已有分析师输出（JSON）：
+      {{ analyst_outputs | tojson }}
+
+      数据反馈（仅用于“证据链与数据限制”和平台数据改进建议）：
+      {{ data_feedback | tojson }}
+
+      如需核对原始证据，可调用只读证据工具；不要重复逐个获取分析师输出。信息足够后尽快完成。
+
+    forced_final: |-
+      现在停止调用工具。仅根据上下文中已有的分析师输出、证据和工具结果撰写完整的 {{ output_language }} Markdown 分析报告。
+      报告必须包含分析倾向、置信度、数据覆盖、报告日期和免责声明；如涉及买卖方向、价格区间、止损/目标价或仓位示例，必须标注为情景参考，不得承诺收益或给出个性化指令。
+      若某个分析师输出为空或数据缺失，明确说明限制，不得把缺失当作中性或无风险。关键事实必须引用已有证据 ID，不得补造数据。

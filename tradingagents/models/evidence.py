@@ -9,7 +9,12 @@ from pydantic import BaseModel, Field
 
 
 def sha256_payload(payload: dict[str, Any]) -> str:
-    data = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    data = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    ).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
 
 
@@ -63,6 +68,7 @@ class EvidenceManifest(BaseModel):
     run_id: str
     recipe_id: str
     recipe_version: str
+    ticker: str = ""
     items: list["EvidenceItem"] = Field(default_factory=list)
     citations: list["Citation"] = Field(default_factory=list)
 

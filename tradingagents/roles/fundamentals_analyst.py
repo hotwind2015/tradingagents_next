@@ -4,21 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from tradingagents.roles.base import AnalystRole, RoleBase, RoleOutput
+from tradingagents.evidence.data_refs import normalize_data_refs
+from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.langchain_base import LangChainAnalystMixin
 from tradingagents.utils.json_parser import extract_json
 
 
-class FundamentalsAnalyst(RoleBase, AnalystRole, LangChainAnalystMixin):
+class FundamentalsAnalyst(LangChainAnalystMixin, RoleBase):
     role_id = "fundamentals_analyst"
     consumes = {"fundamentals_raw", "financials_raw", "insider_raw"}
     produces = {"fundamental_score"}
     template = "analysts/fundamentals_spec.yaml"
     verbose = False
-
-    # Use LangChainAnalystMixin's analyze and prepare_context (MRO puts RoleBase first)
-    analyze = LangChainAnalystMixin.analyze
-    prepare_context = LangChainAnalystMixin.prepare_context
 
     def parse_output(self, raw_response: str) -> RoleOutput:
         data = extract_json(raw_response)
@@ -47,12 +44,15 @@ class FundamentalsAnalyst(RoleBase, AnalystRole, LangChainAnalystMixin):
         if not isinstance(data_suggestions, list):
             raise ValueError("Fundamentals Analyst data_suggestions must be a list")
 
+        data_refs = normalize_data_refs(data.get("data_refs", []))
+
         return RoleOutput(
             role_id=self.role_id,
             stance="neutral",
             fields={
                 "fundamental_score": float(fundamental_score),
                 "core_findings": core_findings,
+                "data_refs": data_refs,
                 "data_suggestions": data_suggestions,
             },
             narrative=narrative,

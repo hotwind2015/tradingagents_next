@@ -26,8 +26,9 @@ my_plugins/
 │   └── mock_roles.py
 └── templates/
     ├── analysts/
-    │   └── mock_fundamentals.j2
-    └── project_manager_custom.j2
+    │   └── mock_fundamentals_spec.yaml
+    └── review/
+        └── pm_review_custom.yaml
 ```
 
 插件目录在命令行显式指定；不要依赖 YAML 中未使用的 `plugindir` 字段。运行命令的当前目录会影响配置文件和模板等相对路径，建议从项目根目录执行。
@@ -36,9 +37,9 @@ my_plugins/
 
 1. 配方中的 `team` 选择分析角色和最终的项目经理角色。
 2. 分析角色通过 `consumes` 声明需要的证据类型。`data.provider_chain` 按配置顺序选择数据提供者；提供者返回的证据会保存到本次运行目录。
-3. 系统根据角色的 `consumes` 和 `produces` 构建 DAG。角色使用 Jinja2 模板和上下文数据生成提示词，再由配置的 LLM 生成结果。
+3. 系统根据角色的 `consumes` 和 `produces` 构建 DAG。每个角色渲染 YAML 提示词配置（提示词内部可嵌入 Jinja2 表达式），并通过有界 LangChain 工具循环读取本地证据。
 4. 分析结果以 `RoleOutput` 结构保存在 `runs/<run_id>/outputs/`。
-5. 项目经理汇总团队分析，生成最终角色输出；报告渲染器再用 Markdown 报告模板生成最终报告。
+5. Reporter 生成报告草稿，项目经理使用 `templates/review/pm_review_spec.yaml` 审核、应用章节补丁，并落盘最终 Markdown/HTML 报告。
 
 数据类型名称需要保持一致：`data.required`、提供者返回的 `RawEvidence.evidence_type` 和分析角色的 `consumes` 应使用相同名称；`provider_chain` 中的插件 ID 应与提供者的 `provider_id` 一致。分析角色的 `produces` 应与下游角色（通常是项目经理）的 `consumes` 对应。
 
@@ -102,7 +103,7 @@ class MockLLM(BaseLLMClient):
         )
 ```
 
-插件构造函数统一接收 `provider`、`model`、`base_url`、`api_key`、`temperature`、`max_tokens`、`timeout`、`rpm` 以及 `models.provider_args` 中未消费的扩展参数。只实现 `invoke()` 的旧插件会在加载时得到明确的迁移错误，不再静默降级。
+插件构造函数统一接收 `provider`、`model`、`base_url`、`api_key`、`temperature`、`max_tokens`、`timeout`、`rpm`、可选的 `tpm` 以及 `models.provider_args` 中未消费的扩展参数。只实现 `invoke()` 的旧插件会在加载时得到明确的迁移错误，不再静默降级。
 
 内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`glm`、`minimax`、`openrouter`、`ollama` 等）、`anthropic`、`google` 和用于本地验证的 `mock`。API Key 通过 `.env` 或环境变量提供；端点与运行参数通过 `models.quick` / `models.deep` / `models.provider_args` 配置。Anthropic 和 Google 需要安装可选依赖：
 
@@ -113,103 +114,139 @@ pip install tradingagents[google]
 
 ## 5. 分析角色与项目经理示例
 
-分析角色实现 `AnalystRole` 接口：`prepare_context()` 选择需要的证据并返回模板上下文；`parse_output()` 将模型返回值解析为 `RoleOutput`。
+分析角色通过 `LangChainAnalystMixin` 渲染 YAML 提示词配置并执行有界工具循环；`parse_output()` 将最终模型返回值解析为 `RoleOutput`。
 
 ```python
-import json
-from typing import Any
-
-from tradingagents.evidence.view import EvidenceView
-from tradingagents.roles.base import AnalystRole, RoleOutput
-from tradingagents.run.context import RunContext
+from tradingagents.roles.base import RoleBase, RoleOutput
+from tradingagents.roles.langchain_base import LangChainAnalystMixin
+from tradingagents.utils.json_parser import extract_json
 
 
-class MockFundamentalsAnalyst(AnalystRole):
+class MockFundamentalsAnalyst(LangChainAnalystMixin, RoleBase):
     plugin_type = "role"
     role_id = "mock_fundamentals"
-    consumes = {"fundamentals"}
-    produces = {"fundamental_score"}
-    template = "analysts/mock_fundamentals.j2"
-
-    def prepare_context(
-        self, evidence: EvidenceView, ctx: RunContext
-    ) -> dict[str, Any]:
-        return {"evidence": evidence.to_prompt_items(self.consumes)}
+    consumes = ["fundamentals"]
+    produces = ["fundamental_score"]
+    template = "analysts/mock_fundamentals_spec.yaml"
 
     def parse_output(self, raw_response: str) -> RoleOutput:
-        data = json.loads(raw_response)
+        data = extract_json(raw_response)
         return RoleOutput(
             role_id=self.role_id,
             fields={"fundamental_score": data["fundamental_score"]},
-            narrative=data["narrative"],
+            narrative=data.get("narrative", ""),
             cited_evidence=data.get("cited_evidence", []),
         )
 ```
 
-项目经理实现 `ProjectManager` 接口。它接收团队的 `RoleOutput` 列表和证据视图，将分析结果放入提示词上下文：
+项目经理负责编排分析师、接收 Reporter 草稿、审核并落盘最终报告。内置 `ProjectManager` 已实现 `analysts -> reporters -> pm_review -> finalize` 工作流；自定义项目经理通常应复用它，并通过 `templates/review/pm_review_spec.yaml` 定制审核，而不是替换整个工作流：
 
 ```python
-import json
-
-from tradingagents.roles.base import ProjectManager, RoleOutput
+from tradingagents.roles.project_manager import ProjectManager
 
 
-class MockProjectManager(ProjectManager):
+class CustomProjectManager(ProjectManager):
     plugin_type = "role"
-    role_id = "mock_pm"
-    consumes = {"fundamental_score"}
-    template = "project_manager_custom.j2"
-
-    def prepare_context(self, outputs, evidence, ctx):
-        return {
-            "analyst_outputs": [
-                {"role": output.role_id, "narrative": output.narrative}
-                for output in outputs
-            ]
-        }
-
-    def parse_output(self, raw_response: str) -> RoleOutput:
-        data = json.loads(raw_response)
-        return RoleOutput(
-            role_id=self.role_id,
-            fields={"final_report": data["narrative"]},
-            narrative=data["narrative"],
-            cited_evidence=data.get("cited_evidence", []),
-        )
+    role_id = "custom_pm"
+    # 复用内置工作流，审核提示词和规则由 YAML 提供。
+    template = "review/pm_review_custom.yaml"
 ```
 
 当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。
 
 当前本地 `mock_test_v2.yaml` 将项目经理的 `team` 配置键写为 `project_manager`，而对应角色声明的 `role_id` 是 `mock_pm`。按当前执行器的查找方式，这不会调用 ID 为 `mock_pm` 的自定义项目经理。下方可复制的配方已将三个 ID 对齐，供自定义项目经理使用。
 
-## 6. Jinja2 模板
+### 5.1 辩论式分析角色
 
-分析角色的 `prepare_context()` 返回值会传入模板；运行器还会注入 `ticker` 和 `output_language`。模板使用的变量必须存在于上下文中。
+当角色需要多个独立立场互相质疑、再由 judge 综合时，复用 `tradingagents/roles/debate.py`，不要复制执行代码。`ResearchManager` 和 `RiskManager` 是内置参考实现。
 
-文件 `my_plugins/templates/analysts/mock_fundamentals.j2`：
+角色侧的职责只有三件事：
 
-```jinja2
-请分析 {{ ticker }} 的基本面，使用 {{ output_language }} 输出。
+1. 定义 `sides`（例如 `("bull", "bear")` 或 `("aggressive", "conservative", "neutral")`）
+2. 在 `prepare_context()` 注入上游输出和辩论占位变量
+3. 在 `analyze()` 中依次调用 `load_debate_config` → `prepare_evidence` → `resolve_phase_models` → `run_phase` → `run_judge` → `finalize_debate`
 
-证据：
-{% for item in evidence %}
-- [{{ item.evidence_id }}] {{ item.summary }}
-{% endfor %}
+模板在同一条 YAML 下声明 `debate` 段，每个阶段提供 `prompts.system/user/forced_final/output_repair`：
 
-请返回 JSON，包含 fundamental_score、narrative 和 cited_evidence。
+```yaml
+debate:
+  max_rounds: 1
+  max_tool_rounds_per_turn: 1
+  max_output_repairs: 1
+  max_citations_per_turn: 24
+  max_key_points: 10
+  max_evidence_per_claim: 3
+  aggressive_model_tier: quick
+  conservative_model_tier: quick
+  neutral_model_tier: quick
+  judge_model_tier: deep
+  aggressive:
+    prompts: {system: ..., user: ..., forced_final: ..., output_repair: ...}
+  # conservative / neutral / judge 同理
 ```
 
-角色配置中的模板路径相对于 `templates/` 目录，例如 `analysts/mock_fundamentals.j2`。内置 `templates/` 先于插件目录搜索；建议使用独特的模板文件名，避免与内置模板重名。插件目录下的 `templates/` 搜索路径用于角色和项目经理的提示词模板；最终报告当前使用项目内的 `templates/report.j2`。
+约定：
 
-项目经理模板 `my_plugins/templates/project_manager_custom.j2`：
+- 各辩论方输出 `argument` + `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台汇总
+- 每个辩方通过 `opponent_arguments` 获得其他已发言方的最近论点（`latest_by_side`），提示词应要求点名回应、不复述历史；`opponent_argument` 仍保留为最近一位发言者的论点
+- `max_key_points` / `max_evidence_per_claim` / `max_citations_per_turn` 会渲染进阶段提示词，模板应明确写出上限
+- user 消息应重申 `{{ output_language }}`，避免模型跟随证据或上游分析的语言
+- judge 输出角色最终合同字段，并用 `key_evidence_summary` 派生最终引用
+- transcript 写入 `outputs/<role>_debate.json`，不改动角色对外输出字段
+- `max_rounds` 超出已实现范围时必须显式报错，不能静默降级
+- 引用数、每条论点证据数和引用总数超限时只告警，不静默裁剪论点
 
-```jinja2
-请汇总 {{ ticker }} 的团队分析，使用 {{ output_language }} 输出。
-{% for item in analyst_outputs %}
-- {{ item.role }}：{{ item.narrative }}
-{% endfor %}
+## 6. Jinja2 模板
 
-请返回 JSON，包含 narrative 和 cited_evidence。
+分析角色的 `prepare_context()` 返回值会渲染进 YAML 提示词配置；运行器还会注入 `ticker` 和 `output_language`。配置中使用的变量必须存在于上下文中。
+
+文件 `my_plugins/templates/analysts/mock_fundamentals_spec.yaml`：
+
+```yaml
+max_tool_rounds: 2
+max_output_repairs: 1
+prompts:
+  system: |-
+    你是基本面分析角色。请使用本地证据工具分析 {{ ticker }}，并用 {{ output_language }} 输出。
+    可用证据类型：{{ allowed_evidence_types | join(", ") }}。
+    只使用本次运行中的证据，不得编造数值或证据 ID。
+  user: |-
+    请为 {{ ticker }} 输出基本面分析，引用证据时使用 [ev-XXXX]。
+    返回一个 JSON 对象，包含 fundamental_score、narrative 和 cited_evidence。
+  forced_final: |-
+    不要请求更多工具，立即返回最终 JSON。
+  output_repair: |-
+    请返回一个有效 JSON，包含 fundamental_score、narrative 和 cited_evidence。
+```
+
+角色配置中的模板路径相对于 `templates/` 目录，例如 `analysts/mock_fundamentals_spec.yaml`。插件目录下的 `templates/` 先于内置 `templates/` 搜索；建议使用独特的模板文件名，避免与内置模板重名。插件目录下的 `templates/` 搜索路径用于角色、项目经理和报告审核的提示词模板；最终报告由 Reporter preset 的 `report_spec.yaml` 生成，并由项目经理使用 `templates/review/pm_review_spec.yaml` 审核。
+
+项目经理审核模板 `my_plugins/templates/review/pm_review_custom.yaml`：
+
+```yaml
+max_tool_rounds: 1
+max_output_repairs: 1
+forbidden_terms:
+  zh: ["买入", "卖出", "持有", "止损", "目标价", "仓位"]
+disclosure_groups:
+  - ["分析倾向"]
+  - ["置信度"]
+  - ["数据覆盖"]
+prompts:
+  system: |-
+    请用 {{ output_language }} 审核 {{ ticker }} 的报告草稿。
+    检查客观性、证据引用、多空平衡、数据限制、分析师覆盖，
+    并确认没有交易指令。
+  user: |-
+    分析师输出：{{ analyst_outputs | tojson }}
+    校验错误：{{ validation_errors | tojson }}
+    报告草稿：
+    {{ draft_report }}
+  forced_final: |-
+    不要请求更多工具，立即返回审核 JSON。
+  output_repair: |-
+    请返回一个有效的审核 JSON，包含 verdict、issues、analytical_bias、
+    confidence、section_patches、cited_evidence、data_gaps 和 review_summary。
 ```
 
 ## 7. Mock 配方示例
@@ -239,14 +276,14 @@ roles:
     display_name_key: role.fundamentals
     consumes: [fundamentals]
     produces: [fundamental_score]
-    template: analysts/mock_fundamentals.j2
+    template: analysts/mock_fundamentals_spec.yaml
     model_tier: quick
   mock_pm:
     role_id: mock_pm
     display_name_key: role.pm
     consumes: [fundamental_score]
     produces: [final_report]
-    template: project_manager_custom.j2
+    template: review/pm_review_custom.yaml
 
 team:
   analysts: [mock_fundamentals]
@@ -311,4 +348,139 @@ tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
 
 ### 9.4 Provider 开发最佳实践
 
-实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**，并保留 provider 自身的数据结构。Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段，不能假设所有来源的载荷结构相同。
+实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**。报告关键类型必须归一化到本节约定的 canonical schema；不能把 `Close` / `close` / `c`、CSV / list、`N/A` 字符串等差异直接留给模型处理。
+
+`DataRouter` 在落盘前调用 `tradingagents/providers/canonical.py`：
+
+- 能识别的源结构会被转换成 canonical payload；
+- 无法转换时回退到原始 payload，并记录 `run.canonical_payload_failed`；
+- 不符合 canonical schema 时记录 `run.canonical_schema_warning`，提前暴露 provider 问题。
+
+Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段。
+
+### 9.5 Canonical Payload 合同
+
+以下类型必须满足 canonical schema。字段名统一使用小写 `snake_case`；数值字段必须是 JSON number 或 `null`，不能是 `"N/A"`、`"1.2B"`、带货币符号的字符串；时间序列按日期升序排列。
+
+> `canonical.py` 中的字段映射只用于兼容现有预置 provider 的已知源结构，不是可扩展的字段 alias 注册表。新增 provider 应直接输出 canonical payload；不要把更多 provider 变体堆进映射表。
+
+#### `market_raw_kline`
+
+```json
+{
+  "schema_version": "1",
+  "source": "sina",
+  "records": 243,
+  "date_range": {"start": "2025-12-08", "end": "2026-12-08"},
+  "columns": ["date", "open", "high", "low", "close", "volume", "amount"],
+  "data": [
+    {"date": "2026-12-08", "open": 3.6, "high": 3.82, "low": 3.57, "close": 3.8, "volume": 21883926.0, "amount": 81335012.0}
+  ]
+}
+```
+
+- 只允许一个 canonical `data` 列表，不再同时保存 `csv` 或 `sample`。
+- `date` 使用 `YYYY-MM-DD`；数值字段统一为 number 或 null。
+- 必须保存请求窗口内的完整数据，不能只保存 `head(N)` 预览。
+
+#### `market_indicators`
+
+```json
+{
+  "schema_version": "1",
+  "indicator": "rsi",
+  "config": {"func": "rsi", "window": 14, "col": "close"},
+  "description": "RSI...",
+  "as_of_date": "2026-12-08",
+  "look_back_days": 365,
+  "values": {"2026-12-08": 51.195, "2026-12-07": null}
+}
+```
+
+- `values` 必须是日期到 number/null 的映射。
+- 非交易日或缺失值使用 `null`，不要写 `"N/A: Not a trading day"` 等字符串。
+
+#### `market_verified_snapshot`
+
+```json
+{
+  "schema_version": "1",
+  "symbol": "300737",
+  "latest_date": "2026-12-08",
+  "as_of_date": "2026-12-08",
+  "price": 3.8,
+  "open": 3.6,
+  "high": 3.82,
+  "low": 3.57,
+  "close": 3.8,
+  "prev_close": 3.61,
+  "pct_change": 5.263,
+  "volume": 21883926.0,
+  "amount": 81335012.0,
+  "indicators": {"rsi": 51.195},
+  "recent_closes": {"2026-12-08": 3.8}
+}
+```
+
+- 快照字段必须平铺；不能只放在 `snapshot` 文本块里。
+- `snapshot` 文本不再作为 canonical 字段保存。
+
+#### `news_raw` / `global_news_raw`
+
+```json
+{
+  "schema_version": "1",
+  "symbol": "300737",
+  "articles": [
+    {
+      "title": "...",
+      "summary": "...",
+      "published_at": "2026-10-30T09:57:59",
+      "url": "https://...",
+      "source": "..."
+    }
+  ]
+}
+```
+
+- 文章字段统一为 `title`、`summary`、`published_at`、`url`、`source`。
+- 不接受 `pub_time`、`pub_date`、`link`、`publisher`、`content` 等 provider 变体作为最终字段。
+
+#### `macro_raw`
+
+```json
+{
+  "schema_version": "1",
+  "indicator": "cpi",
+  "name": "CPI",
+  "as_of_date": "2026-12-08",
+  "latest_data_date": "2026-10",
+  "look_back_days": 365,
+  "data": [{"date": "2026-10", "value": 100.7}],
+  "report": "optional provider narrative"
+}
+```
+
+- `data` 按日期升序排列；FRED 等文本型 provider 也必须补充结构化 `data`。
+- `report` 只能作为补充叙述，不能替代 `data`。
+
+#### 常见 `source_path` 示例
+
+```text
+market_raw_kline        -> data.242.close
+market_indicators       -> values.2026-12-08
+market_verified_snapshot -> price
+news_raw                -> articles.0.summary
+macro_raw               -> data.0.value
+```
+
+#### Provider-specific 类型
+
+`financials_raw`、`fundamentals_raw`、`insider_raw`、`sentiment_social_*` 暂不做跨 provider 语义归一化。它们仍必须：
+
+- 使用 JSON-serializable dict；
+- 在 provider schema 中明确字段含义、单位和 provider/method 限定；
+- `financials_raw` 保持 `statement_type`、`freq`、`csv` 三个 envelope 字段，CSV 行项目名称可以保留 provider 原始标签；
+- 不允许把 provider 字段差异伪装成 canonical 字段。
+
+新增或修改 provider 时，至少添加 canonical payload 测试和 `DataRouter` 落盘测试。不能只验证 provider 能返回数据，还要验证下游看到的结构符合本节合同。

@@ -11,6 +11,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import Field
 
 from tradingagents.llm.rate_limiter import (
+    message_tokens,
     get_limiter,
     is_retryable_llm_error,
 )
@@ -27,6 +28,7 @@ class RateLimitedChatOpenAI(ChatOpenAI):
 
     rate_limit_key: str = Field(default="global")
     rate_limit_rpm: int = Field(default=30, gt=0)
+    rate_limit_tpm: int | None = Field(default=None, gt=0)
     rate_limit_retries: int = Field(default=5, ge=0)
     rate_limit_retry_delay: float = Field(default=30.0, ge=0)
 
@@ -37,9 +39,21 @@ class RateLimitedChatOpenAI(ChatOpenAI):
         run_manager=None,
         **kwargs: Any,
     ):
-        limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
+        if self.rate_limit_tpm:
+            limiter = get_limiter(
+                self.rate_limit_key,
+                self.rate_limit_rpm,
+                self.rate_limit_tpm,
+            )
+            request_tokens = message_tokens(self, messages)
+        else:
+            limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
+            request_tokens = 0
         for attempt in range(self.rate_limit_retries + 1):
-            limiter.wait()
+            if request_tokens:
+                limiter.wait(request_tokens)
+            else:
+                limiter.wait()
             try:
                 return super()._generate(
                     messages,
@@ -70,9 +84,21 @@ class RateLimitedChatOpenAI(ChatOpenAI):
         run_manager=None,
         **kwargs: Any,
     ):
-        limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
+        if self.rate_limit_tpm:
+            limiter = get_limiter(
+                self.rate_limit_key,
+                self.rate_limit_rpm,
+                self.rate_limit_tpm,
+            )
+            request_tokens = message_tokens(self, messages)
+        else:
+            limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
+            request_tokens = 0
         for attempt in range(self.rate_limit_retries + 1):
-            await asyncio.to_thread(limiter.wait)
+            if request_tokens:
+                await asyncio.to_thread(limiter.wait, request_tokens)
+            else:
+                await asyncio.to_thread(limiter.wait)
             try:
                 return await super()._agenerate(
                     messages,
@@ -119,6 +145,7 @@ def create_rate_limited_chat_openai(
         max_retries=0,
         rate_limit_key=config.get("rate_limit_key", "global"),
         rate_limit_rpm=config.get("rpm", 30),
+        rate_limit_tpm=config.get("tpm"),
         rate_limit_retries=config.get("max_retries", 5),
         rate_limit_retry_delay=config.get("retry_delay", 30),
     )

@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from tradingagents.config.settings import get_env_settings
+from tradingagents.logging.setup import is_error_logged
 from tradingagents.run.orchestrator import Orchestrator
 from tradingagents.utils import I18n
 from tradingagents.utils.debug import is_debug
@@ -21,7 +22,7 @@ def add_run_subparser(subparsers: argparse._SubParsersAction, i18n: I18n) -> Non
         help=i18n.t(n("help")),
         description=i18n.t(n("help")),
     )
-    parser.add_argument("--ticker", required=True, help=i18n.t(n("ticker_help")))
+    parser.add_argument("--ticker", help=i18n.t(n("ticker_help")))
     parser.add_argument("--config", type=Path, help=i18n.t(n("config_help")))
     parser.add_argument("--lang", help=i18n.t("cli.lang_help"))
     parser.add_argument(
@@ -54,6 +55,11 @@ def parse_set_args(set_args: list[str], i18n: I18n) -> dict[str, str]:
 def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
     """执行 run 子命令"""
     try:
+        if args.resume and args.ticker:
+            raise ValueError(i18n.t("cli.subcommands.run.resume_ticker_conflict"))
+        if not args.resume and not args.ticker:
+            raise ValueError(i18n.t("cli.subcommands.run.ticker_required"))
+
         cli_overrides = parse_set_args(args.set, i18n)
         if args.lang:
             cli_overrides["output.lang"] = args.lang
@@ -72,6 +78,6 @@ def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
         if is_debug():
             import traceback
             traceback.print_exc()
-        else:
+        elif not is_error_logged(e):
             print(f"\n{i18n.t('cli.error', error=e)}", file=sys.stderr)
         return 1

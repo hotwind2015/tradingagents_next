@@ -7,25 +7,23 @@ Provides:
 from __future__ import annotations
 
 import html
+import json
 import logging
 import random
 import re
 import time
-import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
-from tradingagents.utils import get_i18n
+from tradingagents.providers.base import DataRequest, RawEvidence
 
 logger = logging.getLogger(__name__)
 
-_RSS = "https://www.reddit.com/r/{sub}/search.rss?{qs}"
+_ARCTIC_SHIFT = "https://arctic-shift.photon-reddit.com/api/posts/search?{qs}"
 _UA = "tradingagents/0.2 (+https://github.com/TauricResearch/TradingAgents)"
-_ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
+_POST_FIELDS = "id,created_utc,title,selftext,subreddit,score,num_comments"
 
 # Default subreddits ordered roughly by signal density for ticker-specific discussion
 DEFAULT_SUBREDDITS = ("wallstreetbets", "stocks", "investing")
@@ -53,16 +51,6 @@ def _retry_after_seconds(exc: HTTPError) -> float | None:
         return None
 
 
-def _iso_to_timestamp(iso_str: str | None) -> float | None:
-    if not iso_str:
-        return None
-    try:
-        normalized = iso_str[:-1] + "+00:00" if iso_str.endswith("Z") else iso_str
-        return datetime.fromisoformat(normalized).timestamp()
-    except (ValueError, TypeError):
-        return None
-
-
 def _strip_html(content: str) -> str:
     if not content:
         return ""
@@ -70,16 +58,6 @@ def _strip_html(content: str) -> str:
         content = content.split("<!-- SC_OFF -->")[1].split("<!-- SC_ON -->")[0]
     text = re.sub(r"<[^>]+>", " ", content)
     return " ".join(html.unescape(text).split())
-
-
-def _search_qs(ticker: str, limit: int) -> str:
-    return urlencode({
-        "q": ticker,
-        "restrict_sr": "on",
-        "sort": "new",
-        "t": "week",
-        "limit": limit,
-    })
 
 
 def subreddits_for(ticker: str) -> tuple[str, ...]:
@@ -101,6 +79,12 @@ def crypto_base(ticker: str) -> str | None:
             base = compact[: -len(quote)]
             return base if base in {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"} else None
     return None
+
+
+def _in_window(created, start_dt, end_dt):
+    if created is None:
+        return False
+    return start_dt.date() <= created.date() <= end_dt.date()
 
 
 def _within_window(posts, start_date, end_date):
@@ -125,44 +109,206 @@ def _coverage_dates(posts) -> list:
     return dates
 
 
-def _fetch_subreddit_rss(
+def _match_terms(ticker: str) -> set[str]:
+    """Terms used for local ticker matching against post title/selftext."""
+    raw = (ticker or "").strip().casefold()
+    terms = {raw} if raw else set()
+    upper = raw.upper()
+    for suffix in (".SZ", ".SH", ".BJ"):
+        if upper.endswith(suffix):
+            terms.add(raw[: -len(suffix)])
+    base = crypto_base(ticker)
+    if base:
+        terms.add(base.casefold())
+    return terms
+
+
+def _ticker_matches(text: str | None, terms: set[str]) -> bool:
+    if not text or not terms:
+        return False
+    folded = text.casefold()
+    return any(term in folded for term in terms)
+
+
+def _primary_search_term(ticker: str) -> str:
+    raw = (ticker or "").strip().upper()
+    for suffix in (".SZ", ".SH", ".BJ"):
+        if raw.endswith(suffix):
+            return raw[: -len(suffix)]
+    base = crypto_base(ticker)
+    return base or raw
+
+
+def _apply_window(posts: list[dict], start_date: str | None, end_date: str | None) -> list[dict]:
+    if start_date and end_date:
+        return _within_window(posts, start_date, end_date)
+    if not start_date:
+        cutoff = datetime.now(UTC) - _SEARCH_LOOKBACK
+        return [
+            post
+            for post in posts
+            if post.get("created_utc")
+            and datetime.fromtimestamp(post["created_utc"], tz=UTC) >= cutoff
+        ]
+    return posts
+
+
+def _request_arctic(
+    params: dict,
+    sub: str,
+    ticker: str,
+    timeout: float,
+    _retry: bool = True,
+    quiet: bool = False,
+) -> list[dict] | None:
+    url = _ARCTIC_SHIFT.format(qs=urlencode(params))
+    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read())
+    except HTTPError as exc:
+        if exc.code == 429 and _retry:
+            retry_after = _retry_after_seconds(exc)
+            wait = (
+                retry_after
+                if retry_after is not None
+                else _jitter(_RETRY_FALLBACK_SECONDS)
+            )
+            logger.warning(
+                "Arctic Shift 429 for r/%s · %s — backing off %.1fs then retrying once",
+                sub,
+                ticker,
+                wait,
+            )
+            time.sleep(wait)
+            return _request_arctic(
+                params, sub, ticker, timeout, _retry=False, quiet=quiet
+            )
+        if not quiet:
+            logger.warning(
+                "Arctic Shift fetch failed for r/%s · %s: %s", sub, ticker, exc
+            )
+        return None
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        if _retry and isinstance(exc, OSError):
+            logger.warning(
+                "Arctic Shift transport error for r/%s · %s: %s — retrying once",
+                sub,
+                ticker,
+                exc,
+            )
+            time.sleep(1.0)
+            return _request_arctic(
+                params, sub, ticker, timeout, _retry=False, quiet=quiet
+            )
+        if not quiet:
+            logger.warning(
+                "Arctic Shift fetch failed for r/%s · %s: %s", sub, ticker, exc
+            )
+        return None
+
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        logger.warning(
+            "Arctic Shift returned an unexpected payload for r/%s · %s",
+            sub,
+            ticker,
+        )
+        return None
+    return rows
+
+
+def _filter_posts(rows: list[dict], ticker: str, sub: str) -> list[dict]:
+    terms = _match_terms(ticker)
+    posts = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if not (
+            _ticker_matches(row.get("title"), terms)
+            or _ticker_matches(row.get("selftext"), terms)
+        ):
+            continue
+        posts.append(
+            {
+                "title": row.get("title") or "",
+                "created_utc": row.get("created_utc"),
+                "selftext": _strip_html(row.get("selftext") or ""),
+                "subreddit": row.get("subreddit") or sub,
+                "score": row.get("score"),
+                "num_comments": row.get("num_comments"),
+            }
+        )
+    return posts
+
+
+def _fetch_subreddit_posts(
     ticker: str,
     sub: str,
     limit: int,
     timeout: float,
+    start_date: str | None = None,
+    end_date: str | None = None,
     _retry: bool = True,
 ) -> list[dict] | None:
-    url = _RSS.format(sub=sub, qs=_search_qs(ticker, limit))
-    req = Request(url, headers={"User-Agent": _UA})
-    try:
-        with urlopen(req, timeout=timeout) as resp:
-            root = ET.fromstring(resp.read())
-    except HTTPError as exc:
-        if exc.code == 429 and _retry:
-            retry_after = _retry_after_seconds(exc)
-            wait = retry_after if retry_after is not None else _jitter(_RETRY_FALLBACK_SECONDS)
-            logger.warning("Reddit RSS 429 for r/%s · %s — backing off %.1fs then retrying once", sub, ticker, wait)
-            time.sleep(wait)
-            return _fetch_subreddit_rss(ticker, sub, limit, timeout, _retry=False)
-        logger.warning("Reddit RSS fetch failed for r/%s · %s: %s", sub, ticker, exc)
-        return None
-    except (OSError, ET.ParseError) as exc:
-        logger.warning("Reddit RSS fetch failed for r/%s · %s: %s", sub, ticker, exc)
-        return None
+    base_params = {
+        "subreddit": sub,
+        "sort": "desc",
+        "limit": max(1, min(int(limit), _FEED_PAGE)),
+        "fields": _POST_FIELDS,
+    }
+    if start_date:
+        base_params["after"] = start_date
+    else:
+        base_params["after"] = "7d"
+    if end_date:
+        base_params["before"] = end_date
 
-    posts = []
-    for entry in root.findall("atom:entry", _ATOM_NS)[:limit]:
-        title_el = entry.find("atom:title", _ATOM_NS)
-        published_el = entry.find("atom:published", _ATOM_NS)
-        content_el = entry.find("atom:content", _ATOM_NS)
-        category_el = entry.find("atom:category", _ATOM_NS)
-        posts.append({
-            "title": (title_el.text if title_el is not None else "") or "",
-            "created_utc": _iso_to_timestamp(published_el.text if published_el is not None else None),
-            "selftext": _strip_html(content_el.text if content_el is not None else ""),
-            "subreddit": category_el.get("term") if category_el is not None else (sub if "+" not in sub else ""),
-        })
-    return posts
+    # Prefer Reddit's title search; it is much more specific than scanning
+    # recent posts. Fall back to recent posts when the endpoint rejects
+    # keyword search for a busy subreddit.
+    term = _primary_search_term(ticker)
+    if term:
+        title_rows = _request_arctic(
+            {**base_params, "title": term},
+            sub,
+            ticker,
+            timeout,
+            _retry,
+            quiet=True,
+        )
+        if title_rows:
+            filtered = _apply_window(
+                _filter_posts(title_rows, ticker, sub),
+                start_date,
+                end_date,
+            )
+            if filtered:
+                return filtered
+
+    recent_params = dict(base_params)
+    has_date_filter = "after" in recent_params or "before" in recent_params
+    recent_rows = _request_arctic(
+        recent_params, sub, ticker, timeout, _retry, quiet=has_date_filter
+    )
+    if recent_rows is None and has_date_filter:
+        # Some very active subreddits reject date filters. Fall back to the
+        # latest page and apply the date window locally.
+        relaxed_params = {
+            key: value
+            for key, value in recent_params.items()
+            if key not in {"after", "before"}
+        }
+        recent_rows = _request_arctic(
+            relaxed_params, sub, ticker, timeout, _retry
+        )
+    if recent_rows is None:
+        return None
+    return _apply_window(
+        _filter_posts(recent_rows, ticker, sub),
+        start_date,
+        end_date,
+    )
 
 
 class RedditSocialProvider:
@@ -174,26 +320,38 @@ class RedditSocialProvider:
 
     def __init__(self, **kwargs):
         self.limit_per_sub = kwargs.get("limit_per_sub", 5)
-        self.timeout = kwargs.get("timeout", 10.0)
+        self.timeout = kwargs.get("timeout", 20.0)
 
     def fetch(self, req: DataRequest) -> list[RawEvidence]:
-        i18n = get_i18n()
-        results = []
         ticker = req.ticker
         
         subreddits = list(req.params.get("subreddits") or subreddits_for(ticker))
-        crypto_base_val = crypto_base(ticker) or ticker
         label = ", ".join(f"r/{s}" for s in subreddits)
         
         start_date = req.params.get("start_date")
         end_date = req.params.get("end_date")
         
-        fetched = _fetch_subreddit_rss(ticker, "+".join(subreddits), _FEED_PAGE, self.timeout)
-        if fetched is None:
+        fetched: list[dict] = []
+        failed_subreddits: list[str] = []
+        for sub in subreddits:
+            posts_for_sub = _fetch_subreddit_posts(
+                ticker,
+                sub,
+                _FEED_PAGE,
+                self.timeout,
+                start_date,
+                end_date,
+            )
+            if posts_for_sub is None:
+                failed_subreddits.append(sub)
+            else:
+                fetched.extend(posts_for_sub)
+
+        if failed_subreddits and len(failed_subreddits) == len(subreddits):
             return [RawEvidence(
                 evidence_type="sentiment_social_reddit",
                 provider=self.provider_id,
-                method="reddit_rss",
+                method="arctic_shift",
                 params=req.params,
                 summary=f"<Reddit unavailable: fetch failed ({label}); this is not an absence of discussion>",
                 raw_payload={"error": "fetch_failed", "subreddits": subreddits}
@@ -201,19 +359,26 @@ class RedditSocialProvider:
         
         window = bool(start_date and end_date)
         posts = _within_window(fetched, start_date, end_date)
+        failed_set = {s.lower() for s in failed_subreddits}
+        failed_label = ", ".join(f"r/{s}" for s in failed_subreddits)
         if not posts:
             gap = window and _coverage_gap(
                 _coverage_dates(fetched), start_date, end_date,
                 "Reddit search", f"discussion of {ticker.upper()}",
             )
             period = f"within {start_date}..{end_date}" if window else "in the past 7 days"
+            unavailable = f"; unavailable: {failed_label}" if failed_subreddits else ""
             return [RawEvidence(
                 evidence_type="sentiment_social_reddit",
                 provider=self.provider_id,
-                method="reddit_rss",
+                method="arctic_shift",
                 params=req.params,
-                summary=gap or f"<no Reddit posts found mentioning {ticker.upper()} across {label} {period}>",
-                raw_payload={"posts": [], "subreddits": subreddits}
+                summary=gap or f"<no Reddit posts found mentioning {ticker.upper()} across {label} {period}{unavailable}>",
+                raw_payload={
+                    "posts": [],
+                    "subreddits": subreddits,
+                    "failed_subreddits": failed_subreddits,
+                }
             )]
         
         # Apply screening if available
@@ -229,9 +394,13 @@ class RedditSocialProvider:
             sub = p.get("subreddit") or (subreddits[0] if len(subreddits) == 1 else "unknown")
             by_sub.setdefault(sub.lower(), (sub, []))[1].append(p)
         
-        page_full = len(fetched) >= _FEED_PAGE
         blocks = []
         for sub, sub_posts in by_sub.values():
+            if sub.lower() in failed_set and not sub_posts:
+                blocks.append(
+                    f"r/{sub}: <fetch failed; this is not an absence of discussion>"
+                )
+                continue
             if not sub_posts:
                 blocks.append(f"r/{sub}: <no posts found mentioning {ticker.upper()}>")
                 continue
@@ -249,15 +418,20 @@ class RedditSocialProvider:
         
         content = "\n\n".join(([note] if note else []) + blocks)
         
+        summary = f"Reddit posts for {ticker.upper()} across {label}"
+        if failed_subreddits:
+            summary += f" (unavailable: {failed_label})"
+
         return [RawEvidence(
             evidence_type="sentiment_social_reddit",
             provider=self.provider_id,
-            method="reddit_rss",
+            method="arctic_shift",
             params={"subreddits": subreddits, "limit_per_sub": self.limit_per_sub},
-            summary=f"Reddit posts for {ticker.upper()} across {label}",
+            summary=summary,
             raw_payload={
                 "content": content,
                 "subreddits": subreddits,
+                "failed_subreddits": failed_subreddits,
                 "post_count": len(posts),
             }
         )]
@@ -267,86 +441,6 @@ def _coverage_gap(dates, start_date, end_date, source, subject):
     """Generate a coverage gap message."""
     # Simplified version
     return None
-
-
-class RedditSocialProvider:
-    """Reddit social sentiment provider."""
-    
-    provider_id = "reddit_social"
-    provides = {"sentiment_social_reddit"}
-    plugin_type = "provider"
-
-    def __init__(self, **kwargs):
-        self.limit_per_sub = kwargs.get("limit_per_sub", 5)
-        self.timeout = kwargs.get("timeout", 10.0)
-
-    def fetch(self, req: DataRequest) -> list[RawEvidence]:
-        i18n = get_i18n()
-        results = []
-        ticker = req.ticker
-        
-        subreddits = list(req.params.get("subreddits") or subreddits_for(ticker))
-        label = ", ".join(f"r/{s}" for s in subreddits)
-        
-        start_date = req.params.get("start_date")
-        end_date = req.params.get("end_date")
-        
-        fetched = _fetch_subreddit_rss(ticker, "+".join(subreddits), _FEED_PAGE, 10.0)
-        if fetched is None:
-            return [RawEvidence(
-                evidence_type="sentiment_social_reddit",
-                provider=self.provider_id,
-                method="reddit_rss",
-                params=req.params,
-                summary=f"<Reddit unavailable: fetch failed ({', '.join(f'r/{s}' for s in subreddits)}); this is not an absence of discussion>",
-                raw_payload={"error": "fetch_failed", "subreddits": subreddits}
-            )]
-        
-        window = bool(start_date and end_date)
-        posts = _within_window(fetched, start_date, end_date)
-        if not posts:
-            period = f"within {start_date}..{end_date}" if window else "in the past 7 days"
-            return [RawEvidence(
-                evidence_type="sentiment_social_reddit",
-                provider=self.provider_id,
-                method="reddit_rss",
-                params=req.params,
-                summary=f"<no Reddit posts found mentioning {ticker.upper()} across {', '.join(f'r/{s}' for s in subreddits)} {period}>",
-                raw_payload={"posts": [], "subreddits": subreddits}
-            )]
-        
-        blocks = []
-        for sub in subreddits:
-            sub_posts = [p for p in posts if p.get("subreddit") == sub]
-            if not sub_posts:
-                blocks.append(f"r/{sub}: <no posts found mentioning {ticker.upper()}>")
-                continue
-            sub_posts = sub_posts[:5]
-            lines = [f"r/{sub} — {len(sub_posts)} recent posts mentioning {ticker.upper()}:"]
-            for p in sub_posts:
-                title = (p.get("title") or "").replace("\n", " ").strip()
-                created = p.get("created_utc")
-                created_str = time.strftime("%Y-%m-%d", time.gmtime(created)) if created else "?"
-                selftext = (p.get("selftext") or "").replace("\n", " ").strip()
-                if len(selftext) > 240:
-                    selftext = selftext[:240] + "…"
-                lines.append(f"  [{created_str}] {title}" + (f"\n    body excerpt: {selftext}" if selftext else ""))
-            blocks.append("\n".join(lines))
-        
-        content = "\n\n".join(blocks)
-        
-        return [RawEvidence(
-            evidence_type="sentiment_social_reddit",
-            provider=self.provider_id,
-            method="reddit_rss",
-            params={"subreddits": subreddits},
-            summary=f"Reddit posts for {ticker.upper()} across {', '.join(f'r/{s}' for s in subreddits)}",
-            raw_payload={
-                "content": content,
-                "subreddits": subreddits,
-                "post_count": len(posts),
-            }
-        )]
 
 
 RedditSocialProvider = RedditSocialProvider

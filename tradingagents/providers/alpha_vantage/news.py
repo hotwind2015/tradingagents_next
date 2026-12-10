@@ -70,11 +70,9 @@ class AlphaVantageNewsProvider:
             if not articles:
                 summary = f"No news found for {symbol} between {start_date} and {end_date}"
             else:
-                headlines = "\n".join(f"- {a['title']} ({a['publisher']})" for a in articles[:5])
                 summary = i18n.t(
                     "providers.alpha_vantage.news.news_summary",
                     ticker=symbol,
-                    headlines=headlines,
                     count=len(articles),
                 )
 
@@ -120,10 +118,8 @@ class AlphaVantageNewsProvider:
             if not articles:
                 summary = f"No global news found between {start_date} and {as_of_date}"
             else:
-                headlines = "\n".join(f"- {a['title']} ({a['publisher']})" for a in articles[:5])
                 summary = i18n.t(
                     "providers.alpha_vantage.news.global_news_summary",
-                    headlines=headlines,
                     start_date=start_date,
                     end_date=as_of_date,
                     count=len(articles),

@@ -1,25 +1,27 @@
 evidence_types:
   market_raw_kline:
     description: >-
-      Historical market price series. Provider payload formats and exact column
-      names may differ; use the provider-specific schema and current-run coverage.
+      Canonical historical OHLCV series. Providers must emit one `data` list of
+      lowercase records; each record uses date, open, high, low, close, volume,
+      amount, turnover, adj_close, or symbol when supplied. Dates are ISO and
+      numeric fields are JSON numbers or null.
     fields:
-      date: Trading date or timestamp for each observation.
-      open: Opening price when supplied by the source.
-      high: Highest price for the observation period when supplied.
-      low: Lowest price for the observation period when supplied.
-      close: Closing price for the observation period when supplied.
-      volume: Traded volume when supplied.
+      data: Canonical OHLCV records sorted ascending by date.
+      records: Number of canonical records.
+      date_range: Start and end trading dates of the canonical series.
+      columns: Canonical field names present in the records.
+      source: Provider-side source label when supplied.
 
   market_raw_indicators:
     description: >-
-      Technical indicator values calculated from market price data. The specific
-      indicator and its parameters are recorded in each evidence item.
+      Canonical technical indicator values calculated from market price data.
+      `values` is a date-keyed mapping of JSON numbers or null; missing or
+      non-trading days must be null, not formatted strings such as "N/A".
     aliases:
       - evidence_type: market_indicators
     fields:
       indicator: Indicator identifier.
-      values: Date-keyed or provider-specific calculated values.
+      values: Date-keyed mapping of numeric indicator values or null.
       as_of_date: Requested or calculated as-of date when supplied.
       look_back_days: Calculation look-back window when supplied.
       rsi: Relative strength index.
@@ -43,14 +45,22 @@ evidence_types:
 
   market_raw_snapshot:
     description: >-
-      A point-in-time market quote or verified snapshot. The source and snapshot
-      timestamp are provided by the individual evidence record when available.
+      Canonical point-in-time market quote or verified snapshot. Numeric quote
+      fields are flat JSON numbers or null; indicator and recent-close mappings
+      use canonical lower-case names.
     aliases:
       - evidence_type: market_verified_snapshot
     fields:
+      symbol: Ticker symbol.
+      latest_date: Latest trading row used by the snapshot.
       price: Latest or snapshot price when supplied.
-      change_pct: Price change percentage when supplied.
+      open: Open price when supplied.
+      high: High price when supplied.
+      low: Low price when supplied.
+      close: Close price when supplied.
+      prev_close: Previous close when supplied.
+      pct_change: Price change percentage when supplied.
       volume: Snapshot volume when supplied.
-      bid: Best bid price when supplied.
-      ask: Best ask price when supplied.
-      spread: Bid-ask spread when supplied.
+      amount: Snapshot turnover amount when supplied.
+      indicators: Date- or name-keyed indicator values.
+      recent_closes: Recent date-to-close mapping.

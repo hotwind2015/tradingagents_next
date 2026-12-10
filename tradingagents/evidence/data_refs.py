@@ -1,0 +1,1204 @@
+"""结构化数据引用与确定性校验。
+
+分析师在 narrative 之外输出 ``data_refs``，每条引用记录一个关键数值及其
+单位、期间、口径和证据来源。本模块只做可由代码稳定判断的检查：结构是否
+合法、证据 ID 是否存在、数值是否能在引用的证据中找到。语义判断仍由角色
+和 PM 审核负责。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime
+from typing import Any, Iterable, Mapping, Sequence
+
+logger = logging.getLogger(__name__)
+
+_NUMBER_PATTERN = re.compile(
+    r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+)
+_PATH_TOKEN_PATTERN = re.compile(r"([^.[\]]+)(?:\[(\d+)\])?")
+_MAPPING_QUOTE_PATTERN = re.compile(
+    r"^\s*(?P<container>[A-Za-z_][A-Za-z0-9_.]*)?\s*"
+    r"\[\s*['\"]?(?P<key>[^\]'\"]+)['\"]?\s*\]\s*[:=]\s*"
+    r"(?P<value>[-+]?\d[\d,]*(?:\.\d+)?)\s*$"
+)
+_DOTTED_MAPPING_QUOTE_PATTERN = re.compile(
+    r"^\s*(?P<container>[A-Za-z_][A-Za-z0-9_.]*)\.(?P<key>[^.\[\]\s]+)\s*"
+    r"[:=]\s*(?P<value>[-+]?\d[\d,]*(?:\.\d+)?)\s*$"
+)
+_UNIT_MULTIPLIERS = {
+    "元": 1.0,
+    "cny": 1.0,
+    "rmb": 1.0,
+    "usd": 1.0,
+    "usd million": 1e6,
+    "million usd": 1e6,
+    "usd mn": 1e6,
+    "usd billion": 1e9,
+    "billion usd": 1e9,
+    "usd bn": 1e9,
+    "billion cny": 1e9,
+    "cny billion": 1e9,
+    "billion rmb": 1e9,
+    "rmb billion": 1e9,
+    "10k tons": 1e4,
+    "10k tonnes": 1e4,
+    "万吨": 1e4,
+    "ktons": 1e3,
+    "tons": 1.0,
+    "tonnes": 1.0,
+    "吨": 1.0,
+    "千元": 1e3,
+    "万元": 1e4,
+    "万": 1e4,
+    "百万元": 1e6,
+    "million cny": 1e6,
+    "million rmb": 1e6,
+    "cny million": 1e6,
+    "cny mn": 1e6,
+    "rmb million": 1e6,
+    "rmb mn": 1e6,
+    "亿元": 1e8,
+    "亿": 1e8,
+    "十亿元": 1e9,
+    "十亿": 1e9,
+    "shares": 1.0,
+    "股": 1.0,
+    "千股": 1e3,
+    "万股": 1e4,
+    "亿股": 1e8,
+    "million shares": 1e6,
+    "百万股": 1e6,
+    "billion shares": 1e9,
+    "十亿股": 1e9,
+}
+_NON_NUMERIC_UNITS = {
+    "date",
+    "month",
+    "year",
+    "quarter",
+    "日期",
+    "月份",
+    "年",
+    "季度",
+    "boolean",
+    "bool",
+    "yyyymmdd",
+    "yyyymm",
+    "yyyymmddhhmmss",
+    "iso8601",
+}
+
+
+def _unit_key(unit: Any) -> str:
+    """Normalize a unit label, ignoring parenthetical hints and separators."""
+    text = re.sub(r"[（(][^）)]*[）)]", "", str(unit or "")).strip().casefold()
+    return re.sub(r"[\s_\-]+", "", text)
+
+
+_UNIT_MULTIPLIER_KEYS = {
+    _unit_key(key): value for key, value in _UNIT_MULTIPLIERS.items()
+}
+_NON_NUMERIC_KEYS = {_unit_key(key) for key in _NON_NUMERIC_UNITS}
+_UNITLESS_UNITS = {
+    "%",
+    "％",
+    "percent",
+    "percentage",
+    "pct",
+    "倍",
+    "x",
+    "ratio",
+    "ratios",
+    "times",
+    "multiple",
+    "multiples",
+    "dimensionless",
+    "无量纲",
+    "index",
+    "price",
+    "点",
+    "bps",
+    "count",
+    "counts",
+    "number",
+    "items",
+    "条",
+    "个",
+    "笔",
+    "subreddits",
+    "subreddit",
+    "articles",
+    "article",
+    "posts",
+    "post",
+    "messages",
+    "message",
+    "records",
+}
+_UNITLESS_KEYS = {_unit_key(key) for key in _UNITLESS_UNITS}
+
+
+def _require_text(item: Mapping[str, Any], key: str) -> str:
+    value = item.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"data_refs entry is missing non-empty {key}")
+    return value.strip()
+
+
+def _parse_number(value: Any) -> float:
+    if isinstance(value, bool) or value is None:
+        raise ValueError("data_refs value must be numeric")
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip().replace(",", "").replace("%", "")
+        try:
+            return float(text)
+        except ValueError as exc:
+            raise ValueError(f"data_refs value is not numeric: {value!r}") from exc
+    raise ValueError("data_refs value must be numeric")
+
+
+def _coerce_optional_text(value: Any) -> str:
+    """Coerce descriptive data_ref fields to text instead of failing the role."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _coerce_inputs(value: Any) -> list[str]:
+    """Accept strings, mappings or lists and normalise them to a string list."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, Mapping):
+        return [json.dumps(value, ensure_ascii=False, default=str)]
+    if isinstance(value, (list, tuple)):
+        items: list[str] = []
+        for item in value:
+            text = _coerce_optional_text(item)
+            if text:
+                items.append(text)
+        return items
+    text = _coerce_optional_text(value)
+    return [text] if text else []
+
+
+def normalize_data_refs(
+    raw_refs: Sequence[Mapping[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Validate and normalize ``data_refs`` entries from an analyst output."""
+    if raw_refs is None:
+        return []
+    if not isinstance(raw_refs, (list, tuple)):
+        raise ValueError("data_refs must be a list")
+
+    normalized: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, item in enumerate(raw_refs, start=1):
+        if not isinstance(item, Mapping):
+            raise ValueError("data_refs entries must be objects")
+
+        ref_id = str(item.get("ref_id") or f"dr-{index:04d}").strip()
+        if not ref_id:
+            raise ValueError("data_refs ref_id must not be empty")
+        if ref_id in seen_ids:
+            raise ValueError(f"duplicate data_refs ref_id: {ref_id}")
+        seen_ids.add(ref_id)
+
+        metric = _require_text(item, "metric")
+        unit = _require_text(item, "unit")
+        period = _require_text(item, "period")
+        basis = _require_text(item, "basis")
+        value = _parse_number(item.get("value"))
+
+        evidence_ids = item.get("evidence_ids")
+        if not isinstance(evidence_ids, list) or not evidence_ids or not all(
+            isinstance(evidence_id, str) and evidence_id.strip()
+            for evidence_id in evidence_ids
+        ):
+            raise ValueError(
+                f"data_refs entry {ref_id} requires a non-empty evidence_ids list"
+            )
+
+        quote = item.get("quote")
+        source_path = item.get("source_path")
+        formula = item.get("formula")
+        inputs = item.get("inputs")
+        note = item.get("note")
+        normalized_quote = _coerce_optional_text(quote)
+        normalized_source_path = _coerce_optional_text(source_path)
+        normalized_formula = _coerce_optional_text(formula)
+        normalized_inputs = _coerce_inputs(inputs)
+        normalized_note = _coerce_optional_text(note)
+
+        normalized.append(
+            {
+                "ref_id": ref_id,
+                "metric": metric,
+                "value": value,
+                "unit": unit,
+                "period": period,
+                "basis": basis,
+                "evidence_ids": [evidence_id.strip() for evidence_id in evidence_ids],
+                "quote": normalized_quote,
+                "source_path": normalized_source_path,
+                "formula": normalized_formula,
+                "inputs": normalized_inputs,
+                "note": normalized_note,
+            }
+        )
+
+    return normalized
+
+
+def _normalize_quote(text: str) -> str:
+    return re.sub(r"[\s,，\"'“”‘’：:=（）()\[\]{}]+", "", text or "").casefold()
+
+
+def _is_ticker_date_token(text: str, match: re.Match[str]) -> bool:
+    """Ignore concatenated ticker+date tokens such as ``3007372026年``."""
+    raw = match.group(0).replace(",", "")
+    if not raw.isdigit() or len(raw) < 8:
+        return False
+    if not re.fullmatch(r"\d{6}\d{1,4}", raw):
+        return False
+    return text[match.end() : match.end() + 1] in {"年", "月", "日"}
+
+
+def _iter_numbers(text: str) -> Iterable[float]:
+    for match in _NUMBER_PATTERN.finditer(text or ""):
+        if _is_ticker_date_token(text, match):
+            continue
+        raw = match.group(0).replace(",", "")
+        try:
+            yield float(raw)
+        except ValueError:
+            continue
+
+
+def _unit_suffixes() -> tuple[str, ...]:
+    units = {key for key in _UNIT_MULTIPLIERS if key}
+    units.update({"%", "％", "倍", "index", "price", "点", "bps"})
+    return tuple(sorted(units, key=len, reverse=True))
+
+
+_UNIT_SUFFIXES = _unit_suffixes()
+
+
+def _match_unit_suffix(text: str) -> str | None:
+    # Only a short prefix can match a known unit; avoid copying the whole tail
+    # for every number in large evidence payloads.
+    index = 0
+    length = len(text)
+    while index < length and text[index].isspace():
+        index += 1
+    tail_folded = text[index : index + 32].casefold()
+    for unit in _UNIT_SUFFIXES:
+        if tail_folded.startswith(unit.casefold()):
+            return unit
+    return None
+
+
+def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
+    """Yield numbers with their trailing unit multiplier when one is present."""
+    for match in _NUMBER_PATTERN.finditer(text or ""):
+        if _is_ticker_date_token(text, match):
+            continue
+        raw = match.group(0).replace(",", "")
+        try:
+            number = float(raw)
+        except ValueError:
+            continue
+        unit = _match_unit_suffix(text[match.end() : match.end() + 64])
+        multiplier = None
+        if unit is not None:
+            multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+        yield number, multiplier
+
+
+def _candidate_values(value: float, unit: str) -> list[float]:
+    values = [value]
+    multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit))
+    if multiplier:
+        values.append(value * multiplier)
+    return values
+
+
+def _numbers_match(value: float, candidates: Sequence[float]) -> bool:
+    for candidate in candidates:
+        if candidate == 0:
+            if abs(value) <= 0.01:
+                return True
+            continue
+        tolerance = max(abs(candidate) * 0.01, 0.01)
+        if abs(value - candidate) <= tolerance:
+            return True
+    return False
+
+
+def _quote_unit_amounts(quote: str) -> list[float]:
+    return [
+        number * multiplier
+        for number, multiplier in _iter_numbers_with_units(quote)
+        if multiplier is not None
+    ]
+
+
+def _value_in_text(value: float, unit: str, text: str) -> bool:
+    multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+    base_value = value * multiplier
+    for number, text_multiplier in _iter_numbers_with_units(text):
+        if text_multiplier is None:
+            if _numbers_match(number, [value]) or _numbers_match(
+                number, [base_value]
+            ):
+                return True
+        elif _numbers_match(number * text_multiplier, [base_value]):
+            return True
+    return False
+
+
+_EVIDENCE_ENVELOPE_KEYS = {
+    "error",
+    "statement_type",
+    "freq",
+    "as_of_date",
+    "source",
+    "method",
+    "report",
+    "failed_indicators",
+}
+
+
+def _evidence_unavailable(evidence_view: Any, evidence_id: str) -> str:
+    payload = evidence_view.get_raw(evidence_id)
+    if not isinstance(payload, Mapping):
+        return ""
+    error = payload.get("error")
+    if not error:
+        return ""
+    if any(key not in _EVIDENCE_ENVELOPE_KEYS for key in payload):
+        return ""
+    return str(error)
+
+
+def _report_snapshot(ref: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "metric": ref.get("metric"),
+        "value": ref.get("value"),
+        "unit": ref.get("unit"),
+        "period": ref.get("period"),
+        "basis": ref.get("basis"),
+    }
+
+
+def _closest_number_matches(
+    value: float,
+    unit: str,
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    targets = _candidate_values(abs(value), unit)
+    matches: list[dict[str, Any]] = []
+    for evidence_id in evidence_ids:
+        text = _evidence_text(evidence_view, evidence_id)
+        for match in _NUMBER_PATTERN.finditer(text):
+            if _is_ticker_date_token(text, match):
+                continue
+            raw = match.group(0).replace(",", "")
+            try:
+                number = float(raw)
+            except ValueError:
+                continue
+            context = text[max(0, match.start() - 40) : match.end() + 40].replace(
+                "\n", " "
+            )
+            relative = min(
+                abs(number - target) / max(abs(target), 1e-9)
+                for target in targets
+            )
+            # Stock codes, tickers, and unrelated table cells are often far
+            # from the reported magnitude; keep only plausible candidates.
+            if relative > 0.95:
+                continue
+            scale = None
+            for target in targets:
+                if _numbers_match(number, [target * 10]):
+                    scale = 10
+                    break
+                if _numbers_match(number, [target / 10]):
+                    scale = 0.1
+                    break
+            matches.append(
+                {
+                    "evidence_id": evidence_id,
+                    "value": number,
+                    "context": context,
+                    "relative_diff": relative,
+                    "scale": scale,
+                }
+            )
+    matches.sort(
+        key=lambda item: (0 if item.get("scale") else 1, item["relative_diff"])
+    )
+    deduped: list[dict[str, Any]] = []
+    seen: set[tuple[str, float]] = set()
+    for item in matches:
+        key = (str(item.get("evidence_id")), float(item.get("value")))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return deduped
+
+
+def _unit_supported(unit: str) -> bool:
+    key = _unit_key(unit)
+    return (
+        key in _UNIT_MULTIPLIER_KEYS
+        or key in _NON_NUMERIC_KEYS
+        or key in _UNITLESS_KEYS
+    )
+
+
+def _quote_has_calculation(ref: Mapping[str, Any]) -> bool:
+    quote = str(ref.get("quote") or "")
+    return "=" in quote and len(list(_iter_numbers(quote))) >= 3
+
+
+_DERIVED_METRIC_PATTERN = re.compile(
+    r"(?:"
+    r"\b(?:ratio|rate|margin|turnover|coverage|percent|pct)\b"
+    r"|debt[-\s]?to"
+    r"|to[-\s]?(?:assets|equity|liabilities)"
+    r"|per[-\s]?share"
+    r"|%"
+    r")",
+    re.I,
+)
+
+
+def _looks_derived(ref: Mapping[str, Any]) -> bool:
+    metric = str(ref.get("metric") or "").casefold()
+    quote = str(ref.get("quote") or "").casefold()
+    if any(
+        marker in metric
+        for marker in (
+            "sum",
+            "total",
+            "count",
+            "concentration",
+            "合计",
+            "汇总",
+        )
+    ):
+        return True
+    if _DERIVED_METRIC_PATTERN.search(metric):
+        return True
+    # 模型常把计算过程写在 quote 里（例如 "Derived: A / B"），但漏填 formula。
+    if any(
+        marker in quote
+        for marker in ("derived", "derived:", "计算", "公式", "推算", "推导")
+    ):
+        return True
+    return _quote_has_calculation(ref)
+
+
+def _quote_scale_candidate(
+    ref: Mapping[str, Any],
+    value: float,
+) -> dict[str, Any] | None:
+    quote = str(ref.get("quote") or "")
+    if not quote:
+        return None
+    unit = str(ref.get("unit") or "")
+    targets = _candidate_values(abs(value), unit)
+    best = None
+    for number in _iter_numbers(quote):
+        magnitude = abs(number)
+        for target in targets:
+            for scaled, label in ((target * 10, 10), (target / 10, 0.1)):
+                if not _numbers_match(magnitude, [scaled]):
+                    continue
+                expected = -magnitude if value < 0 else magnitude
+                diff = abs(magnitude - scaled) / max(abs(scaled), 1e-9)
+                if best is None or diff < best["relative_diff"]:
+                    best = {
+                        "evidence_id": "",
+                        "value": expected,
+                        "context": quote[:240],
+                        "relative_diff": diff,
+                        "scale": label,
+                        "source": "quote",
+                    }
+    return best
+
+
+def _build_rejection(
+    ref: Mapping[str, Any],
+    failure_kind: str,
+    reason: str,
+    evidence_view: Any,
+    *,
+    evidence_ids: Sequence[str] | None = None,
+    source_path_value: Any = None,
+) -> dict[str, Any]:
+    value = _parse_number(ref.get("value"))
+    unit = str(ref.get("unit") or "")
+    cited = list(evidence_ids or ref.get("evidence_ids") or [])
+    details: dict[str, Any] = {
+        "ref_id": str(ref.get("ref_id") or ""),
+        "failure_kind": failure_kind,
+        "reason": reason,
+        "report": _report_snapshot(ref),
+        "quote": ref.get("quote") or "",
+        "evidence_ids": cited,
+        "closest_matches": [],
+        "suggestion": "",
+        "suggestion_adjustment": None,
+    }
+    if source_path_value is not None:
+        details["source_path_value"] = source_path_value
+    if evidence_view is not None and cited:
+        details["closest_matches"] = _closest_number_matches(
+            value, unit, cited, evidence_view, limit=5
+        )
+
+    if failure_kind == "value_not_found":
+        quote_candidate = _quote_scale_candidate(ref, value)
+        if quote_candidate is not None:
+            details["closest_matches"].insert(0, quote_candidate)
+            details["failure_kind"] = "value_scale_mismatch"
+            details["suggestion"] = (
+                f"report {value:g} {unit} looks like a 10x scale error; "
+                f"the quote explicitly contains {quote_candidate['value']:g} {unit}"
+            )
+            details["suggestion_adjustment"] = {
+                "field": "value",
+                "new_value": quote_candidate["value"],
+                "reason": details["suggestion"],
+                "evidence_ids": cited,
+            }
+        else:
+            scale_matches = [
+                item
+                for item in details["closest_matches"]
+                if item.get("scale") and item.get("source") != "quote"
+            ]
+            if len(scale_matches) == 1:
+                nearest = scale_matches[0]
+                expected = abs(float(nearest["value"]))
+                if value < 0:
+                    expected = -expected
+                details["failure_kind"] = "value_scale_mismatch"
+                details["suggestion"] = (
+                    f"report {value:g} {unit} looks like a 10x scale error; "
+                    f"closest evidence value is {nearest['value']:g} {unit}"
+                )
+                details["suggestion_adjustment"] = {
+                    "field": "value",
+                    "new_value": expected,
+                    "reason": details["suggestion"],
+                    "evidence_ids": cited,
+                }
+            elif len(scale_matches) > 1:
+                candidates = ", ".join(
+                    f"{item['value']:g} ({item.get('evidence_id')})"
+                    for item in scale_matches
+                )
+                details["failure_kind"] = "value_scale_ambiguous"
+                details["suggestion"] = (
+                    f"report {value:g} {unit} has multiple possible 10x matches "
+                    f"in the evidence: {candidates}; inspect the quote/context and "
+                    "choose the correct value"
+                )
+            else:
+                details["suggestion"] = (
+                    "value was not found in the cited evidence; check the evidence "
+                    "or provide a verbatim quote/source_path"
+                )
+    elif failure_kind == "evidence_unavailable":
+        details["suggestion"] = (
+            "the cited evidence is an error or unavailable payload; use another "
+            "evidence record or report this as a data gap"
+        )
+    elif failure_kind == "unknown_evidence":
+        details["suggestion"] = (
+            "use an evidence ID that exists in this run; "
+            "see the evidence manifest for allowed IDs"
+        )
+    elif failure_kind == "source_path_mismatch":
+        details["suggestion"] = (
+            "source_path resolved to a different value; check the field/path "
+            "or remove source_path and provide a verbatim quote"
+        )
+    elif failure_kind == "basis_mismatch":
+        details["suggestion"] = (
+            "source_path field label does not match metric/basis; use the "
+            "matching consolidated or attributable field"
+        )
+    elif failure_kind == "unsupported_unit":
+        details["suggestion"] = (
+            f"unit {unit!r} is not recognized; use a recognized unit "
+            "(for example 亿元, 万元, %, CNY million) or provide a verbatim quote"
+        )
+    elif failure_kind == "derived_unverified":
+        details["suggestion"] = (
+            "derived value has no formula/inputs; add formula and inputs "
+            "or provide a source_path to a verified field"
+        )
+    return details
+
+
+def evidence_texts(
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+) -> list[str]:
+    """Return the text blobs of multiple evidence records, read once each."""
+    return [_evidence_text(evidence_view, evidence_id) for evidence_id in evidence_ids]
+
+
+def value_in_texts(value: float, unit: str, texts: Sequence[str]) -> bool:
+    """Return True when a value appears in any of the prepared evidence texts."""
+    return any(_value_in_text(value, unit, text) for text in texts)
+
+
+def value_in_evidence(
+    value: float,
+    unit: str,
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+) -> bool:
+    """Return True when a value appears in any of the cited evidence records."""
+    return value_in_texts(value, unit, evidence_texts(evidence_ids, evidence_view))
+
+
+def build_number_index(
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+) -> tuple[list[float], list[float]]:
+    """Parse cited evidence once into plain and unit-scaled number lists."""
+    plain: list[float] = []
+    scaled: list[float] = []
+    for text in evidence_texts(evidence_ids, evidence_view):
+        for number, multiplier in _iter_numbers_with_units(text):
+            if multiplier is None:
+                plain.append(number)
+            else:
+                scaled.append(number * multiplier)
+    return plain, scaled
+
+
+def amount_in_number_index(
+    value: float,
+    unit: str,
+    index: tuple[list[float], list[float]],
+) -> bool:
+    """Check a value as a base-unit amount against a prebuilt number index.
+
+    Both index lists are normalised to base units (for example CNY), so a
+    reported ``1674.4 亿元`` is compared as ``1.6744e11`` rather than as the
+    literal ``1674.4``. This avoids matching unrelated unitless numbers.
+    """
+    plain, scaled = index
+    multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+    base_value = value * multiplier
+    return any(_numbers_match(number, [base_value]) for number in plain) or any(
+        _numbers_match(number, [base_value]) for number in scaled
+    )
+
+
+def evidence_numbers(
+    evidence_ids: Sequence[str],
+    evidence_view: Any,
+) -> list[float]:
+    """Return numeric tokens from the cited evidence records."""
+    numbers: list[float] = []
+    for evidence_id in evidence_ids:
+        numbers.extend(_iter_numbers(_evidence_text(evidence_view, evidence_id)))
+    return numbers
+
+
+def _evidence_text(evidence_view: Any, evidence_id: str) -> str:
+    item = evidence_view.get(evidence_id)
+    payload = evidence_view.get_raw(evidence_id)
+    parts: list[str] = []
+    if item is not None:
+        parts.append(str(getattr(item, "summary", "") or ""))
+    if payload is not None:
+        parts.append(json.dumps(payload, ensure_ascii=False, default=str))
+    return "\n".join(parts)
+
+
+def _resolve_source_path(payload: Any, path: str) -> tuple[Any, Any] | None:
+    current = payload
+    parent = None
+    for token, index in _PATH_TOKEN_PATTERN.findall(path or ""):
+        if token == "raw_payload":
+            current = payload
+            parent = None
+            continue
+        if isinstance(current, Mapping):
+            parent = current
+            current = current.get(token)
+        elif isinstance(current, list):
+            try:
+                parent = current
+                current = current[int(token)]
+            except (IndexError, ValueError):
+                return None
+        else:
+            return None
+        if current is None:
+            return None
+        if index:
+            if not isinstance(current, list):
+                return None
+            parent = current
+            try:
+                current = current[int(index)]
+            except (IndexError, ValueError):
+                return None
+    return current, parent
+
+
+def _mapping_quote_matches(
+    quote: str,
+    ref: Mapping[str, Any],
+    evidence_view: Any,
+    evidence_ids: Sequence[str],
+) -> bool:
+    """Verify quotes that describe a mapping entry, e.g. ``values["2026-12-08"]: 3.8``."""
+    for pattern in (_MAPPING_QUOTE_PATTERN, _DOTTED_MAPPING_QUOTE_PATTERN):
+        match = pattern.match(quote)
+        if not match:
+            continue
+        container = (match.group("container") or "").strip()
+        key = match.group("key").strip()
+        try:
+            quote_value = _parse_number(match.group("value"))
+            value = _parse_number(ref.get("value"))
+        except ValueError:
+            return False
+        unit = str(ref.get("unit") or "")
+        if not _numbers_match(quote_value, _candidate_values(value, unit)):
+            return False
+        path = f"{container}.{key}" if container else key
+        for evidence_id in evidence_ids:
+            payload = evidence_view.get_raw(evidence_id)
+            resolved_result = _resolve_source_path(payload, path)
+            if resolved_result and _resolved_value_matches(
+                resolved_result[0], value, unit
+            ):
+                return True
+        return False
+    return False
+
+
+def _field_label(parent: Any) -> str:
+    if not isinstance(parent, Mapping):
+        return ""
+    for key in ("指标", "metric", "name", "label", "field"):
+        value = parent.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _label_matches_basis(label: str, metric: str, basis: str) -> bool:
+    if not label:
+        return True
+    normalized = label.casefold()
+    if basis == "attributable":
+        return any(
+            marker in normalized
+            for marker in ("归母", "归属于母公司", "attributable")
+        )
+    if basis == "consolidated":
+        if any(
+            marker in normalized
+            for marker in ("归母", "归属于母公司", "attributable")
+        ):
+            return False
+        return any(
+            marker in normalized
+            for marker in ("净利润", "net income", "net profit")
+        )
+    return True
+
+
+def _resolved_value_matches(resolved: Any, value: float, unit: str) -> bool | None:
+    if resolved is None:
+        return None
+    if isinstance(resolved, bool):
+        return None
+    if isinstance(resolved, (int, float)):
+        number = float(resolved)
+    elif isinstance(resolved, str):
+        try:
+            number = _parse_number(resolved)
+        except ValueError:
+            return None
+    else:
+        return None
+    return _numbers_match(number, _candidate_values(value, unit))
+
+
+def validate_data_refs(
+    refs: Sequence[Mapping[str, Any]],
+    evidence_view: Any,
+) -> dict[str, Any]:
+    """Return deterministic validation results for normalized data refs."""
+    valid_evidence_ids = set(getattr(evidence_view, "evidence_ids", set()))
+    verified: list[str] = []
+    partial: list[str] = []
+    rejected: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    for ref in refs:
+        ref_id = str(ref.get("ref_id") or "")
+        evidence_ids = list(ref.get("evidence_ids") or [])
+        missing = [
+            evidence_id
+            for evidence_id in evidence_ids
+            if evidence_id not in valid_evidence_ids
+        ]
+        if missing:
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    "unknown_evidence",
+                    "unknown evidence IDs: " + ", ".join(missing),
+                    evidence_view,
+                    evidence_ids=evidence_ids,
+                )
+            )
+            continue
+
+        unavailable = [
+            (evidence_id, _evidence_unavailable(evidence_view, evidence_id))
+            for evidence_id in evidence_ids
+        ]
+        unavailable = [(evidence_id, error) for evidence_id, error in unavailable if error]
+        if unavailable:
+            evidence_id, error = unavailable[0]
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    "evidence_unavailable",
+                    f"cited evidence {evidence_id} is unavailable: {error}",
+                    evidence_view,
+                    evidence_ids=evidence_ids,
+                )
+            )
+            continue
+
+        if ref.get("formula"):
+            # Derived facts need formula evaluation, which is a later step.
+            partial.append(ref_id)
+            warnings.append(
+                f"{ref_id}: derived fact was not independently recomputed"
+            )
+            continue
+
+        if _quote_has_calculation(ref):
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    "derived_unverified",
+                    "derived value has no formula/inputs",
+                    evidence_view,
+                )
+            )
+            continue
+
+        unit = str(ref.get("unit") or "")
+        if _unit_key(unit) in _NON_NUMERIC_KEYS:
+            quote = str(ref.get("quote") or "").strip()
+            if quote:
+                normalized_quote = _normalize_quote(quote)
+                if any(
+                    normalized_quote in _normalize_quote(text)
+                    for text in (
+                        _evidence_text(evidence_view, evidence_id)
+                        for evidence_id in evidence_ids
+                    )
+                ):
+                    verified.append(ref_id)
+                    continue
+            partial.append(ref_id)
+            warnings.append(
+                f"{ref_id}: non-numeric date/period fact was not independently "
+                "verified with a verbatim quote"
+            )
+            continue
+
+        value = _parse_number(ref.get("value"))
+        texts = [_evidence_text(evidence_view, evidence_id) for evidence_id in evidence_ids]
+
+        quote = str(ref.get("quote") or "").strip()
+        quote_ok: bool | None = None
+        if quote:
+            normalized_quote = _normalize_quote(quote)
+            quote_ok = bool(normalized_quote) and any(
+                normalized_quote in _normalize_quote(text) for text in texts
+            )
+            if not quote_ok:
+                quote_ok = _mapping_quote_matches(
+                    quote, ref, evidence_view, evidence_ids
+                )
+            if not quote_ok:
+                warnings.append(
+                    f"{ref_id}: quote was not found verbatim; falling back to "
+                    "value/source_path verification"
+                )
+
+        source_path = str(ref.get("source_path") or "").strip()
+        path_ok: bool | None = None
+        if source_path:
+            payload = evidence_view.get_raw(evidence_ids[0])
+            resolved_result = _resolve_source_path(payload, source_path)
+            resolved, parent = resolved_result if resolved_result else (None, None)
+            path_ok = _resolved_value_matches(resolved, value, unit)
+            if path_ok is False:
+                rejected.append(
+                    _build_rejection(
+                        ref,
+                        "source_path_mismatch",
+                        "source_path value does not match data_ref value",
+                        evidence_view,
+                        source_path_value=resolved,
+                    )
+                )
+                continue
+            if path_ok:
+                label = _field_label(parent)
+                if not _label_matches_basis(
+                    label,
+                    str(ref.get("metric") or ""),
+                    str(ref.get("basis") or ""),
+                ):
+                    rejected.append(
+                        _build_rejection(
+                            ref,
+                            "basis_mismatch",
+                            (
+                                "source_path field label does not match metric/basis: "
+                                f"{label}"
+                            ),
+                            evidence_view,
+                            source_path_value=resolved,
+                        )
+                    )
+                    continue
+
+        quote_amounts = _quote_unit_amounts(quote) if quote else []
+        if quote_amounts:
+            multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+            base_value = value * multiplier
+            value_found = any(
+                _numbers_match(amount, [base_value]) for amount in quote_amounts
+            )
+            if not value_found and value < 0:
+                value_found = any(
+                    _numbers_match(amount, [abs(base_value)])
+                    for amount in quote_amounts
+                )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: negative sign was not found as a literal; "
+                        "value matched by absolute amount and direction context"
+                    )
+            elif not value_found and value > 0:
+                value_found = any(
+                    _numbers_match(amount, [-base_value])
+                    for amount in quote_amounts
+                )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: evidence contains the negative of the reported "
+                        "magnitude; value matched by absolute amount"
+                    )
+        else:
+            value_found = any(_value_in_text(value, unit, text) for text in texts)
+            if not value_found and value < 0:
+                value_found = any(
+                    _value_in_text(abs(value), unit, text) for text in texts
+                )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: negative sign was not found as a literal; "
+                        "value matched by absolute amount and direction context"
+                    )
+            elif not value_found and value > 0:
+                value_found = any(
+                    _value_in_text(-value, unit, text) for text in texts
+                )
+                if value_found:
+                    warnings.append(
+                        f"{ref_id}: evidence contains the negative of the reported "
+                        "magnitude; value matched by absolute amount"
+                    )
+        if not value_found:
+            if not _unit_supported(unit):
+                failure_kind = "unsupported_unit"
+            elif _looks_derived(ref):
+                failure_kind = "derived_unverified"
+            else:
+                failure_kind = "value_not_found"
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    failure_kind,
+                    "value was not found in the cited evidence",
+                    evidence_view,
+                )
+            )
+            continue
+
+        if quote_ok or path_ok:
+            verified.append(ref_id)
+        else:
+            partial.append(ref_id)
+            warnings.append(
+                f"{ref_id}: value found, but period/basis were not independently "
+                "verified; provide a verbatim quote or source_path for full verification"
+            )
+
+    if rejected:
+        status = "rejected"
+    elif partial:
+        status = "partial"
+    else:
+        status = "verified"
+    return {
+        "status": status,
+        "verified": verified,
+        "partial": partial,
+        "rejected": rejected,
+        "warnings": warnings,
+        "checked_count": len(refs),
+    }
+
+
+def validate_output_data_refs(
+    output: Any,
+    evidence_view: Any,
+    role_id: str | None = None,
+    *,
+    log: bool = True,
+) -> dict[str, Any] | None:
+    """Validate ``data_refs`` on a RoleOutput and store the result in fields."""
+    fields = getattr(output, "fields", None)
+    if not isinstance(fields, dict):
+        return None
+    raw_refs = fields.get("data_refs")
+    if raw_refs is None:
+        return None
+    if not raw_refs:
+        validation = {
+            "status": "missing",
+            "verified": [],
+            "partial": [],
+            "rejected": [],
+            "warnings": ["data_refs is empty"],
+            "checked_count": 0,
+            "role_id": role_id or getattr(output, "role_id", "role"),
+            "checked_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        fields["data_ref_validation"] = validation
+        logger.warning(
+            "%s produced no data_refs; numeric traceability is missing",
+            role_id or getattr(output, "role_id", "role"),
+        )
+        return validation
+    try:
+        refs = normalize_data_refs(raw_refs)
+    except ValueError as exc:
+        validation = {
+            "status": "rejected",
+            "verified": [],
+            "partial": [],
+            "rejected": [{"ref_id": "", "reason": str(exc)}],
+            "warnings": [],
+            "checked_count": 0,
+        }
+    else:
+        fields["data_refs"] = refs
+        validation = validate_data_refs(refs, evidence_view)
+    validation.setdefault("role_id", role_id or getattr(output, "role_id", "role"))
+    validation.setdefault("checked_at", datetime.now().isoformat(timespec="seconds"))
+    narrative = str(getattr(output, "narrative", "") or "")
+    narrative_conflicts: list[str] = []
+    for item in validation.get("rejected", []):
+        ref_id = str(item.get("ref_id") or "")
+        ref = next(
+            (
+                candidate
+                for candidate in refs
+                if str(candidate.get("ref_id") or "") == ref_id
+            ),
+            None,
+        )
+        if ref is None:
+            continue
+        try:
+            value = float(ref.get("value"))
+        except (TypeError, ValueError):
+            continue
+        unit = str(ref.get("unit") or "")
+        if _value_in_text(value, unit, narrative) or (
+            value < 0 and _value_in_text(abs(value), unit, narrative)
+        ):
+            narrative_conflicts.append(ref_id)
+    validation["narrative_conflicts"] = narrative_conflicts
+    validation["downstream_allowed"] = validation["status"] != "rejected"
+    fields["data_ref_validation"] = validation
+    label = validation["role_id"]
+    if log:
+        if validation["status"] != "verified":
+            logger.warning(
+                "%s data_ref validation: status=%s verified=%s partial=%s rejected=%s",
+                label,
+                validation["status"],
+                len(validation["verified"]),
+                len(validation["partial"]),
+                len(validation["rejected"]),
+            )
+        if validation["status"] == "rejected":
+            logger.warning(
+                "%s data_ref validation rejected %s ref(s): %s",
+                label,
+                len(validation["rejected"]),
+                "; ".join(
+                    f"{item.get('ref_id')}: {item.get('reason')}"
+                    for item in validation["rejected"]
+                ),
+            )
+        if narrative_conflicts:
+            logger.warning(
+                "%s narrative still contains rejected data values: %s",
+                label,
+                ", ".join(narrative_conflicts),
+            )
+        elif validation["warnings"]:
+            logger.warning(
+                "%s data_ref validation warnings: %s",
+                label,
+                "; ".join(validation["warnings"]),
+            )
+    return validation

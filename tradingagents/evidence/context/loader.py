@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from tradingagents.evidence.view import EvidenceView
-from tradingagents.evidence.store import EvidenceStore
+from tradingagents.evidence.store import EvidenceStore, read_manifest_ticker
 from tradingagents.models.evidence import EvidenceManifest
 from tradingagents.evidence.indexer import EvidenceIndexer
 from tradingagents.evidence.context.models import (
@@ -113,9 +113,12 @@ class RunContextLoader:
             except Exception:
                 pass
         
-        # 提取 ticker（从输出文件或 config 中）
-        ticker = None
+        # Prefer the ticker recorded in the evidence manifest. Output files may
+        # reflect a later resume with the wrong --ticker value.
+        ticker = read_manifest_ticker(self.run_dir) or None
         for json_file in (self.run_dir / "outputs").glob("*.json"):
+            if ticker:
+                break
             try:
                 data = json.loads(json_file.read_text(encoding="utf-8"))
                 if "ticker" in data:

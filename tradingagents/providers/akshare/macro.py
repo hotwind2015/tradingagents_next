@@ -6,7 +6,9 @@ Provides:
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from typing import Any
 
 import pandas as pd
@@ -22,6 +24,23 @@ from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
 from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
+
+
+def _latest_period_label(df: pd.DataFrame) -> str | None:
+    """Return the most recent year/month-like label found in the first columns."""
+    for column in list(df.columns[:2]):
+        candidates: list[tuple[int, int, str]] = []
+        for value in df[column].dropna().tolist():
+            text = str(value).strip()
+            match = re.search(r"(20\d{2})[-年/]?(\d{1,2})?", text)
+            if not match:
+                continue
+            year = int(match.group(1))
+            month = int(match.group(2) or 0)
+            candidates.append((year, month, text))
+        if candidates:
+            return max(candidates)[2]
+    return None
 
 # =============================================================================
 # Macro Indicator Configuration
@@ -153,10 +172,16 @@ MACRO_INDICATORS = {
         "col_map": {},
     },
     "interest_rate": {
-        "func": "macro_china_interest_rate",
+        "func": "interest_rate_lpr_em",
         "name": "Interest Rate",
-        "desc": "利率",
-        "col_map": {},
+        "desc": "贷款市场报价利率（LPR）",
+        "col_map": {
+            "日期": "date",
+            "1年期LPR": "lpr_1y",
+            "5年期以上LPR": "lpr_5y",
+            "短期贷款利率": "short_term_loan_rate",
+            "中长期贷款利率": "long_term_loan_rate",
+        },
     },
     "fx_reserves": {
         "func": "macro_china_fx_reserves",
@@ -227,12 +252,20 @@ class AKShareMacroProvider:
         if isinstance(requested, str):
             requested = [requested]
 
-        as_of_date = req.params.get("as_of_date", "20241231")
+        raw_as_of = req.params.get("as_of_date")
+        if raw_as_of:
+            as_of_date = str(raw_as_of).replace("-", "")
+        else:
+            as_of_date = req.as_of.strftime("%Y%m%d")
         look_back_days = req.params.get("look_back_days", self.default_lookback_days)
+        failed_indicators: list[dict[str, str]] = []
 
         for indicator in requested:
             if indicator not in MACRO_INDICATORS:
                 logger.warning(f"Unknown macro indicator: {indicator}")
+                failed_indicators.append(
+                    {"indicator": indicator, "error": "unknown indicator"}
+                )
                 continue
 
             config = MACRO_INDICATORS[indicator]
@@ -251,39 +284,50 @@ class AKShareMacroProvider:
                 if col_map:
                     df = df.rename(columns={k: v for k, v in col_map.items() if k in df.columns})
 
-                # Generate summary
-                summary = f"{config['name']} ({config['desc']}) - Latest data as of {as_of_date}"
+                # Use the actual latest period in the data, not the requested as_of.
+                latest_data_date = _latest_period_label(df) or as_of_date
+                summary = (
+                    f"{config['name']} ({config['desc']}) - "
+                    f"Latest data: {latest_data_date}"
+                )
 
                 results.append(RawEvidence(
                     evidence_type="macro_raw",
                     provider=self.provider_id,
                     method=f"akshare_{func_name}",
-                    params={"indicator": indicator, "as_of_date": as_of_date, "look_back_days": look_back_days},
+                    params={
+                        "indicator": indicator,
+                        "as_of_date": as_of_date,
+                        "latest_data_date": latest_data_date,
+                        "look_back_days": look_back_days,
+                    },
                     summary=summary,
                     raw_payload={
                         "indicator": indicator,
                         "name": config["name"],
                         "description": config["desc"],
-                        "data": df.to_dict(orient="records"),
+                        "data": json.loads(
+                            df.to_json(
+                                orient="records",
+                                date_format="iso",
+                                force_ascii=False,
+                            )
+                        ),
                         "as_of_date": as_of_date,
+                        "latest_data_date": latest_data_date,
                         "look_back_days": look_back_days,
                     }
                 ))
 
             except Exception as e:
                 logger.warning(f"Failed to fetch macro indicator {indicator}: {e}")
-                results.append(RawEvidence(
-                    evidence_type="macro_raw",
-                    provider=self.provider_id,
-                    method=f"akshare_{func_name}",
-                    params={"indicator": indicator, "as_of_date": as_of_date},
-                    summary=f"{MACRO_INDICATORS[indicator]['name']} fetch failed: {e}",
-                    raw_payload={
-                        "indicator": indicator,
-                        "error": str(e),
-                        "as_of_date": as_of_date,
-                    }
-                ))
+                failed_indicators.append(
+                    {"indicator": indicator, "error": str(e)}
+                )
+
+        if failed_indicators and results:
+            for item in results:
+                item.raw_payload["failed_indicators"] = failed_indicators
 
         return results
 

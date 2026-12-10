@@ -4,8 +4,18 @@ import argparse
 import sys
 from pathlib import Path
 
+from tradingagents.cli.commands.adjust import add_adjust_subparser, run_adjust_command
 from tradingagents.cli.commands.evidence import add_evidence_subparser, run_evidence_command
+from tradingagents.cli.commands.feedback import (
+    add_feedback_subparser,
+    run_feedback_command,
+)
+from tradingagents.cli.commands.plan import add_plan_subparser, run_plan_command
 from tradingagents.cli.commands.run import add_run_subparser, run_run_command
+from tradingagents.cli.commands.validation import (
+    add_validation_subparser,
+    run_validation_command,
+)
 from tradingagents.config.settings import get_env_settings
 from tradingagents.run.orchestrator import Orchestrator
 from tradingagents.utils import I18n, get_i18n, set_i18n
@@ -37,6 +47,18 @@ def _build_parser(i18n: I18n) -> argparse.ArgumentParser:
     # evidence 子命令组
     add_evidence_subparser(subparsers, i18n)
 
+    # 跨 run 数据反馈汇总
+    add_feedback_subparser(subparsers, i18n)
+
+    # 分析师编排计划
+    add_plan_subparser(subparsers, i18n)
+
+    # 人工修正分析师 data_refs
+    add_adjust_subparser(subparsers, i18n)
+
+    # 校验结果汇总与修正建议
+    add_validation_subparser(subparsers, i18n)
+
     return parser
 
 
@@ -54,6 +76,14 @@ def main():
         sys.exit(run_run_command(args, i18n))
     elif args.command == "evidence":
         sys.exit(run_evidence_command(args, i18n))
+    elif args.command == "feedback":
+        sys.exit(run_feedback_command(args, i18n))
+    elif args.command == "plan":
+        sys.exit(run_plan_command(args, i18n))
+    elif args.command == "adjust":
+        sys.exit(run_adjust_command(args, i18n))
+    elif args.command == "validation":
+        sys.exit(run_validation_command(args, i18n))
 
 
 if __name__ == "__main__":

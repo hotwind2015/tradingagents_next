@@ -1,175 +1,115 @@
 from __future__ import annotations
 
-import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 import yaml
 from omegaconf import OmegaConf
 
 from tradingagents.config.loader import flatten
 from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
-from tradingagents.evidence.store import EvidenceStore
+from tradingagents.config.validation import validate_config
+from tradingagents.evidence.store import EvidenceStore, read_manifest_ticker
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.llm.service import LLMService
-from tradingagents.logging import setup_logging
+from tradingagents.logging import mark_error_logged, setup_logging
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
 from tradingagents.models.evidence import Citation, EvidenceManifest
-from tradingagents.models.recipe import Recipe, RoleSpec
+from tradingagents.models.recipe import Recipe
 from tradingagents.prompt.persistence import PromptPersister
 from tradingagents.prompt.renderer import PromptRenderer
 
-# Reporter execution is scheduled by the PM workflow.
+# Reporter 由 PM workflow 调度；Orchestrator 只负责运行环境与结果持久化。
 
 # 引入重构后的组件
 from tradingagents.run.analyst_context import AnalystContext
-from tradingagents.run.context import RunContext
 from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
+from tradingagents.run.role_contracts import fill_role_contracts
 from tradingagents.run.role_runner import RoleRunner
 from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
 
-logger = logging.getLogger("tradingagents.orchestrator")
+
+def _read_yaml(path: str | Path | None) -> dict[str, Any]:
+    if path and Path(path).exists():
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return {}
 
 
-def _resolve_reporter_specs(recipe: Recipe, i18n) -> list[RoleSpec]:
-    reporter_specs = []
-    seen_reporters = set()
-    for reporter_id in recipe.team.report_generator:
-        if reporter_id in seen_reporters:
-            raise ValueError(
-                i18n.t("run.duplicate_reporter_role", role_id=reporter_id)
-            )
-        seen_reporters.add(reporter_id)
-        reporter_spec = recipe.roles.get(reporter_id)
-        if reporter_spec is None:
-            raise ValueError(
-                i18n.t("run.reporter_role_not_found", role_id=reporter_id)
-            )
-        reporter_specs.append(reporter_spec)
-    if reporter_specs:
-        return reporter_specs
+def _unflatten(dictionary: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in dictionary.items():
+        parts = key.split(".")
+        current = result
+        for part in parts[:-1]:
+            current = current.setdefault(part, {})
+        current[parts[-1]] = value
+    return result
 
-    project_manager = recipe.roles.get(recipe.team.project_manager)
-    if project_manager is None:
-        return []
-    reporter_configs = (
-        project_manager.args.get("reporters")
-        or project_manager.args.get("reporter")
-        or []
+
+def load_config_sources(
+    config_path: str | Path | None = None,
+    cli_overrides: dict[str, Any] | None = None,
+) -> tuple[Recipe, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """读取 default / user / cli 三层配置并返回合并配置及原始来源。"""
+    default_dict = _read_yaml(get_env_settings().default_config)
+    user_dict = _read_yaml(config_path)
+    cli_dict = _unflatten(cli_overrides or {})
+    merged_dict = OmegaConf.to_container(
+        OmegaConf.merge(default_dict, user_dict, cli_dict),
+        resolve=True,
     )
-    if isinstance(reporter_configs, dict):
-        reporter_configs = [reporter_configs]
-    if not reporter_configs:
-        return []
-    if not isinstance(reporter_configs, list) or len(reporter_configs) != 1:
-        raise ValueError(i18n.t("run.multiple_inline_reporters_unsupported"))
-
-    reporter_config = reporter_configs[0]
-    if not isinstance(reporter_config, dict):
-        raise ValueError(i18n.t("run.inline_reporter_config_invalid"))
-
-    reporter_id = reporter_config.get("role_id", "report_generator")
-    reporter_spec = recipe.roles.get(reporter_id)
-    reporter_args = {
-        key: value
-        for key, value in reporter_config.items()
-        if key not in {"role_id", "model_tier"}
-    }
-    if reporter_spec is None:
-        reporter_spec = RoleSpec(
-            role_id=reporter_id,
-            display_name_key="report.sections.report_generator",
-            consumes=[],
-            produces=["report_files"],
-            template="report_generator.j2",
-            model_tier=reporter_config.get("model_tier", "deep"),
-            args=reporter_args,
-        )
-    else:
-        reporter_spec = RoleSpec.model_validate(
-            {
-                **reporter_spec.model_dump(),
-                "args": {**reporter_spec.args, **reporter_args},
-                "model_tier": reporter_config.get(
-                    "model_tier",
-                    reporter_spec.model_tier,
-                ),
-            }
-        )
-    return [reporter_spec]
+    return (
+        Recipe.model_validate(merged_dict),
+        default_dict,
+        user_dict,
+        cli_dict,
+    )
 
 
-def _collect_citation_records(
-    pm_output,
-    reporter_outputs,
-    valid_evidence_ids: set[str],
-    logger,
-    i18n,
-) -> list[tuple[str, str]]:
-    citations = []
-    if pm_output and pm_output.cited_evidence:
-        valid_citations = [
-            evidence_id
-            for evidence_id in pm_output.cited_evidence
-            if evidence_id in valid_evidence_ids
-        ]
-        if len(valid_citations) < len(pm_output.cited_evidence):
-            fake_ids = set(pm_output.cited_evidence) - set(valid_citations)
-            logger.warning(
-                i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
-            )
-            pm_output.cited_evidence = valid_citations
-        citations.extend((evidence_id, "conclusion") for evidence_id in valid_citations)
+def load_config(
+    config_path: str | Path | None = None,
+    cli_overrides: dict[str, Any] | None = None,
+) -> Recipe:
+    """按 default < user < cli 的优先级加载并校验配置。"""
+    return load_config_sources(config_path, cli_overrides)[0]
 
-    for reporter_output in reporter_outputs:
-        report_metadata = reporter_output.fields.get("report_metadata") or {}
-        if not isinstance(report_metadata, dict):
-            raise TypeError("Reporter report_metadata must be a mapping")
-        validation = report_metadata.get("report_validation")
-        if validation is None:
-            continue
-        if not isinstance(validation, dict):
-            raise TypeError("Reporter report_validation must be a mapping")
-        cited_ids = validation.get("cited_evidence_ids", [])
-        if not isinstance(cited_ids, list) or not all(
-            isinstance(evidence_id, str) for evidence_id in cited_ids
-        ):
-            raise TypeError("Reporter cited_evidence_ids must be a list of strings")
 
-        valid_citations = [
-            evidence_id
-            for evidence_id in cited_ids
-            if evidence_id in valid_evidence_ids
-        ]
-        if len(valid_citations) < len(cited_ids):
-            fake_ids = set(cited_ids) - set(valid_citations)
-            logger.warning(
-                i18n.t("run.hallucinated_citations", fake_ids=str(fake_ids))
-            )
-        citations.extend(
-            (evidence_id, reporter_output.role_id)
-            for evidence_id in valid_citations
-        )
-    return citations
+def _required_provider_evidence_types(recipe: Recipe) -> set[str]:
+    """Evidence types consumed by analysts but not produced by any team role."""
+    analysts = [recipe.roles[role_id] for role_id in recipe.team.analysts]
+    project_manager = recipe.roles[recipe.team.project_manager]
+
+    produced_by_roles = set()
+    for role in analysts + [project_manager]:
+        produced_by_roles.update(role.produces)
+
+    required = set()
+    for role in analysts:
+        for evidence_type in role.consumes:
+            if evidence_type not in produced_by_roles:
+                required.add(evidence_type)
+    return required
 
 
 class Orchestrator:
     def __init__(
         self,
-        ticker: str,
+        ticker: str | None,
         cli_overrides: dict,
         config_path: Path | None = None,
         template_dir: Path = Path("templates"),
         resume_run_id: str | None = None,
         cli_plugin_dirs: list[str] | None = None,
     ):
-        self.ticker = ticker
+        self.ticker = (ticker or "").strip()
         self.cli_overrides = cli_overrides
         self.config_path = config_path
         self.template_dir = template_dir
+        self.resume_run_id = resume_run_id
         self.cli_plugin_dirs = cli_plugin_dirs or []
 
         env = get_env_settings()
@@ -179,63 +119,90 @@ class Orchestrator:
             self.run_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_") + str(uuid.uuid4())[:6]
         self.run_dir = env.runs_dir / self.run_id
 
+    def _manifest_ticker(self) -> str:
+        """Return the ticker recorded in an existing run, if available."""
+        return read_manifest_ticker(self.run_dir)
+
+    def _resolve_ticker(self, i18n) -> str:
+        """Resolve the ticker, forbidding silent changes on resume."""
+        if not self.resume_run_id:
+            if not self.ticker:
+                raise ValueError(i18n.t("run.ticker_required"))
+            return self.ticker
+
+        if not self.run_dir.exists():
+            raise ValueError(
+                i18n.t("run.resume_run_missing", run_id=self.run_id)
+            )
+
+        recorded = self._manifest_ticker()
+        if self.ticker and recorded and self.ticker.upper() != recorded.upper():
+            raise ValueError(
+                i18n.t(
+                    "run.resume_ticker_mismatch",
+                    ticker=self.ticker,
+                    expected=recorded,
+                )
+            )
+        resolved = recorded or self.ticker
+        if not resolved:
+            raise ValueError(
+                i18n.t("run.resume_ticker_unknown", run_id=self.run_id)
+            )
+        return resolved
+
     def run(self) -> Path:
-        # === 新增：OmegaConf 深度合并 ===
-        def _read_yaml(path):
-            if path and Path(path).exists():
-                return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-            return {}
-
-        def unflatten(dictionary):
-            result = dict()
-            for key, value in dictionary.items():
-                parts = key.split(".")
-                d = result
-                for part in parts[:-1]:
-                    if part not in d:
-                        d[part] = dict()
-                    d = d[part]
-                d[parts[-1]] = value
-            return result
-
-        default_dict = _read_yaml(get_env_settings().default_config)
-        user_dict = _read_yaml(self.config_path)
-        cli_dict = unflatten(self.cli_overrides)
-
-        # 合并优先级：default < recipe < user < cli
-        merged_dict = OmegaConf.to_container(
-            OmegaConf.merge(default_dict, user_dict, cli_dict),
-            resolve=True
-        )
-        self.recipe = Recipe.model_validate(merged_dict)
+        (
+            self.recipe,
+            default_dict,
+            user_dict,
+            cli_dict,
+        ) = load_config_sources(self.config_path, self.cli_overrides)
 
         # 生成带来源追踪的 EffectiveConfig
         merged_fields = {}
-        for source_name, d in [("default", default_dict), ("user_config", user_dict), ("cli", cli_dict)]:
+        for source_name, d in [
+            ("default", default_dict),
+            ("user_config", user_dict),
+            ("cli", cli_dict),
+        ]:
             flat_d = flatten(d)
             for k, v in flat_d.items():
                 merged_fields[k] = ProvenanceField(value=v, source=source_name)
-        
+
         effective_cfg = EffectiveConfig(
             fields=merged_fields,
             recipe_id=self.recipe.id,
             recipe_version=self.recipe.version,
-            evidence_schema=self.recipe.evidence_schema
+            evidence_schema=self.recipe.evidence_schema,
         )
-        # ================================
-        
+
         final_lang = effective_cfg.get("output.lang") or get_env_settings().lang
         set_i18n(final_lang)
         i18n = get_i18n()
-        
+
+        self.ticker = self._resolve_ticker(i18n)
+
         logger = setup_logging(self.run_dir, get_env_settings().log_level)
+        if self.resume_run_id:
+            logger.info(
+                i18n.t(
+                    "run.resume_ticker_resolved",
+                    run_id=self.run_id,
+                    ticker=self.ticker,
+                )
+            )
         logger.info(i18n.t("run.started", run_id=self.run_id, ticker=self.ticker))
         write_snapshot(effective_cfg, self.run_dir / "effective_config.yaml", recipe_data=self.recipe.model_dump())
 
-        ctx = RunContext(run_id=self.run_id, run_dir=self.run_dir, recipe=self.recipe, lang=final_lang)
-        renderer = PromptRenderer(self.template_dir)
         persister = PromptPersister(self.run_dir, strategy=self.recipe.prompt_persistence)
-        store = EvidenceStore(self.run_dir, self.run_id, self.recipe.id, self.recipe.version)
+        store = EvidenceStore(
+            self.run_dir,
+            self.run_id,
+            self.recipe.id,
+            self.recipe.version,
+            ticker=self.ticker,
+        )
         state_mgr = StateManager(self.run_dir)
 
         lang_name_map = {
@@ -244,11 +211,11 @@ class Orchestrator:
         }
         output_language = lang_name_map.get(final_lang, i18n.t("languages.en_us"))
 
-        # === 插件目录解析与统一加载 ===
+        # 插件目录解析与加载
         if self.cli_plugin_dirs:
             final_plugin_dirs = self.cli_plugin_dirs
         else:
-            final_plugin_dirs = []  # <--- 默认空列表，白名单模式
+            final_plugin_dirs = []  # 默认仅加载内置插件
 
         # 2. 收集模板搜索路径 - 插件模板优先（与 report renderer 保持一致）
         template_search_paths = []
@@ -279,6 +246,8 @@ class Orchestrator:
             logger.info(i18n.t("run.no_custom_plugins"))
             plugin_manager.discover_all([]) # 内部只加载官方内置
 
+        fill_role_contracts(self.recipe, plugin_manager)
+
         # 统一按 quick/deep 解析并初始化 LLM。Key 从环境变量/.env 读取，
         # 端点与运行参数来自配置文件。
         llm_service = LLMService.from_recipe(
@@ -295,8 +264,7 @@ class Orchestrator:
                     model=tier_config.model,
                 )
             )
-        # =====================
-        # === 解析 Team 实际配置 ===
+        # 解析 Team 实际配置
         actual_analysts = []
         for role_id in self.recipe.team.analysts:
             if role_id not in self.recipe.roles:
@@ -307,54 +275,59 @@ class Orchestrator:
         if pm_id not in self.recipe.roles:
             raise ValueError(i18n.t("run.manager_role_not_found", role_id=pm_id))
         actual_pm = self.recipe.roles[pm_id]
-        
-        # 解析 report_generator（可选）
-        actual_reporters = _resolve_reporter_specs(self.recipe, i18n)
-        
+
         # 校验合并后的配置
-        from tradingagents.recipe.validator import validate_recipe
-        val_res = validate_recipe(self.recipe)
+        val_res = validate_config(self.recipe)
         if not val_res.ok:
             error_message = i18n.t(
                 "run.recipe_validation_failed", errors=val_res.errors
             )
             logger.error(error_message)
-            raise ValueError(error_message)
-        # 3. 数据层：判断是否断点续跑，还是新拉取数据
-        if not store.manifest_path.exists():
+            raise mark_error_logged(ValueError(error_message))
+        # 3. 数据层：加载已有 manifest，并补齐缺失的证据类型。
+        if store.manifest_path.exists():
+            logger.info(i18n.t("run.evidence_manifest_loaded"))
+            store.manifest = EvidenceManifest.model_validate_json(
+                store.manifest_path.read_text(encoding="utf-8")
+            )
+            # Backfill legacy manifests so later resumes keep the original symbol.
+            store.set_ticker(self.ticker)
+        else:
             logger.info(i18n.t("run.fetching_evidence"))
+
+        # Only fetch evidence types that are NOT produced by any role
+        # (i.e., provider evidence types).
+        required_evidence = _required_provider_evidence_types(self.recipe)
+
+        fetched_types = {item.evidence_type for item in store.manifest.items}
+        missing_evidence = required_evidence - fetched_types
+
+        if missing_evidence:
             # 透传 provider_args 给 DataRouter
-            router = DataRouter(plugin_manager, store, self.recipe.data.provider_args)
-            
-            # Collect all evidence types produced by roles in the team
-            produced_by_roles = set()
-            all_roles = actual_analysts + [actual_pm]
-            for role in all_roles:
-                produced_by_roles.update(role.produces)
-            
-            # Only fetch evidence types that are NOT produced by any role (i.e., provider evidence types)
-            required_evidence = set()
-            for role in actual_analysts:
-                for t in role.consumes:
-                    if t not in produced_by_roles:
-                        required_evidence.add(t)
-            
+            router = DataRouter(
+                plugin_manager, store, self.recipe.data.provider_args
+            )
+
             # 读取处理层级配置（默认 RAW）
-            processing_level = getattr(self.recipe.data, 'default_processing_level', 'raw')
-            type_levels = getattr(self.recipe.data, 'processing_level', {})
-            
-            for ev_type in required_evidence:
-                chain = self.recipe.data.provider_chain.get(ev_type, ["yfinance"])
-                level = type_levels.get(ev_type, processing_level)
+            processing_level = getattr(
+                self.recipe.data, "default_processing_level", "raw"
+            )
+            type_levels = getattr(self.recipe.data, "processing_level", {})
+
+            for evidence_type in sorted(missing_evidence):
+                chain = self.recipe.data.provider_chain.get(
+                    evidence_type, ["yfinance"]
+                )
+                level = type_levels.get(evidence_type, processing_level)
                 try:
-                    router.fetch_and_store(self.ticker, ev_type, chain, level)
+                    router.fetch_and_store(
+                        self.ticker, evidence_type, chain, level
+                    )
                 except DataFetchError as e:
                     logger.error(i18n.t("run.data_fetch_aborted", error=e))
                     logger.error(i18n.t("run.analysis_aborted"))
+                    mark_error_logged(e)
                     raise
-        else:
-            logger.info(i18n.t("run.evidence_manifest_loaded"))
-            store.manifest = EvidenceManifest.model_validate_json(store.manifest_path.read_text(encoding="utf-8"))
 
         # 传递 raw_dir 给 EvidenceView 以支持 get_raw()
         evidence_view = EvidenceView(store.manifest.items, store._raw_dir)
@@ -387,8 +360,6 @@ class Orchestrator:
             i18n=i18n,
             logger=logger,
         )
-
-        reporter_specs = {reporter.role_id: reporter for reporter in actual_reporters}
 
         def run_pm_fn(s):
             pm_spec = actual_pm
@@ -431,27 +402,12 @@ class Orchestrator:
                 "langchain_llm": llm_service.chat_model(pm_tier),
                 "role_runner": role_runner,
                 "role_execution_state": s,
-                "reporter_specs": actual_reporters,
                 "role_output_persister": state_mgr.save_output,
+                "prompt_persister": persister,
             }
             run_team = getattr(role, "run_team", None)
             if callable(run_team):
                 output = run_team(pm_ctx, cached_output)
-                missing_reporters = [
-                    spec.role_id
-                    for spec in actual_reporters
-                    if spec.role_id not in base_ctx.prior_outputs
-                ]
-                if missing_reporters:
-                    raise RuntimeError(
-                        f"Project manager did not run configured reporters: "
-                        f"{missing_reporters}"
-                    )
-            elif actual_reporters:
-                raise TypeError(
-                    f"Project manager {pm_spec.role_id!r} cannot schedule "
-                    "configured reporters"
-                )
             elif cached_output:
                 output = cached_output
             else:
@@ -464,21 +420,11 @@ class Orchestrator:
         # 5. 执行团队工作流
         final_state = run_pm_fn(state)
 
-        # 6. 收尾层：校验并记录 PM 与报告中的证据引用
+        # 6. 收尾层：持久化 PM 已校验的证据引用
         report = final_state["final_report"]
-        valid_ids = {item.evidence_id for item in store.manifest.items}
-        reporter_outputs = [
-            output
-            for output in final_state["role_outputs"]
-            if output.role_id in reporter_specs
-        ]
-        citation_candidates = _collect_citation_records(
-            report,
-            reporter_outputs,
-            valid_ids,
-            logger,
-            i18n,
-        )
+        citation_candidates = report.fields.get("citations", [])
+        if not isinstance(citation_candidates, list):
+            raise TypeError("PM citations must be a list")
 
         existing_citations = {
             (citation.evidence_id, citation.section)
@@ -496,19 +442,19 @@ class Orchestrator:
         if added_citations:
             store._flush_manifest()
 
-        for index, reporter_output in enumerate(reporter_outputs, start=1):
-            generated_files = reporter_output.fields.get("generated_files", [])
+        final_files = report.fields.get("generated_files", [])
+        if final_files:
             formats = sorted(
                 {
                     Path(file_path).suffix.lstrip(".")
-                    for file_path in generated_files
+                    for file_path in final_files
                     if Path(file_path).suffix
                 }
             )
             logger.info(
                 i18n.t(
                     "run.report_generated",
-                    index=index,
+                    index=1,
                     formats=", ".join(formats),
                     ticker=self.ticker,
                 )

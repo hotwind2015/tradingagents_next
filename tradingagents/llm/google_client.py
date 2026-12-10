@@ -28,6 +28,7 @@ class RateLimitedChatGoogleGenerativeAI(ChatGoogleGenerativeAI):
 
     rate_limit_key: str = Field(default="google")
     rate_limit_rpm: int = Field(default=30, gt=0)
+    rate_limit_tpm: int | None = Field(default=None, gt=0)
     rate_limit_retries: int = Field(default=5, ge=0)
     rate_limit_retry_delay: float = Field(default=30.0, ge=0)
 
@@ -64,6 +65,7 @@ class GoogleClient(BaseLLMClient):
             "max_retries": 0,
             "rate_limit_key": self.provider,
             "rate_limit_rpm": self.rpm,
+            "rate_limit_tpm": self.tpm,
             "rate_limit_retries": self.max_retries,
             "rate_limit_retry_delay": self.retry_delay,
             "temperature": self.temperature,

@@ -33,22 +33,33 @@ The recipe's `team`, `consumes`, and `produces` settings determine which analyst
 
 ### Default Team DAG Example
 
-Analyst roles consume evidence and produce their research independently. The project manager synthesizes their outputs. Branches represent dependencies, not concurrent execution; the actual graph is determined by the recipe.
+Analyst roles consume evidence and produce their research independently. The research and risk layers run internal multi-perspective debates, then the reporter drafts the report and the project manager reviews and finalizes it. Branches represent dependencies, not concurrent execution; the actual graph is determined by the recipe.
 
 ```mermaid
 flowchart TD
     Evidence["Evidence from data providers"] --> Market["Market Analyst: market_outlook"]
-    Evidence --> Fundamentals["Fundamentals Analyst: fundamental_score"]
+    Evidence --> Sentiment["Sentiment Analyst: sentiment_report"]
     Evidence --> News["News Analyst: news_impact"]
-    Evidence --> Bull["Bull Researcher: researcher_thesis"]
-    Evidence --> Bear["Bear Researcher: researcher_thesis"]
+    Evidence --> Fundamentals["Fundamentals Analyst: fundamental_score"]
 
-    Market --> Manager["Project Manager synthesizes team analysis"]
-    Fundamentals --> Manager
-    News --> Manager
-    Bull --> Manager
-    Bear --> Manager
-    Manager --> Final["Final Markdown report"]
+    Market --> Research["Research Manager: bull/bear debate -> research_conclusion"]
+    Sentiment --> Research
+    News --> Research
+    Fundamentals --> Research
+
+    Market --> Price["Price Structure: price_structure_analysis"]
+    Research --> Price
+
+    Research --> Risk["Risk Manager: risk_assessment (three-way debate)"]
+    Price --> Risk
+    Market --> Risk
+    Sentiment --> Risk
+    News --> Risk
+    Fundamentals --> Risk
+
+    Risk --> Reporter["Reporter: draft report"]
+    Reporter --> Review["Project Manager: review + finalize"]
+    Review --> Final["Final Markdown/HTML report"]
 ```
 
 ## Requirements
@@ -91,6 +102,14 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` is optional. Do not commit a `.env` file containing real credentials.
 
+For A-share analysis, use `config/default_cn.yaml`. It switches market, fundamental, news, and macro data to AKShare and does not require FRED:
+
+```bash
+tradingagents run --ticker 300432 --config ./config/default_cn.yaml
+```
+
+The current AKShare plugin has no A-share social-sentiment providers, so the Sentiment Analyst will explicitly disclose that coverage gap.
+
 The `quick` and `deep` tiers can use different providers, models, endpoints, and key environment variables. API keys still come from `.env` or environment variables; `config/default.yaml` and user recipes only store endpoints and runtime parameters:
 
 ```yaml
@@ -130,6 +149,8 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 See the [Plugin Development Guide](docs/plugin-development.md) for complete provider, LLM, and role examples, Jinja2 templates, and a Mock recipe. The local `tests/` and `plugins/` example directories are not published to GitHub, so the guide includes examples that you can copy into your own directories.
 
+See the [analysis roadmap](docs/analysis-roadmap.zh-CN.md) (Chinese) for the planned PM orchestration modes, Research Manager debate subgraph, and professional analyst expansion.
+
 ## Configuration
 
 The default configuration is in `config/default.yaml`. A user recipe is merged with the defaults and can define:
@@ -137,7 +158,8 @@ The default configuration is in `config/default.yaml`. A user recipe is merged w
 - `roles`: Role IDs, consumed and produced data types, prompt templates, and model tiers (`quick` or `deep`).
 - `team`: Analyst roles and the final project manager role.
 - `data.provider_chain`: Ordered data providers for each evidence type.
-- `models.provider`: Default LLM provider ID; `models.quick` and `models.deep`: per-tier settings including `provider`, `model`, `base_url`, `api_key_env`, `temperature`, `max_tokens`, `timeout`, and `rpm`; `models.provider_args`: provider-specific advanced parameters.
+- `models.provider`: Default LLM provider ID; `models.quick` and `models.deep`: per-tier settings including `provider`, `model`, `base_url`, `api_key_env`, `temperature`, `max_tokens`, `timeout`, and `rpm`; `models.provider_args`: provider-specific advanced parameters, including the optional provider-level `tpm` quota.
+- Bounded analysis loops trim history with `langchain_core.messages.trim_messages` and truncate oversized tool results before each request. Optional per-tier controls are `max_context_tokens` (default `900000`), `max_tool_output_tokens` (default `30000`), and `max_context_retries` (default `3`). If a provider still reports a context-length error, the loop retries with a smaller budget.
 - `output.lang`: Report language, such as `zh-CN` or `en-US`.
 - `prompt_persistence`: Prompt persistence strategy: `full`, `digest`, or `off`.
 
@@ -164,36 +186,90 @@ The plugin manager recursively scans Python files in the specified directories. 
 | `role` | `role_id` | Performs analysis or synthesizes the final report |
 | `llm` | `llm_id` | Calls a large language model |
 
-Provider, role, and LLM IDs in the recipe must match the IDs declared by the plugins. Custom analyst and project manager prompt templates can be placed in a plugin directory's `templates/` folder and referenced in the role configuration. Templates are rendered with Jinja2. Each `--plugin-dir` contributes a `templates/` search path, for example `./my_plugins/templates/`.
+Provider, role, and LLM IDs in the recipe must match the IDs declared by the plugins. Custom analyst, project manager, and report review prompt templates can be placed in a plugin directory's `templates/` folder and referenced in the role configuration. Templates are rendered with Jinja2. Each `--plugin-dir` contributes a `templates/` search path, for example `./my_plugins/templates/`.
 
-The final report currently uses the project-level `templates/report.j2`; plugin template paths are used for analyst and project manager prompts.
+The final report is generated from the default reporter preset's `report_spec.yaml` (`templates/report/default/report_spec.yaml`) and then reviewed by the Project Manager using `templates/review/pm_review_spec.yaml`. Plugin template paths are used for analyst, project manager, and review prompts.
 
 ## Run Artifacts and Resuming
 
 By default, each run writes its records to `runs/<run_id>/`, typically including:
 
-- `report.<language>.md`: Final analysis report
+- `report/<ticker>_<preset>_<language>_<timestamp>.md` and `.html`: Final analysis report; the unreviewed draft is saved as `report/draft_<ticker>_<preset>_<language>.md`
 - `effective_config.yaml`: Effective configuration used for the run
 - `evidence_manifest.json` and `raw/`: Evidence manifest and raw data
-- `outputs/`: Structured outputs from each role
+- `outputs/`: Structured outputs from each role, including `report_review.json`, `data_feedback.json`, `orchestration_plan.json`, and the debate transcripts `research_debate.json` / `risk_debate.json`
 - `prompts/`: Prompts saved according to the configured persistence strategy
 - `run.log` and `integrity.chain`: Run log and evidence integrity record
 
-If a run is interrupted, resume it with its run ID:
+If a run is interrupted, resume it with its run ID. The ticker is read from the original run so a resume cannot silently switch symbols; `--ticker` and `--resume` cannot be combined:
 
 ```bash
-tradingagents run --ticker AAPL --resume <run_id>
+tradingagents run --resume <run_id>
 ```
+
+## Analyst Orchestration
+
+PM analyst orchestration is configured under `roles.project_manager.args.orchestration`:
+
+```yaml
+roles:
+  project_manager:
+    args:
+      orchestration:
+        analyst_mode: sequential   # sequential | parallel | auto
+        max_parallel: 4
+        respect_dependencies: true
+```
+
+Analyst dependencies are derived from each role's `consumes` / `produces`; they are not duplicated in the orchestration config. This is the producer/consumer contract applied to orchestration: roles declare what they produce and consume, and PM derives the execution DAG from those contracts.
+
+`max_parallel` is a role concurrency cap. Actual LLM requests are still rate-limited by `models.quick/deep.rpm`; setting `models.provider_args.<provider>.tpm` additionally applies a process-local TPM window based on estimated input tokens. Shared API keys, server-side TPM limits, or provider-side concurrency limits can still produce 429 responses, so keep these settings conservative and rely on the bounded retry wrapper. Output truncation remains an explicit failure; see `docs/long-report-contingency.zh-CN.md` for the long-report plan.
+
+Downstream roles can set `evidence_access` to inherit the upstream citation closure while reading only a bounded subset of cited evidence for verification. They must not discover new evidence, recompute upstream analysis, or broaden their analytical scope.
+
+```yaml
+roles:
+  risk_manager:
+    args:
+      evidence_access:
+        mode: upstream_transitive
+        max_reads: 10
+        lineage_depth: 1
+```
+
+To inspect the derived plan without running an analysis:
+
+```bash
+tradingagents plan --config config/default.yaml
+```
+
+The plan lists the topological order, initial ready set, dependency levels, and upstream dependencies. The run log and `outputs/orchestration_plan.json` use the same plan.
+
+### Diagnose-only validation
+
+When developing new analysis capabilities, you can keep deterministic validation running without letting it block downstream roles:
+
+```dotenv
+TRADINGAGENTS_VALIDATION_BLOCKING=0
+```
+
+- Rules still run and record issues; `status` is downgraded to `warning` and `data_ref_validation.downstream_allowed` stays usable
+- PM review `unresolved high-severity` and `impact=analysis` issues no longer block finalization; they are recorded under `validation.suppressed` in `report_review.json` and logged as warnings
+- A one-time notice is written to `run.log` when the mode takes effect
+- Remove the variable or set it to `1` before any formal evaluation
 
 ## CLI Reference
 
 ```text
-tradingagents run --ticker <symbol>
+tradingagents run (--ticker <symbol> | --resume <run_id>)
   [--config <YAML path>]
   [--plugin-dir <plugin directory> ...]
   [--lang <language code>]
   [--set KEY=VALUE ...]
-  [--resume <run_id>]
+
+tradingagents plan [--config <YAML path>] [--set KEY=VALUE ...] [--format table|json] [--output <path>]
+
+tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
 ## Project Structure

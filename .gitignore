@@ -235,3 +235,6 @@ runs/
 /plan.md
 /plan-agent-guidance-review.md
 .planning/
+
+# Local validation suggestion files (output of `tradingagents validation --suggest-corrections`)
+/suggestions*.json
