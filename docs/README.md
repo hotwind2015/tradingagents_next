@@ -55,6 +55,8 @@
 - run-local 证据索引、批量取证和读取覆盖检查
 - 分析师数据反馈聚合（`outputs/data_feedback.json`）与跨 run 汇总命令 `tradingagents feedback`
 - 只读 run 流程状态命令 `tradingagents status`（阶段、角色、审核、失败点和下一步）
+- 离线流程回归命令 `tradingagents selftest --suite flow`（Markdown/JSON 报告）
+- 项目级 Agent skills：`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`（见 [`../skills/README.md`](../skills/README.md)）
 - PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验

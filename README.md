@@ -271,6 +271,8 @@ tradingagents plan [--config <YAML path>] [--set KEY=VALUE ...] [--format table|
 
 tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 
+tradingagents selftest --suite flow [--format markdown|json] [--output <path>] [--workdir <path>]
+
 tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
@@ -280,6 +282,7 @@ tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-D
 config/          Default YAML configuration
 templates/       Built-in analyst and report templates
 i18n/            Domain-organized translations (zh-CN, en-US)
+skills/          Project-level skills for OpenCode agents
 tradingagents/   CLI, orchestration, configuration, roles, data, LLM, and reporting
 docs/            Plugin development guides
 examples/        Graded examples (01_minimal → 09_full_team) — docs + living tests

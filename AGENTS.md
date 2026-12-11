@@ -35,6 +35,8 @@
 - 上下文预算、工具结果截断与 provider 级 TPM 限流
 - Research Manager 多轮多空辩论（默认 2 轮，bull/bear 独立 + rebuttal + judge 综合）
 - Risk Manager 三方风险辩论（aggressive/conservative/neutral + judge，固定单轮）
+- 只读 run 流程状态 `tradingagents status` 与离线流程回归 `tradingagents selftest --suite flow`
+- 项目级 Agent skills（`skills/flow-verify`、`run-audit`、`validation-triage`）
 - 美股与 A 股配置分离、A 股 AKShare 预置配置
 
 已知延后项：

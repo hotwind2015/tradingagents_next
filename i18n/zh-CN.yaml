@@ -204,6 +204,16 @@ cli:
       saved: "状态已写入：{path}"
       run_missing: "未找到 run 目录：{run_id}"
       failed: "读取 run 状态失败：{error}"
+    selftest:
+      help: "运行离线流程回归并生成格式化报告"
+      suite_help: "测试套件（当前支持 flow）"
+      format_help: "报告格式"
+      output_help: "报告输出路径（默认 stdout）"
+      workdir_help: "测试工作目录（默认 runs/_selftest/...）"
+      unknown_suite: "未知测试套件：{suite}"
+      saved: "测试报告已写入：{path}"
+      failed: "流程回归失败：{failed} 个场景未通过（共 {total} 个）"
+      passed: "流程回归通过：{total} 个场景全部通过"
 run:
   started: "开始执行任务 {run_id}，目标标的：{ticker}"
   resume_ticker_resolved: "续跑使用原运行记录的标的：{ticker}（运行 {run_id}）"

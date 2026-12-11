@@ -271,6 +271,8 @@ tradingagents plan [--config <YAML路径>] [--set KEY=VALUE ...] [--format table
 
 tradingagents status --run-id <run_id> [--format text|json] [--output <路径>]
 
+tradingagents selftest --suite flow [--format markdown|json] [--output <路径>] [--workdir <路径>]
+
 tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
@@ -280,6 +282,7 @@ tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-D
 config/          默认 YAML 配置
 templates/       内置分析角色及报告模板
 i18n/            按领域分层的多语言文案（zh-CN、en-US）
+skills/          OpenCode Agent 使用的项目级 skills
 tradingagents/   CLI、编排、配置、角色、数据、LLM 和报告实现
 ```
 

@@ -204,6 +204,16 @@ cli:
       saved: "Status written to: {path}"
       run_missing: "Run directory not found: {run_id}"
       failed: "Failed to read run status: {error}"
+    selftest:
+      help: "Run offline flow regression and produce a formatted report"
+      suite_help: "Test suite (currently: flow)"
+      format_help: "Report format"
+      output_help: "Report output path (default: stdout)"
+      workdir_help: "Test work directory (default: runs/_selftest/...)"
+      unknown_suite: "Unknown test suite: {suite}"
+      saved: "Test report written to: {path}"
+      failed: "Flow regression failed: {failed} scenario(s) failed out of {total}"
+      passed: "Flow regression passed: all {total} scenario(s) passed"
 run:
   started: "Starting run {run_id} for ticker: {ticker}"
   resume_ticker_resolved: "Resuming with the original run ticker: {ticker} (run {run_id})"

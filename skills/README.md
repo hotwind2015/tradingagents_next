@@ -1,0 +1,34 @@
+# Project Skills
+
+供 OpenCode 等 Agent 环境使用的项目级 skills。Skill 只封装现有 CLI 和产物读取，
+不复制分析或校验业务逻辑。
+
+| Skill ID | 用途 |
+|---|---|
+| `flow-verify` | 运行离线流程回归矩阵并审阅 Markdown/JSON 报告 |
+| `run-audit` | 只读审计一次 run 的阶段、失败点、attempt 和下一步 |
+| `validation-triage` | 汇总校验失败、生成修正建议并预览 adjust |
+
+## 使用方式
+
+在支持 skills 的 Agent 环境中，直接提及 skill ID，例如：
+
+```text
+@flow-verify 检查这次流程改动
+@run-audit 看一下 20261211_024844_4b35e3
+@validation-triage 汇总这个 run 的 rejected data_refs
+```
+
+或在 `opencode.json` 中注册本项目目录：
+
+```json
+{
+  "skills": ["./skills"]
+}
+```
+
+## 约定
+
+- 先只读，再修改；apply 前必须得到用户确认
+- 不编造证据 ID、数值或修正值
+- 报告统一输出到 `runs/_selftest/` 或用户指定路径

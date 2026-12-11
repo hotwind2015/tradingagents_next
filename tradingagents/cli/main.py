@@ -12,6 +12,10 @@ from tradingagents.cli.commands.feedback import (
 )
 from tradingagents.cli.commands.plan import add_plan_subparser, run_plan_command
 from tradingagents.cli.commands.run import add_run_subparser, run_run_command
+from tradingagents.cli.commands.selftest import (
+    add_selftest_subparser,
+    run_selftest_command,
+)
 from tradingagents.cli.commands.status import (
     add_status_subparser,
     run_status_command,
@@ -66,6 +70,9 @@ def _build_parser(i18n: I18n) -> argparse.ArgumentParser:
     # 只读流程状态
     add_status_subparser(subparsers, i18n)
 
+    # 离线流程回归
+    add_selftest_subparser(subparsers, i18n)
+
     return parser
 
 
@@ -93,6 +100,8 @@ def main():
         sys.exit(run_validation_command(args, i18n))
     elif args.command == "status":
         sys.exit(run_status_command(args, i18n))
+    elif args.command == "selftest":
+        sys.exit(run_selftest_command(args, i18n))
 
 
 if __name__ == "__main__":

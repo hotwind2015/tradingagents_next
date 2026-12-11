@@ -206,33 +206,41 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 - 状态写入失败不能影响主流程
 - 状态文件只保存可重建的摘要，不作为唯一事实源
 
-## 11. 自动化回归与报告（后续）
+## 11. 自动化回归与报告（第一版已实现）
 
-场景矩阵：
+第一版命令：
+
+```bash
+tradingagents selftest --suite flow --format markdown|json --output <path>
+```
+
+当前覆盖场景：
 
 | 场景 | 关键断言 |
 |---|---|
-| fresh happy path | 全部阶段完成、报告存在 |
-| resume after role failure | 只重跑失败角色及下游 |
-| resume after review failure | review 重新执行，不重复 finalize |
-| resume after finalize failure | 复用 review，明确 `inspect_finalize_error` |
-| validation rejected + adjust | 下游缓存失效，重新校验通过 |
-| validation-only | 规则照常记录，finalize 通过并写 warning |
-| RM 1/2/3 轮 | 调用次数、round/phase、transcript 结构 |
-| sequential/auto/parallel | 拓扑顺序、依赖、失败传播一致 |
-| 多 Reporter | 草稿选择与审核范围明确 |
+| `status_created` | 无 manifest 时 phase=created |
+| `status_analysts_partial` | 部分角色输出时 next=run_analysts |
+| `status_reporter_ready` | 分析角色完成、无草稿时 next=run_reporter |
+| `status_review_ready` | 草稿完成、无 review 时 next=run_review |
+| `status_finalize_failed` | 有 review、attempt 失败时 next=inspect_finalize_error |
+| `status_completed` | 最终报告存在时 phase=completed |
+| `status_blocked` | downstream_allowed=false 时 next=adjust |
+| `adjust_invalidates_downstream` | adjust 后下游角色输出被删除 |
+| `validation_only_finalize` | validation-only 下 finalize 通过并记录 suppressed_errors |
+
+后续扩展场景：
+
+- resume after role/review/finalize failure 的真实缓存路径
+- RM 1/2/3 轮调用与 transcript
+- sequential/auto/parallel 的拓扑与失败传播
+- 多 Reporter 的草稿选择与审核范围
+- 报告格式与数据缺口披露
 
 报告格式：
 
-- JSON：`suite`、`scenario`、`status`、`phases`、`assertions`、`artifacts`、`duration`
-- Markdown：汇总表 + 失败详情 + 产物路径
-- 输出目录：`runs/<run_id>/reports/` 或独立 `reports/flow/`
-
-后续命令（建议）：
-
-```bash
-tradingagents selftest --suite flow --format markdown|json
-```
+- JSON：`suite`、`generated_at`、`duration_ms`、`workdir`、`summary`、`scenarios`（含 assertions/artifacts）
+- Markdown：汇总表 + 逐场景断言详情 + 产物路径
+- 默认工作目录：`runs/_selftest/flow_<timestamp>/`（已被 `runs/` 忽略）
 
 ## 12. 推进顺序
 
