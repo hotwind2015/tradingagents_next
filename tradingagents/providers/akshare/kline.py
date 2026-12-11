@@ -122,6 +122,24 @@ def _as_float(value: Any) -> float | None:
     return None if pd.isna(number) else number
 
 
+def _is_missing(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _format_yyyymmdd(value: Any) -> str:
+    text = str(value or "").strip()
+    if len(text) == 8 and text.isdigit():
+        return f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    return text
+
+
 class AKShareKlineProvider:
     """AKShare K-line and Snapshot Provider.
 
@@ -145,6 +163,8 @@ class AKShareKlineProvider:
         self.default_adjust = kwargs.get("adjust", "qfq")
         self.sources = kwargs.get("sources", KLINE_SOURCES)
         self.snapshot_sources = kwargs.get("snapshot_sources", SNAPSHOT_SOURCES)
+        self.enrich_valuation = kwargs.get("enrich_valuation", True)
+        self.enrich_company_info = kwargs.get("enrich_company_info", True)
 
     def fetch(self, req: DataRequest) -> list[RawEvidence]:
         i18n = get_i18n()
@@ -417,6 +437,14 @@ class AKShareKlineProvider:
                 if df is not None and not df.empty:
                     snapshot_data = self._extract_snapshot_data(df, symbol)
                     if snapshot_data:
+                        if self.enrich_valuation:
+                            snapshot_data = self._enrich_snapshot_valuation(
+                                snapshot_data, symbol
+                            )
+                        if self.enrich_company_info:
+                            snapshot_data = self._enrich_snapshot_company_info(
+                                snapshot_data, symbol
+                            )
                         summary = f"Verified snapshot for {symbol} as of {as_of_date}"
                         return [RawEvidence(
                             evidence_type="market_verified_snapshot",
@@ -448,6 +476,73 @@ class AKShareKlineProvider:
             full_code = f"{market}{symbol.split('.')[0]}"
             return df[df["代码"] == full_code] if not df.empty else None
         return None
+
+    def _enrich_snapshot_valuation(
+        self,
+        snapshot_data: dict,
+        symbol: str,
+    ) -> dict:
+        """Merge valuation fields from the EM snapshot when Sina lacks them."""
+        required = ("pe_ttm", "pb", "total_market_cap")
+        if all(not _is_missing(snapshot_data.get(key)) for key in required):
+            return snapshot_data
+        try:
+            em_df = self._fetch_snapshot_from_source("em", symbol)
+            if em_df is None or em_df.empty:
+                return snapshot_data
+            em_data = self._extract_snapshot_data(em_df, symbol)
+        except Exception as exc:  # noqa: BLE001 - snapshot enrichment is best effort
+            logger.debug("Failed to enrich snapshot valuation for %s: %s", symbol, exc)
+            return snapshot_data
+        for key in (
+            "name",
+            "pe_ttm",
+            "pb",
+            "total_market_cap",
+            "circulating_market_cap",
+            "turnover_rate",
+            "volume_ratio",
+        ):
+            if _is_missing(snapshot_data.get(key)) and not _is_missing(em_data.get(key)):
+                snapshot_data[key] = em_data[key]
+        return snapshot_data
+
+    def _enrich_snapshot_company_info(
+        self,
+        snapshot_data: dict,
+        symbol: str,
+    ) -> dict:
+        """Add company identity fields (industry, shares, listing date) to snapshot."""
+        if not _is_missing(snapshot_data.get("industry")) and not _is_missing(
+            snapshot_data.get("total_shares")
+        ):
+            return snapshot_data
+        try:
+            import akshare as ak
+
+            code = symbol.split(".")[0]
+            df = ak.stock_individual_info_em(symbol=code)
+            if df is None or df.empty:
+                return snapshot_data
+            info = dict(zip(df["item"].astype(str), df["value"]))
+        except Exception as exc:  # noqa: BLE001 - company info is best effort
+            logger.debug("Failed to enrich company info for %s: %s", symbol, exc)
+            return snapshot_data
+        mapping = {
+            "行业": "industry",
+            "总股本": "total_shares",
+            "流通股": "circulating_shares",
+            "上市时间": "listing_date",
+            "股票简称": "name",
+        }
+        for source_key, target_key in mapping.items():
+            current = snapshot_data.get(target_key)
+            value = info.get(source_key)
+            if _is_missing(current) and not _is_missing(value):
+                if target_key == "listing_date":
+                    value = _format_yyyymmdd(value)
+                snapshot_data[target_key] = value
+        return snapshot_data
 
     def _extract_snapshot_data(self, df: pd.DataFrame, symbol: str) -> dict:
         """Extract snapshot data from DataFrame."""

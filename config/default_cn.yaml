@@ -199,6 +199,9 @@ data:
       # Prefer Sina/Tencent; Eastmoney is heavily rate-limited.
       sources: ["sina", "tx", "em"]
       snapshot_sources: ["sina", "em"]
+      # Merge PE/PB/market cap and company identity from Eastmoney when present.
+      enrich_valuation: true
+      enrich_company_info: true
     akshare_indicators:
       # Long enough to compute 200-day moving averages.
       look_back_days: 365
