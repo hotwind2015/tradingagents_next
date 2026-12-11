@@ -10,8 +10,9 @@
 
 1. 阅读本文件
 2. 阅读 [`docs/README.md`](docs/README.md)（文档索引和当前阶段）
-3. 阅读 [`docs/analysis-roadmap.zh-CN.md`](docs/analysis-roadmap.zh-CN.md)（分析能力演进路线图）
-4. 涉及插件、provider、role 开发时，再阅读 [`docs/plugin-development.zh-CN.md`](docs/plugin-development.zh-CN.md)
+3. 阅读 [`docs/flow-architecture.zh-CN.md`](docs/flow-architecture.zh-CN.md)（端到端流程、状态、缓存、resume 和失败边界）
+4. 阅读 [`docs/analysis-roadmap.zh-CN.md`](docs/analysis-roadmap.zh-CN.md)（分析能力演进路线图）
+5. 涉及插件、provider、role 开发时，再阅读 [`docs/plugin-development.zh-CN.md`](docs/plugin-development.zh-CN.md)
 
 当前阶段：**分析能力演进 · 阶段二收尾（分析主流程定型，进入流程平台化专项）**
 

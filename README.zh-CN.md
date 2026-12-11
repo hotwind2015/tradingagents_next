@@ -269,6 +269,8 @@ tradingagents run --ticker <标的代码>
 
 tradingagents plan [--config <YAML路径>] [--set KEY=VALUE ...] [--format table|json] [--output <路径>]
 
+tradingagents status --run-id <run_id> [--format text|json] [--output <路径>]
+
 tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 

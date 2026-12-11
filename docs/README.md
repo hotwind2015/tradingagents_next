@@ -19,11 +19,12 @@
 
 1. [`AGENTS.md`](../AGENTS.md)：开发规范、提交要求、PM/角色/证据/LLM 边界
 2. 本页：文档索引和当前阶段
-3. [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md)：分析能力演进路线图
-4. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
-5. [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验失败后的定位、修正与恢复指南
-6. [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md)：长报告输出限制的后续预案
-7. [`../README.zh-CN.md`](../README.zh-CN.md)：安装、运行、配置和产物说明
+3. [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md)：端到端流程、状态、缓存、resume、校验门禁和失败重试
+4. [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md)：分析能力演进路线图
+5. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
+6. [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验失败后的定位、修正与恢复指南
+7. [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md)：长报告输出限制的后续预案
+8. [`../README.zh-CN.md`](../README.zh-CN.md)：安装、运行、配置和产物说明
 
 英文文档：
 
@@ -34,6 +35,7 @@
 
 | 文档 | 用途 | 何时阅读 |
 |---|---|---|
+| [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md) | 端到端流程、run 状态、缓存、resume、校验门禁和失败重试 | 修改 run/resume/PM workflow 或设计自动化测试前 |
 | [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
 | [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md) | provider / role / LLM 插件开发，YAML 提示词和 review 模板 | 新增或修改插件时 |
 | [`plugin-development.md`](plugin-development.md) | 插件开发英文版 | 英文读者或对外文档维护时 |
@@ -52,6 +54,7 @@
 - A 股 AKShare 预置配置
 - run-local 证据索引、批量取证和读取覆盖检查
 - 分析师数据反馈聚合（`outputs/data_feedback.json`）与跨 run 汇总命令 `tradingagents feedback`
+- 只读 run 流程状态命令 `tradingagents status`（阶段、角色、审核、失败点和下一步）
 - PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验

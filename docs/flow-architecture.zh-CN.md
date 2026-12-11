@@ -1,0 +1,244 @@
+# 运行流程与状态模型（Flow Architecture）
+
+> 状态：草案，随流程平台化专项逐步落地  
+> 更新日期：2026-12-11  
+> 适用范围：run/resume、PM workflow、RoleRunner、报告审核与定稿、自动化验证和 skills
+
+## 1. 目标
+
+本文固定 tradingagents 一次 run 的端到端阶段、产物、缓存、resume、校验门禁和失败/重试边界，作为后续代码重构、自动化回归和 skills 的共同依据。
+
+原则：
+
+- 流程阶段只由**持久化产物和显式状态**推导，不依赖会话上下文
+- 只读状态查询不得触发角色、provider 或文件修改
+- 失败必须能定位到阶段，并给出可执行的下一步
+- 同一份流程定义同时服务 CLI、skills 和自动化测试
+
+## 2. 端到端流程
+
+```text
+run 命令
+  -> 加载并合并配置
+  -> 解析 ticker（resume 时从 manifest 读取）
+  -> 加载插件 / 模板 / LLM
+  -> 准备证据（缺失的 provider 类型才采集）
+  -> PM workflow
+       analysts (sequential / auto / parallel)
+       -> research_manager / price_structure / risk_manager 等分析角色
+       -> reporters(draft)
+       -> pm_review
+       -> finalize
+  -> 持久化 citations
+  -> 校验 evidence integrity
+  -> 输出最终报告
+```
+
+PM workflow 是唯一团队编排入口；Orchestrator 只负责运行环境、证据和上下文准备。
+
+## 3. 职责边界
+
+| 组件 | 职责 | 不负责 |
+|---|---|---|
+| `Orchestrator` | 配置、插件、LLM、证据采集、PM 上下文、最终 citations | 不编排分析师或 Reporter |
+| `ProjectManager` | 分析师编排、Reporter 调度、PM 审核、finalize | 不直接调用 provider 或 PluginManager |
+| `RoleRunner` | 角色实例化、缓存、提示词、上下文注入、输出落盘、角色级校验 | 不决定团队拓扑 |
+| `StateManager` | `outputs/<role>.json` 读写 | 不做配置差异判断 |
+| `EvidenceStore` / `DataRouter` | 证据 manifest、raw 落盘、canonical 校验 | 不参与分析结论 |
+| `report/validation.py` | 章节、引用、禁用词、披露项、字面替换的确定性校验 | 不生成报告内容 |
+
+## 4. 产物与状态
+
+```text
+runs/<run_id>/
+  effective_config.yaml
+  evidence_manifest.json
+  raw/ev-XXXX.json
+  prompts/
+  outputs/
+    <role>.json
+    orchestration_plan.json
+    data_feedback.json
+    research_debate.json
+    risk_debate.json
+    report_generator.json
+    project_manager.json       # 当前保存 PM review 输出
+    report_review.json         # 最新审核摘要（兼容入口）
+  report/
+    draft_<ticker>_<preset>_<lang>.md
+    attempts/<NNN>/
+      draft.md
+      review.json
+      final.md (通过时)
+    review_history.json
+    最终报告 .md / .html
+  run.log
+  integrity.chain
+```
+
+关键约定：
+
+- 角色输出是 resume 的主要缓存；`--resume` 不会主动让它失效
+- `adjust` 会追加 `manual_adjustments`，并按 `orchestration_plan.json` 删除下游角色输出
+- `report/attempts/` 是不可变审核历史；`outputs/report_review.json` 只是最新摘要指针
+- 当前 `outputs/project_manager.json` 保存的是 PM review 输出，不是 finalize 后的最终输出；最终报告元数据在 `report_review.json` / `review_history.json`
+
+## 5. 只读状态模型
+
+新增只读命令：
+
+```bash
+tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
+```
+
+推导字段：
+
+| 字段 | 含义 |
+|---|---|
+| `phase` | `created` / `analysts` / `reporter` / `review` / `finalize` / `completed` |
+| `status` | `pending` / `in_progress` / `failed` / `completed` |
+| `next_action` | `fetch_evidence` / `run_analysts` / `adjust` / `run_reporter` / `run_review` / `finalize` / `inspect_finalize_error` / `complete` |
+| `roles` | 每个预期角色是否存在、校验状态、`downstream_allowed` |
+| `reporter` | 草稿是否就绪、字符数 |
+| `review` | PM review 是否存在、verdict、issue 数 |
+| `final` | 最终报告是否存在、路径、sha256 |
+| `attempts` | 审核 attempt 数、最新状态、review_id |
+| `last_error` | 最新审核/定稿错误摘要 |
+
+该命令仅读取文件，不运行 LLM、provider 或校验规则。
+
+## 6. 缓存与 resume 决策
+
+当前代码按产物存在性隐式决定 resume 行为。目标决策表：
+
+| 最后状态 | 判定 | resume 行为 |
+|---|---|---|
+| 无 run 目录 | 目录不存在 | 报错 |
+| 证据未齐 | manifest 或 provider 类型缺失 | 只补采缺失类型 |
+| 角色输出缺失 | `outputs/<role>.json` 缺失 | 重跑该角色 |
+| 上游被拒绝且阻断开启 | `downstream_allowed=false` | 停止下游，提示 `adjust` |
+| Reporter 草稿缺失 | `report_generator.json` 无 draft | 重跑 Reporter |
+| PM review 缺失/无效 | 无 verdict 或 schema 过旧 | 重跑 PM review |
+| review 有效、finalize 未成功 | 无最终报告且最新 attempt 失败 | 重新 finalize；若错误不可应用，提示检查/重新审核 |
+| 最终报告已存在 | `review_history.final` + 文件存在 | 已完成为默认；重新定稿需显式操作 |
+
+已知风险：
+
+- resume 不检测配置变化，可能复用旧配置下的角色输出
+- 最终报告已存在时再次 resume 仍可能创建新的 attempt
+- finalize 应用错误没有回流到 PM review，容易重复相同失败
+
+## 7. 校验门禁
+
+| 阶段 | 执行者 | 结果字段 | 默认行为 |
+|---|---|---|---|
+| 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游 |
+| PM 审核 | `ProjectManager.review_report` | `issues` / `impact` | high / analysis 阻断定稿 |
+| 最终定稿 | `ProjectManager.finalize_report` | 章节、引用、禁用词、披露项、字面替换 | 失败则抛 `ReportValidationError` |
+| 仅报告模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=0` | `validation.suppressed` / `suppressed_errors` | 记录 warning，允许继续 |
+
+边界：
+
+- 基础分析师之间不互相阻断
+- 下游阻塞应只检查**实际上游依赖**，不检查无关角色
+- validation-only 是本地调试开关，不写入默认配置
+
+## 8. 失败与重试
+
+| 阶段 | 失败表现 | 当前行为 | 目标行为 |
+|---|---|---|---|
+| 证据采集 | `DataFetchError` | 中止 run；resume 补采 | 保持 |
+| 角色执行 | JSON/格式错误 | 一次有界修复；仍失败则中止 | 保持，错误写入角色状态 |
+| 角色校验 | rejected / blocking | 阻断下游；`adjust` 后 resume | 保持 |
+| PM review | 格式/审核失败 | 记录 attempt，中止；resume 重跑 review | 明确区分“review 失败”和“finalize 失败” |
+| finalize | 补丁/替换/引用错误 | 记录 attempt，中止；resume 复用 review 重新 finalize | 对不可应用错误给出明确下一步；避免相同 attempt 重复 |
+| 报告已存在 | 再次 resume | 可能重复 finalize | 默认直接返回，重新定稿需显式 flag |
+
+重试上限：
+
+- 角色格式修复：最多 1 次
+- PM review 格式修复：最多 1 次
+- 不对 finalize 做无限自动重试；重复相同输入/错误应停止并提示
+
+## 9. 当前流程缺口
+
+1. 无显式 run 状态，resume 语义依赖产物存在性
+2. 成功 run 再次 resume 可能重复创建审核 attempt
+3. finalize 应用失败无法反馈给 PM review，容易重复相同失败
+4. 下游阻断检查覆盖了所有已有角色输出，而不是仅实际上游依赖
+5. resume 不复用配置 hash，配置变化不会使缓存失效
+6. `outputs/project_manager.json` 保存 review 而非 finalize 输出，命名与直觉不一致
+7. 多 Reporter 场景下只审核第一份草稿
+8. sequential / auto / parallel 有三套执行路径，和 `plan` 的推导逻辑可能漂移
+9. 校验门禁分散在 RoleRunner、PM review、finalize，缺少统一策略对象
+10. 失败定位依赖日志，缺少结构化 `last_error` / `phase`（已由只读状态模型部分补齐）
+
+## 10. 目标状态模型（待实现）
+
+建议引入显式 `run_status.json`（或 `outputs/run_status.json`）：
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "...",
+  "ticker": "600036",
+  "phase": "finalize",
+  "status": "failed",
+  "attempt": 3,
+  "last_error": "literal replacement ...",
+  "config_sha256": "...",
+  "updated_at": "2026-12-11T12:00:00"
+}
+```
+
+阶段更新点：
+
+- `evidence_ready`：证据采集完成
+- `analysts_done`：所有预期分析角色输出完成
+- `reporter_ready`：Reporter 草稿完成
+- `review_ready`：PM review 通过/可定稿
+- `finalized`：最终报告落盘
+- `failed`：记录 `failed_phase` 和可执行下一步
+
+实现原则：
+
+- 先只读推导，再逐步写入显式状态，避免一次性改动 resume 行为
+- 状态写入失败不能影响主流程
+- 状态文件只保存可重建的摘要，不作为唯一事实源
+
+## 11. 自动化回归与报告（后续）
+
+场景矩阵：
+
+| 场景 | 关键断言 |
+|---|---|
+| fresh happy path | 全部阶段完成、报告存在 |
+| resume after role failure | 只重跑失败角色及下游 |
+| resume after review failure | review 重新执行，不重复 finalize |
+| resume after finalize failure | 复用 review，明确 `inspect_finalize_error` |
+| validation rejected + adjust | 下游缓存失效，重新校验通过 |
+| validation-only | 规则照常记录，finalize 通过并写 warning |
+| RM 1/2/3 轮 | 调用次数、round/phase、transcript 结构 |
+| sequential/auto/parallel | 拓扑顺序、依赖、失败传播一致 |
+| 多 Reporter | 草稿选择与审核范围明确 |
+
+报告格式：
+
+- JSON：`suite`、`scenario`、`status`、`phases`、`assertions`、`artifacts`、`duration`
+- Markdown：汇总表 + 失败详情 + 产物路径
+- 输出目录：`runs/<run_id>/reports/` 或独立 `reports/flow/`
+
+后续命令（建议）：
+
+```bash
+tradingagents selftest --suite flow --format markdown|json
+```
+
+## 12. 推进顺序
+
+1. 落只读状态模型与 CLI（本阶段已开始）
+2. 用状态模型固定 resume 决策表，不改变现有业务行为
+3. 建立离线流程回归矩阵与格式化报告
+4. 修复高影响流程缺口：下游阻断范围、成功 run 重复 finalize、finalize 失败回流
+5. 封装 `flow-verify` / `run-audit` 等 skills
+6. 用 ralphflow 自定义工作流驱动后续实现和独立验证

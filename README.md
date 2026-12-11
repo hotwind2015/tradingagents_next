@@ -269,6 +269,8 @@ tradingagents run (--ticker <symbol> | --resume <run_id>)
 
 tradingagents plan [--config <YAML path>] [--set KEY=VALUE ...] [--format table|json] [--output <path>]
 
+tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
+
 tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
 ```
 
