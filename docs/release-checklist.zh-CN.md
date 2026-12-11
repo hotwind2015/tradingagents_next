@@ -9,6 +9,7 @@
 - [ ] 工作区干净，无未提交的临时文件
 - [ ] `.env` 不含 `TRADINGAGENTS_VALIDATION_BLOCKING=0`
 - [ ] 无真实 API Key、cookie、私有数据进入仓库
+- [ ] `git ls-files` 中无本地工作稿：`git ls-files | Select-String -Pattern '(^|/)plan[^/]*\.md$|^\.planning/'` 输出为空
 
 ## 2. 质量验证
 
@@ -55,4 +56,4 @@
 - `selftest --suite flow`：9/9 通过
 - examples 01-04 已提供；01/03 smoke 通过，02/04 离线 run 通过
 - 尚未完成：正式版本号、默认阻断真实 run 矩阵、双语 v1.0 release notes、tag
-- 本地 `.env` 仍保留 `TRADINGAGENTS_VALIDATION_BLOCKING=0`，发版前必须移除
+- 本地 `.env` 已为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认拦截开启），发版前复核未被改成 `0`
