@@ -2,8 +2,8 @@
 
 > 状态：草案  
 > 更新日期：2026-12-11  
-> 当前阶段：阶段二收尾（RM 多轮辩论已实现，校验纠偏待启动）  
-> 适用范围：PM 编排、辩论式分析方法、专业分析师扩展
+> 当前阶段：阶段二收尾（分析主流程已定型；流程平台化专项与 AKShare 数据补充待推进）  
+> 适用范围：PM 编排、辩论式分析方法、流程验证工具、专业分析师扩展
 
 ## 0. 新会话入口
 
@@ -317,6 +317,13 @@ team:
 - 报告关键类型必须遵守 canonical payload 合同；新增 provider 直接输出 canonical 结构，不通过配置 alias 注册表做兼容
 - provider 结构差异统一在 `tradingagents/providers/canonical.py` 收口，`DataRouter` 落盘前校验并记录 schema 问题
 
+**下一项数据专项（AKShare 补充）**：
+
+- 东方财富接口限流、退避、缓存和备用源策略
+- A 股新闻、政策、行业/竞争格局、社交情绪的 evidence type 与 provider 覆盖
+- 用 `tradingagents feedback` 的 `missing_capability` / `insufficient_fields` 高频项排优先级
+- 新增或调整 provider 时同步 canonical payload 合同与离线 schema 测试
+
 ### 6.2 测试与验证
 
 - PM 编排需要覆盖：顺序、并行、依赖、失败、resume
@@ -331,6 +338,22 @@ team:
 - 报告中保留数据缺口和证据覆盖说明
 - 数据改进建议统一写入 `outputs/data_feedback.json`，区分 `unread_existing`、`insufficient_fields` 和 `missing_capability`，报告只展示后两类中的高/中优先级项
 
+### 6.4 流程状态与自动化验证
+
+- 新增 `docs/flow-architecture.zh-CN.md`，固定端到端阶段、产物、缓存、resume、校验门禁和失败/重试边界
+- 为 run 增加可读的流程阶段/状态，避免只靠文件是否存在推断 resume 行为
+- 建立离线流程回归：fixture + fake LLM + 场景矩阵（fresh、resume、adjust、validation-only、RM 多轮、PM 审核/finalize）
+- 统一输出 Markdown + JSON 格式化报告，便于反复多轮验证和定位修正点
+- 本专项暂不继续扩大 validation 规则细节；规则完善后续按专项推进
+
+### 6.5 Agent skills 与开发验证工具
+
+- 项目级 skills 放在 `.opencode/skills/<id>/SKILL.md`，配套 `scripts/` 和 `references/`
+- 优先封装稳定 CLI/脚本，不复制业务逻辑
+- 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`provider-check`（canonical/schema 检查）
+- skills 输出统一为 Markdown + JSON，便于人和 agent 直接使用
+- ralphflow 仅用于 OpenCode 开发期的执行/独立验证编排，不进入 tradingagents 运行时；用项目级自定义工作流驱动“流程文档 → 实现 → 测试 → 报告”
+
 ## 7. 非目标
 
 本阶段暂不做：
@@ -342,10 +365,12 @@ team:
 
 ## 8. 建议推进顺序
 
-1. **校验逻辑纠偏**：修复 data_refs / PM 审核误判，避免真实错误被仅报告模式放过，修复后再恢复默认阻断
-2. **Research Manager 多轮验证**：用真实 run 验证 2/3 轮的引用、成本和 transcript，必要时调整 `history_mode`
-3. **估值/行业/政策分析师**：先角色和提示词，再补 provider
+1. **校验逻辑纠偏收尾**：保留已修复的 data_refs / finalize 行为，后续只按专项补期间标签、关键指标 partial 策略和 PM replacement 重试，不继续扩大范围
+2. **流程平台化专项**：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
+3. **AKShare 数据补充**：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环
+4. **分析精雕**：提示词、辩论质量、报告结构与数据缺口披露
+5. **估值/行业/政策分析师**：先角色和提示词，再补 provider
 
-Risk Manager 三方辩论已作为 `debate.py` 的第二个使用方完成验证；后续新增辩论式角色继续复用该模块。
+Risk Manager 三方辩论已作为 `debate.py` 的第二个使用方完成验证；Research Manager 多轮辩论已实现默认 2 轮。后续新增辩论式角色继续复用该模块。
 
-PM 编排和 `debate.py` 是后续扩展的基础：先把执行模型、依赖、缓存、引用和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。
+PM 编排和 `debate.py` 是后续扩展的基础：先把执行模型、依赖、缓存、引用和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。当前分析主流程已基本定型，重点转向流程可观测性、自动化验证和工具化。

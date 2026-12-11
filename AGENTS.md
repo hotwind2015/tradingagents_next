@@ -13,15 +13,15 @@
 3. 阅读 [`docs/analysis-roadmap.zh-CN.md`](docs/analysis-roadmap.zh-CN.md)（分析能力演进路线图）
 4. 涉及插件、provider、role 开发时，再阅读 [`docs/plugin-development.zh-CN.md`](docs/plugin-development.zh-CN.md)
 
-当前阶段：**分析能力演进 · 阶段二（辩论方法复用与校验纠偏）**
+当前阶段：**分析能力演进 · 阶段二收尾（分析主流程定型，进入流程平台化专项）**
 
 推进顺序：
 
-1. Research Manager 多空多轮 rebuttal（默认 2 轮，支持 1–3 轮配置）
-2. 校验逻辑纠偏（data_refs / PM 审核误判，避免真实错误被仅报告模式放过）
-3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
+1. 流程平台化专项：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
+2. AKShare 数据补充：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖
+3. 分析精雕与专业分析师扩展（估值、行业/竞争格局、政策/监管等）
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。下一步补期间标签与关键指标 partial 策略，再评估恢复默认阻断。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题，后续只按专项补期间标签、关键指标 partial 策略和 PM replacement 重试，暂不继续扩大 validation 范围。当前转入 flow/skill 专项，专项完成后再安排 AKShare 数据补充。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
 
 当前已稳定：
 

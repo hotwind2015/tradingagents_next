@@ -5,15 +5,15 @@
 
 ## 当前阶段
 
-**阶段二收尾：RM 多轮辩论与校验纠偏**
+**阶段二收尾：分析主流程定型，进入流程平台化专项**
 
 推进顺序：
 
-1. Research Manager 多空多轮 rebuttal（默认 2 轮，1–3 轮可配置）
-2. 校验逻辑纠偏（data_refs / PM 审核误判，修复后再恢复默认阻断）
-3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
+1. 流程平台化专项：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
+2. AKShare 数据补充：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环
+3. 分析精雕与专业分析师扩展
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。下一步补期间标签与关键指标 partial 策略，再评估恢复默认阻断。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题，后续只按专项补期间标签、关键指标 partial 策略和 PM replacement 重试，暂不继续扩大 validation 范围。当前转入 flow/skill 专项，专项完成后再安排 AKShare 数据补充。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
 
 ## 推荐阅读顺序
 
