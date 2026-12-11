@@ -36,6 +36,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 4. [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md)：分析能力演进路线图
 5. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
 6. [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验失败后的定位、修正与恢复指南
+7. [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md)：v1.0 发版前质量、文档、示例和发布检查
 
 英文文档：
 
@@ -51,11 +52,13 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 | [`configuration.zh-CN.md`](configuration.zh-CN.md) | 模型、数据源、语言、编排、辩论、校验等常用配置 | 调整运行配置时 |
 | [`user-faq.zh-CN.md`](user-faq.zh-CN.md) | 常见场景 Q/A | 遇到运行、数据、校验或报告问题时 |
 | [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage 时 |
+| [`../examples/README.md`](../examples/README.md) | 可运行的 provider/role/validation rule/完整团队示例 | 学习插件开发或验证示例时 |
 | [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md) | 端到端流程、run 状态、缓存、resume、校验门禁和失败重试 | 修改 run/resume/PM workflow 或设计自动化测试前 |
 | [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
 | [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md) | provider / role / LLM 插件开发，YAML 提示词和 review 模板 | 新增或修改插件时 |
 | [`plugin-development.md`](plugin-development.md) | 插件开发英文版 | 英文读者或对外文档维护时 |
 | [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) | 校验失败时的定位、raw 证据排查、adjust/resume 流程 | 出现 validation rejected 或需要理解 suggestions.json 时 |
+| [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md) | v1.0 发版前质量、文档、示例和发布检查 | 准备正式发版时 |
 | [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md) | 长报告输出截断的当前策略和后续章节生成预案 | 报告变长或出现 finish_reason=length 时 |
 | [`../README.zh-CN.md`](../README.zh-CN.md) | 项目安装、运行、配置、产物 | 首次运行或配置变更时 |
 | [`../AGENTS.md`](../AGENTS.md) | Agent 开发规范和架构边界 | 所有代码修改前 |

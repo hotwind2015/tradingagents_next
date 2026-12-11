@@ -191,14 +191,24 @@ roles:
 
 ## 10. 环境变量
 
-常用：
+推荐从项目根目录的 `.env.example` 复制：
 
-```dotenv
-TRADINGAGENTS_LLM_API_KEY=...
-TRADINGAGENTS_LLM_MODEL=...
-TRADINGAGENTS_LLM_BASE_URL=...
-TRADINGAGENTS_FRED_API_KEY=...
-TRADINGAGENTS_VALIDATION_BLOCKING=0   # 仅调试
+```bash
+cp .env.example .env       # macOS/Linux
+Copy-Item .env.example .env # Windows PowerShell
 ```
 
-其他 provider 使用标准变量或配置中的 `api_key_env`。不要把真实密钥提交到版本库。
+常用变量：
+
+```dotenv
+TRADINGAGENTS_LLM_API_KEY=
+TRADINGAGENTS_LLM_MODEL=
+TRADINGAGENTS_LLM_BASE_URL=
+TRADINGAGENTS_FRED_API_KEY=
+TRADINGAGENTS_ALPHAVANTAGE_API_KEY=
+TRADINGAGENTS_LANG=zh-CN
+TRADINGAGENTS_LOG_LEVEL=INFO
+# TRADINGAGENTS_VALIDATION_BLOCKING=0   # 仅调试
+```
+
+其他 provider 使用标准变量或配置中的 `api_key_env`。`.env.example` 只保留空值；不要把真实密钥提交到版本库。

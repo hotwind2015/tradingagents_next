@@ -393,6 +393,7 @@ v1.0 定位为**核心分析稳定版**，冻结新分析能力，集中稳定�
 - skills 文档独立成 `docs/skills.zh-CN.md`
 - examples 不强制使用产品内部的 LangChain/LangGraph 角色实现；采用 `RoleBase` + `.j2` + `llm_client.invoke()` 的简单路径
 - examples 由浅入深：最小 provider、自定义 role、validation rule、简单完整团队（从 legacy 复制/清理，mock 数据）
+- 当前 examples 01-04 已提供，使用 `RoleBase` + `.j2` + plain LLM message；`legacy_plugin_architecture` 保留为历史参考
 - 产品完整代码作为最深化参考，不再复制一套 LangChain 全链路示例
 - 完整 `tests/` 暂不纳入 Git；正式回归入口为 `tradingagents selftest --suite flow` 和 examples smoke
 - 若后续启用 Git 跟踪 tests，先清理为 unit/integration/smoke 分层，并移除本地临时资产

@@ -17,21 +17,32 @@
 
 | 目录 | 展示内容 | 状态 |
 |---|---|---|
-| `01_minimal_provider/` | 最小 DataProvider，静态/mock 数据 | 待补充 |
-| `02_custom_role/` | 自定义 role + `.j2` 模板 + plain LLM message | 待补充 |
-| `03_validation_rule/` | YAML/Python 确定性校验规则 | 待补充 |
-| `04_full_team_simple/` | 简单完整团队：多角色 + mock provider/LLM（从 legacy 复制/清理） | 待补充 |
-| `legacy_plugin_architecture/` | 迁移前代码基线，用于架构对照 | 现有 |
+| `01_minimal_provider/` | 最小 DataProvider，静态/mock 数据 | 可用 |
+| `02_custom_role/` | 自定义 role + `.j2` 模板 + plain LLM message | 可用 |
+| `03_validation_rule/` | YAML/Python 确定性校验规则 | 可用 |
+| `04_full_team_simple/` | 简单完整团队：3 个分析角色 + PM + mock provider/LLM | 可用 |
+| `legacy_plugin_architecture/` | 迁移前代码基线，用于架构对照 | 历史参考 |
+
+## 快速验证
+
+```bash
+python examples/01_minimal_provider/smoke.py
+python examples/03_validation_rule/smoke.py
+
+tradingagents run --ticker DEMO \
+  --config examples/02_custom_role/config.yaml \
+  --plugin-dir examples/02_custom_role
+
+tradingagents run --ticker DEMO \
+  --config examples/04_full_team_simple/config.yaml \
+  --plugin-dir examples/04_full_team_simple
+```
 
 ## 当前可用
 
-`legacy_plugin_architecture/` 可以用于：
+`01` 和 `03` 是纯离线 smoke；`02` 和 `04` 使用 mock provider/LLM 跑完整平台流程，不需要 API Key。`02`/`04` 的 simple PM 只做基础调度和报告汇总，不包含产品内置的 Reporter、PM 审核和 finalize。
 
-- 查看简单角色、模板、provider 和配置的组织方式
-- 用 `plan` 检查配置与插件发现
-- 对比迁移后的产品实现
-
-离线完整运行所需的 mock provider/LLM 配置正在补充，完成后会迁入 `04_full_team_simple/`。
+`legacy_plugin_architecture/` 保留为旧代码基线，用于查看简单角色、模板、provider 和配置的组织方式，以及和当前产品实现对比。
 
 ## 运行约定
 

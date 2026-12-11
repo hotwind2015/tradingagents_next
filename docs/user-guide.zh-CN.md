@@ -56,21 +56,38 @@ tradingagents run --ticker 300432 --config ./config/default_cn.yaml
 
 A 股配置使用 AKShare，不需要 FRED。A 股社交情绪数据当前缺失，报告会明确披露。
 
-### API Key
+### 配置 API Key（推荐使用 `.env`）
 
-在项目根目录创建 `.env`：
+项目根目录提供了 `.env.example`。复制一份并填写：
+
+```bash
+# macOS / Linux
+cp .env.example .env
+
+# Windows PowerShell
+Copy-Item .env.example .env
+```
+
+然后编辑 `.env`，至少填写：
 
 ```dotenv
+# OpenAI 或兼容 OpenAI 协议的模型服务
 TRADINGAGENTS_LLM_API_KEY=your-api-key
 TRADINGAGENTS_LLM_MODEL=gpt-4o-mini
-# 可选：兼容 OpenAI 的自定义端点
+
+# 可选：使用兼容 OpenAI 的自定义端点
 # TRADINGAGENTS_LLM_BASE_URL=https://your-provider.example/v1
 
 # 仅美股默认配置需要 FRED
 TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 ```
 
-不要把包含真实密钥的 `.env` 提交到版本库。
+说明：
+
+- 默认配置通过 `TRADINGAGENTS_LLM_API_KEY` / `TRADINGAGENTS_LLM_MODEL` 读取模型配置
+- 如果使用 Anthropic、Google 或自定义 provider，可以在配置中通过 `api_key_env` 指定对应的环境变量
+- `.env.example` 只保留空值；不要把包含真实密钥的 `.env` 提交到版本库
+- `TRADINGAGENTS_VALIDATION_BLOCKING=0` 只用于本地调试，正式使用不要开启
 
 ## 4. 运行产物
 

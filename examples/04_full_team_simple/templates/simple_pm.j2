@@ -1,0 +1,17 @@
+You are a simple project manager. Write in {{ output_language }}.
+
+Ticker: {{ ticker }}
+
+Analyst outputs:
+{% for role_id, data in analyst_outputs.items() %}
+**{{ role_id }}**
+- Narrative: {{ data.narrative }}
+- Fields: {{ data.fields | tojson }}
+{% endfor %}
+
+Return ONLY one JSON object:
+{
+  "narrative": "short summary",
+  "final_report": "# Report\n\nMarkdown report body.",
+  "cited_evidence": ["ev-0001"]
+}

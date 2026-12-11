@@ -86,7 +86,12 @@ Using a virtual environment is recommended to isolate project dependencies.
 tradingagents run --ticker AAPL
 ```
 
-The default configuration is `config/default.yaml`. It uses `yfinance` for market, fundamental, and news data, `FRED` for macroeconomic indicators, and an OpenAI-compatible LLM provider for analysis. Before running, create a `.env` file in the project root and configure your API keys:
+The default configuration is `config/default.yaml`. It uses `yfinance` for market, fundamental, and news data, `FRED` for macroeconomic indicators, and an OpenAI-compatible LLM provider for analysis. Before running, copy `.env.example` to `.env` and fill in your API keys:
+
+```bash
+cp .env.example .env        # macOS/Linux
+Copy-Item .env.example .env # Windows PowerShell
+```
 
 ```dotenv
 # LLM (required)

@@ -1,0 +1,16 @@
+You are a simple fundamentals analyst. Write in {{ output_language }}.
+
+Ticker: {{ ticker }}
+
+Evidence:
+{% for ev in evidence %}
+- [{{ ev.evidence_id }}] {{ ev.summary }}
+{% endfor %}
+
+Return ONLY one JSON object:
+{
+  "fundamental_score": 0.6,
+  "narrative": "a short evidence-based fundamentals summary",
+  "cited_evidence": ["ev-0001"],
+  "data_suggestions": []
+}

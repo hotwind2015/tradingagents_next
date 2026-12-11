@@ -86,7 +86,12 @@ pip install -e .
 tradingagents run --ticker AAPL
 ```
 
-默认配置位于 `config/default.yaml`，使用 `yfinance` 获取行情、基本面和新闻数据，使用 `FRED` 获取宏观经济指标，通过 OpenAI 兼容的 LLM 提供者生成分析。运行前，在项目根目录创建 `.env` 并设置 API 密钥：
+默认配置位于 `config/default.yaml`，使用 `yfinance` 获取行情、基本面和新闻数据，使用 `FRED` 获取宏观经济指标，通过 OpenAI 兼容的 LLM 提供者生成分析。运行前，复制 `.env.example` 为 `.env` 并填写 API 密钥：
+
+```bash
+cp .env.example .env        # macOS/Linux
+Copy-Item .env.example .env # Windows PowerShell
+```
 
 ```dotenv
 # LLM（必需）

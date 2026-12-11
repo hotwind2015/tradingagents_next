@@ -154,7 +154,7 @@ class CustomProjectManager(ProjectManager):
 
 The executor looks up the project manager plugin using `team.project_manager`. For a custom project manager, use the same ID for its key under `roles`, `team.project_manager`, and the plugin class's `role_id`.
 
-The local `mock_test_v2.yaml` uses `project_manager` as the team configuration key but declares `mock_pm` as the role's `role_id`. With the current lookup behavior, this does not load the custom manager whose ID is `mock_pm`. The copyable recipe below aligns all three IDs.
+When defining a custom project manager, use the same ID for the `roles` key, `team.project_manager`, and the plugin class `role_id`. `examples/02_custom_role` and `examples/04_full_team_simple` follow this convention.
 
 ## 6. Jinja2 Templates
 
@@ -259,20 +259,18 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 This example uses a Mock provider and Mock LLM, so it does not require a real model API key. If the provider also returns Mock data, no market-data service is needed. In a real role, parse the actual model response and cite only `evidence_id` values present in the evidence manifest.
 
-## 8. `smoke_v2.yaml` and `mock_test_v2.yaml`
+## 8. Runnable examples
 
-| Local example | What it demonstrates | Requirements |
+The `examples/` directory provides progressively deeper examples. Examples do not have to use the product's LangChain/LangGraph role implementations; start with `RoleBase` + `.j2` + a plain LLM message.
+
+| Example | What it demonstrates | How to run |
 | --- | --- | --- |
-| `smoke_v2.yaml` | A full team using built-in roles, `yfinance`, and `openai`, covering market, fundamental, and news analysis, bull/bear research, and project management. It is a reference for built-in components, not a custom-plugin example. | Network access, available data sources, and credentials for an OpenAI-compatible API. |
-| `mock_test_v2.yaml` | A smaller recipe using the `mock` data provider and LLM, useful for understanding custom plugin wiring. | The corresponding local Mock plugin files. |
+| `examples/01_minimal_provider` | Minimal `DataProvider` and canonical news payload | `python examples/01_minimal_provider/smoke.py` |
+| `examples/02_custom_role` | Custom role + `.j2` + plain LLM message + simple PM | `tradingagents run --ticker DEMO --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role` |
+| `examples/03_validation_rule` | Deterministic validation rule | `python examples/03_validation_rule/smoke.py` |
+| `examples/04_full_team_simple` | Three analysts + simple PM, offline with mock provider/LLM | `tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple` |
 
-In a working tree that contains the local test fixtures, run `smoke_v2.yaml` with:
-
-```bash
-tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
-```
-
-The `tests/` and `plugins/` directories are excluded from the GitHub repository, so these local example paths may not exist after cloning. Create your own plugin and configuration files using the examples in this guide.
+`02` and `04` use a mock provider and mock LLM, so they do not require an API key. Examples follow the current main branch; before a v1.0 release, re-run `plan` and the example smoke commands on the release commit.
 
 ## 9. Testing & Mock Plugin Isolation Rules
 

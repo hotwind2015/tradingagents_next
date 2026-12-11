@@ -154,7 +154,7 @@ class CustomProjectManager(ProjectManager):
 
 当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。
 
-当前本地 `mock_test_v2.yaml` 将项目经理的 `team` 配置键写为 `project_manager`，而对应角色声明的 `role_id` 是 `mock_pm`。按当前执行器的查找方式，这不会调用 ID 为 `mock_pm` 的自定义项目经理。下方可复制的配方已将三个 ID 对齐，供自定义项目经理使用。
+自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。`examples/02_custom_role` 和 `examples/04_full_team_simple` 已按这个约定组织。
 
 ### 5.1 辩论式分析角色
 
@@ -305,18 +305,18 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 该示例使用 Mock provider 和 Mock LLM，不需要真实模型 API Key；若提供者也返回 Mock 数据，则不需要访问行情数据服务。实际角色应根据真实模型输出解析字段，并只引用证据清单中存在的 `evidence_id`。
 
-## 8. `smoke_v2.yaml` 和 `mock_test_v2.yaml` 示例的区别
+## 8. 可运行示例
 
-| 本地示例 | 展示内容 | 运行依赖 |
+仓库的 `examples/` 目录提供由浅入深的示例。示例不强制使用产品内部的 LangChain/LangGraph 角色实现，推荐从 `RoleBase` + `.j2` + 普通 LLM message 开始。
+
+| 示例 | 展示内容 | 运行方式 |
 | --- | --- | --- |
-| `smoke_v2.yaml` | 使用内置角色、`yfinance` 和 `openai` 的完整分析团队，包括行情、基本面、新闻、多空研究和项目经理。适合作为内置组件的配置参考，不是自定义插件示例。 | 网络、数据源可用性，以及 OpenAI 兼容 API 凭据。 |
-| `mock_test_v2.yaml` | 使用 `mock` 数据提供者和 LLM 的简化分析配方，适合作为自定义插件接线参考。 | 对应的本地 Mock 插件文件。 |
+| `examples/01_minimal_provider` | 最小 `DataProvider` 和 canonical news payload | `python examples/01_minimal_provider/smoke.py` |
+| `examples/02_custom_role` | 自定义 role + `.j2` 模板 + plain LLM message + 简单 PM | `tradingagents run --ticker DEMO --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role` |
+| `examples/03_validation_rule` | 确定性 validation rule | `python examples/03_validation_rule/smoke.py` |
+| `examples/04_full_team_simple` | 3 个分析角色 + 简单 PM，mock provider/LLM 离线运行 | `tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple` |
 
-例如，`smoke_v2.yaml` 可按本地路径运行：
-
-```bash
-tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
-```
+`02` 和 `04` 使用 mock provider 和 mock LLM，不需要 API Key。示例跟随当前主分支，v1.0 发版前需要在当前代码上重新执行 `plan` 和 smoke。
 
 ## 9. Evidence Schema 与模板取值路径
 

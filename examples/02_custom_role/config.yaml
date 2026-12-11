@@ -1,0 +1,51 @@
+id: simple_custom_role
+version: "1.0"
+target_profile: "DEMO"
+evidence_schema: v1
+prompt_persistence: full
+
+roles:
+  simple_news:
+    role_id: simple_news
+    display_name_key: "report.analyst_views.news_analyst"
+    consumes: ["news_raw"]
+    produces: ["news_outlook"]
+    template: "analysts/simple_news.j2"
+    model_tier: quick
+    args: {}
+
+  simple_pm:
+    role_id: simple_pm
+    display_name_key: "report.analyst_views.research_manager"
+    consumes: ["news_outlook"]
+    produces: ["final_report"]
+    template: "simple_pm.j2"
+    model_tier: quick
+    args: {}
+
+team:
+  analysts: ["simple_news"]
+  project_manager: "simple_pm"
+
+data:
+  provider_chain:
+    news_raw: ["static_news"]
+  provider_args:
+    static_news: {}
+
+models:
+  provider: mock
+  quick:
+    temperature: 0.1
+  deep:
+    temperature: 0.1
+  provider_args:
+    mock:
+      responses:
+        - '{"news_outlook": "neutral", "narrative": "Static example: one deterministic news item, no material signal.", "cited_evidence": ["ev-0001"], "data_suggestions": [], "final_report": "# DEMO Example Report\n\nThis report was produced by the simple RoleBase + .j2 example.\n"}'
+
+logging:
+  level: INFO
+
+output:
+  lang: zh-CN
