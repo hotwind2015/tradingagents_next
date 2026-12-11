@@ -191,6 +191,7 @@ run:
   report_review_failed: "PM 审核失败：{error}"
   data_refs_blocked: "上游角色存在被拒绝的数据引用，已停止下游执行：{roles}。请使用 tradingagents adjust 修正或重跑这些角色。"
   report_validation_failed: "报告最终校验失败：{errors}"
+  report_validation_suppressed: "校验仅报告模式已开启：最终报告校验问题已记录但不阻断定稿：{errors}"
   report_review_suppressed: "校验仅报告模式已开启：报告审核问题已记录但不阻断定稿：{issues}"
   data_fetch_aborted: "证据数据获取失败，分析已中止：{error}"
   analysis_aborted: "请检查网络或数据源后，使用 --resume 重新尝试。"

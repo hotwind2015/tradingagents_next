@@ -42,7 +42,7 @@ flowchart TD
     Evidence --> News["News Analyst: news_impact"]
     Evidence --> Fundamentals["Fundamentals Analyst: fundamental_score"]
 
-    Market --> Research["Research Manager: bull/bear debate -> research_conclusion"]
+    Market --> Research["Research Manager: multi-round bull/bear debate -> research_conclusion"]
     Sentiment --> Research
     News --> Research
     Fundamentals --> Research

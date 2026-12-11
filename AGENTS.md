@@ -13,15 +13,15 @@
 3. 阅读 [`docs/analysis-roadmap.zh-CN.md`](docs/analysis-roadmap.zh-CN.md)（分析能力演进路线图）
 4. 涉及插件、provider、role 开发时，再阅读 [`docs/plugin-development.zh-CN.md`](docs/plugin-development.zh-CN.md)
 
-当前阶段：**分析能力演进 · 阶段二（Risk Manager 风险辩论）**
+当前阶段：**分析能力演进 · 阶段二（辩论方法复用与校验纠偏）**
 
 推进顺序：
 
-1. Risk Manager 三方风险辩论（`aggressive / conservative / neutral + judge`）
-2. Research Manager 多空多轮 rebuttal（当前 `max_rounds=1`，后续扩展）
+1. Research Manager 多空多轮 rebuttal（默认 2 轮，支持 1–3 轮配置）
+2. 校验逻辑纠偏（data_refs / PM 审核误判，避免真实错误被仅报告模式放过）
 3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
 
-当前优先级：先完成 Risk Manager 三方独立辩论，再把同一套辩论执行与引用约束回用到 Research Manager 多轮。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。下一步补期间标签与关键指标 partial 策略，再评估恢复默认阻断。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
 
 当前已稳定：
 
@@ -32,7 +32,8 @@
 - data_refs + 可插拔校验规则的"校验 → adjust → resume"闭环
 - canonical payload 归一化与 provider schema 校验
 - 上下文预算、工具结果截断与 provider 级 TPM 限流
-- Research Manager 最小多空辩论（bull/bear 独立 + judge 综合）
+- Research Manager 多轮多空辩论（默认 2 轮，bull/bear 独立 + rebuttal + judge 综合）
+- Risk Manager 三方风险辩论（aggressive/conservative/neutral + judge，固定单轮）
 - 美股与 A 股配置分离、A 股 AKShare 预置配置
 
 已知延后项：
@@ -433,7 +434,7 @@ evidence_types:
 - PM 使用同步 LangGraph `StateGraph` 串联 Analyst、Reporter 草稿、PM 审核和最终落盘：`analysts -> reporters(draft) -> pm_review -> finalize`。分析师先按 `consumes` / `produces` 稳定拓扑排序，同一批可执行角色遵循 Team 配置顺序。缺少角色配置或存在依赖环时必须显式失败。图内不启用 checkpointer，resume 继续依赖 RoleRunner 的逐角色输出缓存。
 - `roles.project_manager.args.orchestration` 支持 `analyst_mode`（`sequential` 默认 / `parallel` / `auto`）、`max_parallel` 和 `respect_dependencies`。`auto` 按拓扑层级分批、同层线程池并行，`parallel` 按 ready 集合动态调度；依赖继续由角色 `consumes` / `produces` 推导，不在编排配置中重复声明。并行模式必须通过 `RoleRunner` 的输出锁和角色实例锁保护共享状态，单个角色失败必须显式传播。
 - 辩论式分析统一实现在 `tradingagents/roles/debate.py`：配置读取与校验、阶段提示词渲染、单方执行（有界工具、格式修复、引用上限）、judge 执行和 transcript 落盘。新增辩论式角色必须复用它，不要复制执行代码。
-- Research Manager 的多空辩论在 `analyze()` 内部执行 `bull_opening -> bear_opening -> judge_synthesis`（后续扩展 rebuttal），Bull/Bear 不作为 Team 顶层角色。配置位于 `roles.research_manager.args.debate`，提示词在同一条 `research_manager_spec.yaml` 的 `debate.bull` / `debate.bear` / `debate.judge` 段；完整 transcript 写入 `outputs/research_debate.json`，对外 `ResearchManager` 输出合同保持不变。Bull/Bear 使用 `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台从 key_points 汇总；Judge 使用 `key_evidence_summary: [{claim, evidence_ids}]` 并据此派生最终引用，避免全量复制上游引用。`max_key_points` / `max_evidence_per_claim` 控制引用结构，`max_citations_per_turn` 仅作为安全上限，超限时告警但不静默裁剪论点。
+- Research Manager 的多空辩论在 `analyze()` 内部执行多轮：第 1 轮 `bull_opening -> bear_opening`，第 2..N 轮 `bull_rebuttal -> bear_rebuttal`，最后由 judge 综合（`max_rounds` 支持 1–3，默认 2）。Bull/Bear 不作为 Team 顶层角色。配置位于 `roles.research_manager.args.debate`，提示词在同一条 `research_manager_spec.yaml` 的 `debate.bull` / `debate.bear` / `debate.bull_rebuttal` / `debate.bear_rebuttal` / `debate.judge` 段；完整 transcript 写入 `outputs/research_debate.json`，对外 `ResearchManager` 输出合同保持不变。每轮 turn 写入 `round` 和 `phase`；`history_mode`（默认 `last_round`，可选 `full`）控制历史上下文，`max_history_chars` 是总长度上限，默认 `last_round` 下更早轮次按 `history_earlier_turn_chars` 截断。Bull/Bear 使用 `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台从 key_points 汇总；Judge 使用 `key_evidence_summary: [{claim, evidence_ids}]` 并据此派生最终引用，避免全量复制上游引用。`max_key_points` / `max_evidence_per_claim` 控制引用结构，`max_citations_per_turn` 仅作为安全上限，超限时告警但不静默裁剪论点。
 - Risk Manager 的三方风险辩论在 `analyze()` 内部执行 `aggressive -> conservative -> neutral -> risk_judge`，三方独立调用且不作为 Team 顶层角色。配置位于 `roles.risk_manager.args.debate`，提示词在同一条 `risk_manager_spec.yaml` 的 `debate.aggressive` / `debate.conservative` / `debate.neutral` / `debate.judge` 段；transcript 写入 `outputs/risk_debate.json`，对外 `RiskManager` 输出合同保持不变。当前 `max_rounds` 只支持 1，`>1` 显式报错；本阶段不给 Risk Manager 增加 `data_refs`。
 - 辩论阶段的 `max_key_points` / `max_evidence_per_claim` / `max_citations_per_turn` 必须渲染进提示词，不能只作为事后告警阈值；否则模型不知道上限，会持续超限。
 - 角色输出语言由 `output_language` 控制。system 和 user 消息都应重申目标语言（尤其是 user 消息），避免模型跟随证据或上游分析的语言；`RoleRunner` 对 narrative 的明显语言漂移只记录 warning，不阻断流程。
@@ -474,7 +475,7 @@ evidence_types:
 - `data_ref_validation.rejected` 必须包含 `failure_kind`、`report`、`closest_matches`、`suggestion`，必要时包含 `suggestion_adjustment`；日志按角色分组，直接显示报告值、证据值、quote 和修正建议。`tradingagents validation --run-id <run_id>` 汇总本次 run 的 data_refs/规则校验，`--suggest-corrections <path>` 生成 `adjustments` + `manual_review` 建议文件，供用户判断后交给 `tradingagents adjust --file`。`manual_review` 项必须包含 `required_fields`、`recommended_field`、`alternative_fields` 和空白的 `field`/`new_value`/`reason`；`recommended_field` 只是修正方向提示，不能替代用户填写具体值。排查 raw 证据、failure_kind 和 adjust/resume 的完整流程见 `docs/validation-guide.zh-CN.md`。
 - 校验不通过时当前 run 必须停止，不能带 rejected 数据继续下游；推荐流程是 `validation` 查看原因 -> 用户检查/修改建议 -> `adjust` 修正 -> `--resume` 从受影响角色之后继续。`adjust` 后下游缓存失效，原始角色输出只追加 `manual_adjustments`，不覆盖。
 - 确定性校验统一通过 `tradingagents/validation/` 规则框架执行。规则可放在 `config/validation_rules/` 或 `plugins/validation_rules/`，支持 YAML 和 Python；每条规则必须声明 `id`、`enabled`、`stage`、`roles`、`severity`、`blocking`，执行顺序为 `priority` 升序、同优先级按 `rule_id` 字母序。规则冲突暂不自动消解，由规则作用域、开关和 severity 逐案处理。内置 `data_refs` 是第一个基础规则；`news_fund_flow_scale`、`profit_attribution`、`period_label`、`narrative_amount_scale`、`report_numeric_scale` 作为预置外部规则放在 `config/validation_rules/`。`narrative_amount_scale` 检查 Research/Risk/价格结构等下游分析文本中与引用证据相差 10x 的亿元金额；`report_numeric_scale` 在 `finalize_report` 的 `report_final` 阶段运行。校验结果写入 `fields["rule_validation"]` 并参与下游阻断。
-- 本地调试新分析能力时可用 `TRADINGAGENTS_VALIDATION_BLOCKING=0`（环境变量或 `.env`）进入"仅校验不拦截"模式：规则照常执行并记录 issues，`issue.blocking` 强制为 false、`status` 降级为 warning、`data_ref_validation.downstream_allowed` 强制为 true。该开关同时作用于 PM 审核的 `unresolved high-severity` 和 `impact=analysis` 门禁：这些问题会写入 `report_review.json` 的 `validation.suppressed` 与 `run.log` warning，但不再阻止定稿。默认必须保持拦截开启，不得写入默认配置或把它当作绕过质量校验的常规手段。说明见 `docs/validation-guide.zh-CN.md` §10.1。
+- 本地调试新分析能力时可用 `TRADINGAGENTS_VALIDATION_BLOCKING=0`（环境变量或 `.env`）进入"仅校验不拦截"模式：规则照常执行并记录 issues，`issue.blocking` 强制为 false、`status` 降级为 warning、`data_ref_validation.downstream_allowed` 强制为 true。该开关同时作用于 PM 审核的 `unresolved high-severity`、`impact=analysis` 门禁，以及 `finalize_report()` 的最终校验错误（引用、章节、禁用词、披露项、字面替换未生效）：问题写入 `report_review.json` 的 `validation.suppressed` / `validation.suppressed_errors`、`validation.after` 保留原始错误，`warnings` 与 `run.log` 记录 warning，但不再阻止定稿。默认必须保持拦截开启，不得写入默认配置或把它当作绕过质量校验的常规手段。说明见 `docs/validation-guide.zh-CN.md` §10.1。
 - 已经通过 logging 写入 `run.log` 后继续抛出的异常，应在抛出前调用 `tradingagents.logging.mark_error_logged()` 标记；`run` 子命令只对未标记异常补充终端错误输出，避免同一个错误在终端重复打印。
 - `RoleRunner` 通过 `llm_service.resolve(tier)` 提供 `model_config`，通过 `llm_service.client(tier)` / `llm_service.chat_model(tier)` 注入 `llm_client` 和 `langchain_llm`；不得再保留自建客户端或全局共享 deep 模型的旁路。
 - PM workflow 不直接访问 `PluginManager` 或 `StateManager`；通过注入的 `role_runner` 和 `role_output_persister` 调度角色与保存 PM 决策。提示词校验和持久化也应复用 `RoleRunner`。

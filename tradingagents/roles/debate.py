@@ -40,7 +40,11 @@ CONFIG_OVERRIDE_KEYS = (
     "max_citations_per_turn",
     "max_key_points",
     "max_evidence_per_claim",
+    "history_mode",
+    "max_history_chars",
+    "history_earlier_turn_chars",
 )
+HISTORY_MODES = {"last_round", "full"}
 
 
 @dataclass
@@ -65,6 +69,7 @@ def load_debate_config(
     label: str,
     role_args: dict[str, Any] | None,
     sides: tuple[str, ...],
+    extra_phases: tuple[str, ...] = (),
     round_limit: int = 1,
 ) -> dict[str, Any]:
     """读取模板中的 debate 配置，应用角色参数覆盖并做边界校验。"""
@@ -78,9 +83,9 @@ def load_debate_config(
     if not isinstance(overrides, dict):
         raise ValueError(f"{label}.args.debate must be a mapping")
 
-    phases = (*sides, "judge")
+    phases = (*sides, *extra_phases, "judge")
     tier_keys = tuple(f"{phase}_model_tier" for phase in phases)
-    for key in (*CONFIG_OVERRIDE_KEYS, *tier_keys):
+    for key in CONFIG_OVERRIDE_KEYS:
         if key in overrides:
             debate[key] = overrides[key]
 
@@ -93,6 +98,13 @@ def load_debate_config(
         raise ValueError(
             f"{label}.debate.max_rounds > {round_limit} is not implemented yet"
         )
+
+    # 单轮配置只校验实际使用的阶段，兼容没有 rebuttal 段的旧模板。
+    phases = (*sides, *(extra_phases if max_rounds > 1 else ()), "judge")
+    tier_keys = tuple(f"{phase}_model_tier" for phase in phases)
+    for key in tier_keys:
+        if key in overrides:
+            debate[key] = overrides[key]
 
     max_tool_rounds = debate.get("max_tool_rounds_per_turn", 1)
     if (
@@ -136,6 +148,31 @@ def load_debate_config(
             f"{label}.debate.max_evidence_per_claim must be 1-10"
         )
 
+    history_mode = str(debate.get("history_mode", "last_round")).strip()
+    if history_mode not in HISTORY_MODES:
+        raise ValueError(
+            f"{label}.debate.history_mode must be one of "
+            f"{sorted(HISTORY_MODES)}"
+        )
+    max_history_chars = debate.get("max_history_chars", 8000)
+    if (
+        isinstance(max_history_chars, bool)
+        or not isinstance(max_history_chars, int)
+        or not 500 <= max_history_chars <= 50000
+    ):
+        raise ValueError(
+            f"{label}.debate.max_history_chars must be 500-50000"
+        )
+    history_earlier_turn_chars = debate.get("history_earlier_turn_chars", 1200)
+    if (
+        isinstance(history_earlier_turn_chars, bool)
+        or not isinstance(history_earlier_turn_chars, int)
+        or not 100 <= history_earlier_turn_chars <= 10000
+    ):
+        raise ValueError(
+            f"{label}.debate.history_earlier_turn_chars must be 100-10000"
+        )
+
     for phase in phases:
         section = debate.get(phase)
         if not isinstance(section, dict):
@@ -163,6 +200,9 @@ def load_debate_config(
     debate["max_citations_per_turn"] = max_citations
     debate["max_key_points"] = max_key_points
     debate["max_evidence_per_claim"] = max_evidence_per_claim
+    debate["history_mode"] = history_mode
+    debate["max_history_chars"] = max_history_chars
+    debate["history_earlier_turn_chars"] = history_earlier_turn_chars
     return debate
 
 
@@ -244,6 +284,7 @@ def resolve_phase_models(
     ctx,
     debate: dict[str, Any],
     sides: tuple[str, ...],
+    extra_phases: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """按各阶段模型档位解析 ChatModel 和运行时配置。"""
     llm_service = ctx.shared_state.get("llm_service")
@@ -255,7 +296,7 @@ def resolve_phase_models(
         )
     llms: dict[str, Any] = {}
     configs: dict[str, dict[str, Any]] = {}
-    for phase in (*sides, "judge"):
+    for phase in (*sides, *extra_phases, "judge"):
         tier = debate[f"{phase}_model_tier"]
         llms[phase] = _llm_for(llm_service, tier, fallback_llm)
         configs[phase] = _tier_config(llm_service, tier, ctx)
@@ -270,12 +311,14 @@ def render_phase_prompts(
     base_ctx: dict[str, Any],
     side: str,
     extra: dict[str, Any],
+    prompt_key: str | None = None,
 ) -> dict[str, str]:
     """渲染某个辩论阶段的 system/user/forced_final/output_repair。"""
     config = yaml.safe_load(_template_source(renderer, template))
-    section = config.get("debate", {}).get(side)
+    section_key = prompt_key or side
+    section = config.get("debate", {}).get(section_key)
     if not isinstance(section, dict):
-        raise ValueError(f"{label}.debate.{side} must be a mapping")
+        raise ValueError(f"{label}.debate.{section_key} must be a mapping")
     prompts = section["prompts"]
     phase_ctx = {**base_ctx, **extra}
     rendered: dict[str, str] = {}
@@ -358,20 +401,25 @@ def run_phase(
     latest_by_side: dict[str, str] | None = None,
     debate_history: str = "",
     debate_round: int = 1,
+    phase_key: str | None = None,
+    turn_kind: str = "opening",
     parse_side: Callable[[str, str], dict[str, Any]],
     model_config: dict[str, Any] | None = None,
     audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """执行一个辩论阶段：有界工具调用、格式修复、引用与上限校验。"""
     budget = budget_kwargs(model_config)
+    phase_name = phase_key or side
     prompts = render_phase_prompts(
         renderer=renderer,
         template=template,
         label=label,
         base_ctx=base_ctx,
         side=side,
+        prompt_key=phase_name,
         extra={
             "debate_side": side,
+            "turn_kind": turn_kind,
             "opponent_argument": opponent_argument,
             "opponent_arguments": format_opponent_arguments(
                 latest_by_side,
@@ -396,7 +444,7 @@ def run_phase(
         max_tool_rounds=debate["max_tool_rounds_per_turn"],
         forced_final_prompt=prompts["forced_final"],
         verbose=owner.verbose,
-        role_id=f"{owner.role_id}_{side}",
+        role_id=f"{owner.role_id}_{phase_name}",
         audit=audit,
         **budget,
     )
@@ -411,12 +459,15 @@ def run_phase(
             response_text=raw,
             validation_error=str(validation_error),
             verbose=owner.verbose,
-            role_id=f"{owner.role_id}_{side}",
+            role_id=f"{owner.role_id}_{phase_name}",
             max_context_tokens=budget["max_context_tokens"],
             max_response_tokens=budget["max_response_tokens"],
             max_tool_output_tokens=budget["max_tool_output_tokens"],
         )
         parsed = parse_side(repaired, side)
+
+    parsed["round"] = debate_round
+    parsed["phase"] = "opening" if turn_kind == "opening" else phase_name
 
     allowed = set(evidence.scope.citation_ids)
     dropped: list[str] = []
@@ -662,6 +713,69 @@ def format_key_points(key_points: list[dict[str, Any]]) -> str:
     )
 
 
+def turn_label(turn: dict[str, Any]) -> str:
+    """根据轮次、发言方和阶段生成 transcript 标题。"""
+    side = str(turn.get("side") or "")
+    phase = str(turn.get("phase") or side)
+    round_no = int(turn.get("round") or 1)
+    name = side.title() if side else "Speaker"
+    kind = "rebuttal" if phase.endswith("_rebuttal") else "opening"
+    return f"Round {round_no} - {name} {kind}"
+
+
+def _truncate_text(text: Any, limit: int) -> str:
+    value = str(text or "")
+    if limit <= 0 or len(value) <= limit:
+        return value
+    return value[:limit].rstrip() + "\n...[truncated]"
+
+
+def format_debate_history(
+    turns: list[dict[str, Any]],
+    *,
+    debate: dict[str, Any],
+) -> str:
+    """按配置格式化辩论历史。
+
+    ``history_mode=last_round``（默认）保留最近一轮完整内容，更早轮次按
+    ``history_earlier_turn_chars`` 截断；``history_mode=full`` 保留全部内容。
+    最终仍受 ``max_history_chars`` 总长度限制。
+    """
+    if not turns:
+        return ""
+    mode = str(debate.get("history_mode") or "last_round")
+    max_chars = int(debate.get("max_history_chars") or 8000)
+    earlier_chars = int(debate.get("history_earlier_turn_chars") or 1200)
+    latest_round = max(int(turn.get("round") or 1) for turn in turns)
+    sections: list[str] = []
+    for turn in turns:
+        current = dict(turn)
+        round_no = int(current.get("round") or 1)
+        if mode == "last_round" and round_no < latest_round:
+            current["argument"] = _truncate_text(
+                current.get("argument", ""),
+                earlier_chars,
+            )
+        sections.append(format_turn(turn_label(current), current))
+    text = "\n\n".join(sections)
+    if len(text) <= max_chars:
+        return text
+
+    # Keep the most recent whole sections that fit, then hard-cap the result.
+    kept_reversed: list[str] = []
+    total = 0
+    for section in reversed(sections):
+        size = len(section) + 2
+        if kept_reversed and total + size > max_chars:
+            break
+        kept_reversed.append(section)
+        total += size
+    kept = "\n\n".join(reversed(kept_reversed))
+    if len(kept) > max_chars:
+        kept = kept[-max_chars:]
+    return "...[earlier debate truncated]\n" + kept
+
+
 def format_turn(label: str, turn: dict[str, Any]) -> str:
     """把单个辩论阶段格式化为 transcript 段落。"""
     return (
@@ -690,6 +804,7 @@ def write_transcript(
                 "ticker": ticker,
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "max_rounds": debate.get("max_rounds", 1),
+                "history_mode": debate.get("history_mode", "last_round"),
                 "turns": turns,
                 "judge_cited_evidence": list(judge_cited_evidence),
             },
@@ -768,7 +883,9 @@ def finalize_debate(
         debate=debate,
         judge_cited_evidence=result.cited_evidence,
     )
-    result.fields["debate_rounds"] = debate.get("max_rounds", 1)
+    result.fields["debate_rounds"] = (
+        max(int(turn.get("round") or 1) for turn in turns) if turns else 1
+    )
     result.fields["debate_transcript_path"] = str(transcript_path)
     if audit:
         result.fields["context_budget"] = audit

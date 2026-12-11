@@ -1,19 +1,19 @@
 # 项目文档索引
 
 > 新会话或新成员从本页开始建立项目上下文。  
-> 更新日期：2026-12-10
+> 更新日期：2026-12-11
 
 ## 当前阶段
 
-**阶段二：Risk Manager 风险辩论**
+**阶段二收尾：RM 多轮辩论与校验纠偏**
 
 推进顺序：
 
-1. Risk Manager 风险辩论：`aggressive / conservative / neutral` 独立调用 + judge
-2. Research Manager 多空辩论：完成 2 轮 rebuttal，保留 3 轮配置能力
+1. Research Manager 多空多轮 rebuttal（默认 2 轮，1–3 轮可配置）
+2. 校验逻辑纠偏（data_refs / PM 审核误判，修复后再恢复默认阻断）
 3. 专业分析师扩展（估值、行业/竞争格局、政策/监管等）
 
-当前优先级：先完成 Risk Manager 三方独立辩论并验证，再把同一套辩论与引用约束回用到 Research Manager 多轮；两者都坚持客观分析，不输出交易建议。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。下一步补期间标签与关键指标 partial 策略，再评估恢复默认阻断。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
 
 ## 推荐阅读顺序
 
@@ -55,7 +55,7 @@
 - PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验
-- Research Manager 最小多空辩论（Bull/Bear 独立生成 + Judge 综合，transcript 落盘）
+- Research Manager 多轮多空辩论（默认 2 轮，Bull/Bear 独立生成 + rebuttal + Judge 综合，transcript 落盘）
 - Risk Manager 三方风险辩论（aggressive / conservative / neutral 独立生成 + Judge 综合，`outputs/risk_debate.json`）
 - 统一的辩论式分析执行模块 `tradingagents/roles/debate.py`，新增辩论式角色复用
 - 报告审核质量闸门：PM 审核 + 结构化补丁 + 字面替换 + 最终确定性校验
@@ -316,7 +316,7 @@ plugins/validation_rules/
 
 规则冲突暂不自动消解，需要按 scope、enabled 或 severity 逐案处理。当前内置的 `data_refs` 规则是规则框架的第一个基础规则；`config/validation_rules/` 预置了 `news_fund_flow_scale`、`profit_attribution`、`period_label`、`narrative_amount_scale` 和 `report_numeric_scale`，其中 `narrative_amount_scale` 检查下游分析文本中的 10x 金额错误，`report_numeric_scale` 在 finalize 阶段检查报告中的 10x 数值错误。
 
-本地调试新分析能力时，可以设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`（环境变量或 `.env`）进入"仅校验不拦截"模式：规则照常执行并记录 issues，但不阻断下游。该开关同时影响 PM 审核的 `unresolved high-severity` 和 `impact=analysis` 门禁，被抑制项记录在 `report_review.json` 的 `validation.suppressed`，详见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) §10.1。
+本地调试新分析能力时，可以设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`（环境变量或 `.env`）进入"仅校验不拦截"模式：规则照常执行并记录 issues，但不阻断下游。该开关同时影响 PM 审核的 `unresolved high-severity`、`impact=analysis` 门禁，以及 `finalize_report()` 的最终校验错误（引用、章节、禁用词、披露项、字面替换未生效）；被抑制项记录在 `report_review.json` 的 `validation.suppressed` / `validation.suppressed_errors`，详见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) §10.1。
 
 ## 编排亮点：生产/消费契约驱动
 

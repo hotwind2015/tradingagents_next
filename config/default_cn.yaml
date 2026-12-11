@@ -71,14 +71,19 @@ roles:
         max_reads: 10
         lineage_depth: 1
       debate:
-        max_rounds: 1
+        max_rounds: 2
         max_tool_rounds_per_turn: 1
         max_output_repairs: 1
         max_citations_per_turn: 24
         max_key_points: 10
         max_evidence_per_claim: 3
+        history_mode: last_round
+        max_history_chars: 8000
+        history_earlier_turn_chars: 1200
         bull_model_tier: quick
         bear_model_tier: quick
+        bull_rebuttal_model_tier: quick
+        bear_rebuttal_model_tier: quick
         judge_model_tier: deep
 
   # === Price Structure Layer ===

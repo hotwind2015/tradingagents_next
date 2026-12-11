@@ -1,8 +1,8 @@
 # 分析能力演进路线图
 
 > 状态：草案  
-> 更新日期：2026-12-10  
-> 当前阶段：阶段二（Risk Manager 风险辩论）  
+> 更新日期：2026-12-11  
+> 当前阶段：阶段二收尾（RM 多轮辩论已实现，校验纠偏待启动）  
 > 适用范围：PM 编排、辩论式分析方法、专业分析师扩展
 
 ## 0. 新会话入口
@@ -140,8 +140,8 @@ side_a -> side_b -> (side_c) -> judge_synthesis
 
 | 角色 | 阶段 | 状态 |
 |---|---|---|
-| Research Manager | bull → bear → judge | 已实现最小闭环（`max_rounds=1`） |
-| Risk Manager | aggressive → conservative → neutral → judge | 当前任务 |
+| Research Manager | bull → bear → rebuttal（可多轮）→ judge | 已实现多轮（`max_rounds` 1–3，默认 2） |
+| Risk Manager | aggressive → conservative → neutral → judge | 已实现（固定单轮） |
 
 原则：
 
@@ -149,7 +149,7 @@ side_a -> side_b -> (side_c) -> judge_synthesis
 - 辩论方独立调用，不能用单次 LLM 模拟多方（那是过渡实现，不是目标形态）
 - 新增辩论式角色复用 `debate.py`，不复制执行代码
 
-### 4.2 Risk Manager 风险辩论（当前）
+### 4.2 Risk Manager 风险辩论（已完成）
 
 ```text
 aggressive_risk -> conservative_risk -> neutral_risk -> risk_judge
@@ -160,7 +160,7 @@ aggressive_risk -> conservative_risk -> neutral_risk -> risk_judge
 - 使用 `evidence_access: upstream_transitive` 和有界只读核验
 - 三方输出 `key_points: [{claim, evidence_ids}]`，judge 据此派生最终 `cited_evidence`
 - transcript 写入 `outputs/risk_debate.json`
-- 默认 `max_rounds: 1`；本轮只支持 1，`>1` 显式报错，后续再扩展
+- 默认 `max_rounds: 1`；固定单轮，`>1` 显式报错，后续再扩展
 - 本轮不给 Risk Manager 增加 `data_refs`；数值校验扩展是独立待办
 
 配置草案：
@@ -186,27 +186,23 @@ roles:
         judge_model_tier: deep
 ```
 
-### 4.3 Research Manager 多轮 rebuttal（后置）
+### 4.3 Research Manager 多轮 rebuttal（已实现）
 
-当前已实现最小闭环：
-
-```text
-bull_opening -> bear_opening -> judge_synthesis
-```
-
-目标形态：
+当前实现（默认 2 轮）：
 
 ```text
-bull_opening -> bear_opening -> bull_rebuttal -> bear_rebuttal -> judge_synthesis
+round 1: bull_opening -> bear_opening
+round 2..N: bull_rebuttal -> bear_rebuttal
+judge_synthesis
 ```
 
-- 将 `max_rounds` 从仅支持 1 扩展到 1-3，默认 2
-- 每轮读取对手上一轮结论和引用证据
-- 对历史做滚动摘要或限制最近轮次，控制上下文长度
-- 多轮 transcript 仍写入 `research_debate.json`
+- `max_rounds` 支持 1–3，默认 2；`>3` 显式报错
+- 每轮独立调用 bull/bear；rebuttal 读取对手最近论点、其他已发言方论点和辩论历史
+- `history_mode` 默认 `last_round`（最近一轮完整、更早轮次截断），可配置 `full`；`max_history_chars` 控制总长度，`history_earlier_turn_chars` 控制更早轮次的截断长度
+- rebuttal 提示词独立配置在 `research_manager_spec.yaml` 的 `debate.bull_rebuttal` / `debate.bear_rebuttal`
+- 每轮 turn 写入 `round` / `phase`，多轮 transcript 仍写入 `research_debate.json`
 - 保持 `ResearchManager` 输出合同和引用结构不变
-
-Risk Manager 验证通过后再启动，优先复用 `debate.py` 的轮次编排。
+- 验证重点：2/3 轮的观点差异、引用质量、耗时与 token 成本
 
 ### 4.4 输出合同
 
@@ -346,8 +342,10 @@ team:
 
 ## 8. 建议推进顺序
 
-1. **Risk Manager 风险辩论**：aggressive / conservative / neutral 独立调用 + judge，沉淀 `debate.py`
-2. **Research Manager 多轮 rebuttal**：复用同一套辩论执行与引用约束
+1. **校验逻辑纠偏**：修复 data_refs / PM 审核误判，避免真实错误被仅报告模式放过，修复后再恢复默认阻断
+2. **Research Manager 多轮验证**：用真实 run 验证 2/3 轮的引用、成本和 transcript，必要时调整 `history_mode`
 3. **估值/行业/政策分析师**：先角色和提示词，再补 provider
+
+Risk Manager 三方辩论已作为 `debate.py` 的第二个使用方完成验证；后续新增辩论式角色继续复用该模块。
 
 PM 编排和 `debate.py` 是后续扩展的基础：先把执行模型、依赖、缓存、引用和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。

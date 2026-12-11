@@ -429,6 +429,7 @@ TRADINGAGENTS_VALIDATION_BLOCKING=0
 - 所有 `issue.blocking` 强制为 `false`，`status` 降级为 `warning`
 - `data_ref_validation.downstream_allowed` 强制为 `true`
 - PM 审核的 `unresolved high-severity` 和 `impact=analysis` 问题不再阻止定稿，改为写入 `report_review.json` 的 `validation.suppressed` 和 `run.log` warning
+- `finalize_report()` 的确定性校验错误（引用、章节、禁用词、披露项、字面替换未生效）不再阻止定稿：原始错误保留在 `validation.after`，抑制项写入 `validation.suppressed_errors` 和 `warnings`，`report_review.json` 状态记为 `passed`
 - 首次生效时在 `run.log` 输出一次 `Validation-only mode is active` 警告
 
 注意：

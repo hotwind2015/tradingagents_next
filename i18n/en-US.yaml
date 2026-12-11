@@ -191,6 +191,7 @@ run:
   report_review_failed: "PM review failed: {error}"
   data_refs_blocked: "Upstream roles have rejected data refs; downstream execution stopped: {roles}. Fix them with tradingagents adjust or re-run the roles."
   report_validation_failed: "Final report validation failed: {errors}"
+  report_validation_suppressed: "Validation-only mode is active: final report validation issues were recorded but do not block finalization: {errors}"
   report_review_suppressed: "Validation-only mode is active: report review issues were recorded but do not block finalization: {issues}"
   data_fetch_aborted: "Evidence retrieval failed; analysis was aborted: {error}"
   analysis_aborted: "Check the network or data provider, then retry with --resume."

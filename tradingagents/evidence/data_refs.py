@@ -81,6 +81,9 @@ _NON_NUMERIC_UNITS = {
     "year",
     "quarter",
     "日期",
+    "年月",
+    "年月日",
+    "年度",
     "月份",
     "年",
     "季度",
@@ -335,16 +338,46 @@ def _candidate_values(value: float, unit: str) -> list[float]:
     return values
 
 
-def _numbers_match(value: float, candidates: Sequence[float]) -> bool:
+def _numbers_match(
+    value: float,
+    candidates: Sequence[float],
+    *,
+    relative_tolerance: float | None = None,
+) -> bool:
     for candidate in candidates:
         if candidate == 0:
             if abs(value) <= 0.01:
                 return True
             continue
-        tolerance = max(abs(candidate) * 0.01, 0.01)
+        tolerance = _number_tolerance(value, candidate, relative_tolerance)
         if abs(value - candidate) <= tolerance:
             return True
     return False
+
+
+def _number_tolerance(
+    value: float,
+    candidate: float,
+    relative_tolerance: float | None = None,
+) -> float:
+    """Return an absolute tolerance based on magnitude.
+
+    Large monetary amounts need a much tighter relative tolerance; the old
+    flat 1% tolerance could match unrelated historical values in financial
+    statement tables (for example 168302000000 against 168345000000).
+    Values converted from display units (万/亿) keep a looser tolerance because
+    the displayed number is rounded.
+    """
+    scale = max(abs(value), abs(candidate), 1.0)
+    if relative_tolerance is not None:
+        return max(scale * relative_tolerance, 0.01)
+    if scale >= 1_000_000:
+        relative = 1e-5
+    elif scale >= 10_000:
+        relative = 1e-4
+    else:
+        relative = 1e-2
+    return max(scale * relative, 0.01)
 
 
 def _quote_unit_amounts(quote: str) -> list[float]:
@@ -364,7 +397,11 @@ def _value_in_text(value: float, unit: str, text: str) -> bool:
                 number, [base_value]
             ):
                 return True
-        elif _numbers_match(number * text_multiplier, [base_value]):
+        elif _numbers_match(
+            number * text_multiplier,
+            [base_value],
+            relative_tolerance=1e-2,
+        ):
             return True
     return False
 
@@ -451,7 +488,7 @@ def _closest_number_matches(
                 }
             )
     matches.sort(
-        key=lambda item: (0 if item.get("scale") else 1, item["relative_diff"])
+        key=lambda item: (item["relative_diff"], 0 if item.get("scale") else 1)
     )
     deduped: list[dict[str, Any]] = []
     seen: set[tuple[str, float]] = set()
@@ -463,7 +500,31 @@ def _closest_number_matches(
         deduped.append(item)
         if len(deduped) >= limit:
             break
+    # Keep a possible 10x candidate visible for diagnostics even when several
+    # nearby values occupy the top slots.
+    if not any(item.get("scale") for item in deduped):
+        scale_candidates = [item for item in matches if item.get("scale")]
+        if scale_candidates:
+            best_scale = min(
+                scale_candidates,
+                key=lambda item: _scaled_distance(item, value),
+            )
+            if len(deduped) >= limit:
+                deduped[-1] = best_scale
+            else:
+                deduped.append(best_scale)
     return deduped
+
+
+def _scaled_distance(item: dict[str, Any], value: float) -> float:
+    try:
+        scale = float(item.get("scale"))
+        candidate = abs(float(item["value"]))
+    except (TypeError, ValueError, KeyError):
+        return float("inf")
+    if scale <= 0:
+        return float("inf")
+    return abs(abs(value) - candidate / scale)
 
 
 def _unit_supported(unit: str) -> bool:
@@ -548,6 +609,38 @@ def _quote_scale_candidate(
     return best
 
 
+def _safe_scale_candidate(
+    scale_matches: list[dict[str, Any]],
+    closest_matches: list[dict[str, Any]],
+    value: float,
+) -> dict[str, Any] | None:
+    """Return a 10x candidate only when it is essentially exact and unambiguous."""
+    if len(scale_matches) != 1:
+        return None
+    candidate = scale_matches[0]
+    scale = candidate.get("scale")
+    try:
+        scale = float(scale)
+        candidate_value = abs(float(candidate["value"]))
+    except (TypeError, ValueError, KeyError):
+        return None
+    if scale <= 0:
+        return None
+    # scale=0.1 means the evidence value is 1/10 of the reported value.
+    expected_report = candidate_value / scale
+    scaled_diff = abs(abs(value) - expected_report) / max(abs(value), 1e-9)
+    if scaled_diff > 1e-3:
+        return None
+    non_scale_diffs = [
+        float(item["relative_diff"])
+        for item in closest_matches
+        if not item.get("scale") and item.get("source") != "quote"
+    ]
+    if non_scale_diffs and min(non_scale_diffs) <= max(scaled_diff * 3, 1e-3):
+        return None
+    return candidate
+
+
 def _build_rejection(
     ref: Mapping[str, Any],
     failure_kind: str,
@@ -599,8 +692,13 @@ def _build_rejection(
                 for item in details["closest_matches"]
                 if item.get("scale") and item.get("source") != "quote"
             ]
-            if len(scale_matches) == 1:
-                nearest = scale_matches[0]
+            safe_scale = _safe_scale_candidate(
+                scale_matches,
+                details["closest_matches"],
+                value,
+            )
+            if safe_scale is not None:
+                nearest = safe_scale
                 expected = abs(float(nearest["value"]))
                 if value < 0:
                     expected = -expected
@@ -625,6 +723,12 @@ def _build_rejection(
                     f"report {value:g} {unit} has multiple possible 10x matches "
                     f"in the evidence: {candidates}; inspect the quote/context and "
                     "choose the correct value"
+                )
+            elif scale_matches:
+                details["suggestion"] = (
+                    f"report {value:g} {unit} has a possible 10x match but it is "
+                    "not unambiguous; inspect the quote, period, and context "
+                    "before adjusting"
                 )
             else:
                 details["suggestion"] = (
@@ -717,8 +821,12 @@ def amount_in_number_index(
     plain, scaled = index
     multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
     base_value = value * multiplier
-    return any(_numbers_match(number, [base_value]) for number in plain) or any(
-        _numbers_match(number, [base_value]) for number in scaled
+    return any(
+        _numbers_match(number, [base_value], relative_tolerance=1e-2)
+        for number in plain
+    ) or any(
+        _numbers_match(number, [base_value], relative_tolerance=1e-2)
+        for number in scaled
     )
 
 
@@ -855,7 +963,13 @@ def _resolved_value_matches(resolved: Any, value: float, unit: str) -> bool | No
             return None
     else:
         return None
-    return _numbers_match(number, _candidate_values(value, unit))
+    multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit))
+    relative_tolerance = 1e-2 if multiplier else None
+    return _numbers_match(
+        number,
+        _candidate_values(value, unit),
+        relative_tolerance=relative_tolerance,
+    )
 
 
 def validate_data_refs(
@@ -1005,54 +1119,42 @@ def validate_data_refs(
                         )
                     )
                     continue
+                verified.append(ref_id)
+                continue
 
         quote_amounts = _quote_unit_amounts(quote) if quote else []
-        if quote_amounts:
-            multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
-            base_value = value * multiplier
-            value_found = any(
-                _numbers_match(amount, [base_value]) for amount in quote_amounts
+        multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+        base_value = value * multiplier
+        quote_amount_ok = any(
+            _numbers_match(
+                amount,
+                [base_value],
+                relative_tolerance=1e-2,
             )
-            if not value_found and value < 0:
-                value_found = any(
-                    _numbers_match(amount, [abs(base_value)])
-                    for amount in quote_amounts
+            for amount in quote_amounts
+        )
+        search_texts = list(texts)
+        value_found = quote_amount_ok or any(
+            _value_in_text(value, unit, text) for text in search_texts
+        )
+        if not value_found and value < 0:
+            value_found = any(
+                _value_in_text(abs(value), unit, text) for text in search_texts
+            )
+            if value_found:
+                warnings.append(
+                    f"{ref_id}: negative sign was not found as a literal; "
+                    "value matched by absolute amount and direction context"
                 )
-                if value_found:
-                    warnings.append(
-                        f"{ref_id}: negative sign was not found as a literal; "
-                        "value matched by absolute amount and direction context"
-                    )
-            elif not value_found and value > 0:
-                value_found = any(
-                    _numbers_match(amount, [-base_value])
-                    for amount in quote_amounts
+        elif not value_found and value > 0:
+            value_found = any(
+                _value_in_text(-value, unit, text) for text in search_texts
+            )
+            if value_found:
+                warnings.append(
+                    f"{ref_id}: evidence contains the negative of the reported "
+                    "magnitude; value matched by absolute amount"
                 )
-                if value_found:
-                    warnings.append(
-                        f"{ref_id}: evidence contains the negative of the reported "
-                        "magnitude; value matched by absolute amount"
-                    )
-        else:
-            value_found = any(_value_in_text(value, unit, text) for text in texts)
-            if not value_found and value < 0:
-                value_found = any(
-                    _value_in_text(abs(value), unit, text) for text in texts
-                )
-                if value_found:
-                    warnings.append(
-                        f"{ref_id}: negative sign was not found as a literal; "
-                        "value matched by absolute amount and direction context"
-                    )
-            elif not value_found and value > 0:
-                value_found = any(
-                    _value_in_text(-value, unit, text) for text in texts
-                )
-                if value_found:
-                    warnings.append(
-                        f"{ref_id}: evidence contains the negative of the reported "
-                        "magnitude; value matched by absolute amount"
-                    )
         if not value_found:
             if not _unit_supported(unit):
                 failure_kind = "unsupported_unit"

@@ -42,7 +42,7 @@ flowchart TD
     Evidence --> News["新闻分析师: news_impact"]
     Evidence --> Fundamentals["基本面分析师: fundamental_score"]
 
-    Market --> Research["研究经理: 多空辩论 -> research_conclusion"]
+    Market --> Research["研究经理: 多轮多空辩论 -> research_conclusion"]
     Sentiment --> Research
     News --> Research
     Fundamentals --> Research
@@ -149,7 +149,7 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 完整的 provider、LLM、role 插件实现、Jinja2 模板和 Mock 配方示例见[插件开发参考](docs/plugin-development.zh-CN.md)。项目本地的 `tests/` 与 `plugins/` 示例目录不会发布到 GitHub，因此指南中包含了可自行复制的示例。
 
-后续分析能力演进方向见[分析能力演进路线图](docs/analysis-roadmap.zh-CN.md)：PM 编排配置、Research Manager 多空辩论和专业分析师扩展。
+后续分析能力演进方向见[分析能力演进路线图](docs/analysis-roadmap.zh-CN.md)：Research Manager 多轮辩论、专业分析师扩展和校验逻辑纠偏。
 
 ## 配置说明
 

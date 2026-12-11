@@ -686,6 +686,18 @@ class ProjectManager(RoleBase):
                 )
             )
         errors = self._dedupe(errors)
+        all_errors = list(errors)
+        suppressed_finalize_errors: list[str] = []
+        blocking_errors = list(errors)
+        if errors and not enforce_blocking:
+            suppressed_finalize_errors = list(errors)
+            logger.warning(
+                get_i18n().t(
+                    "run.report_validation_suppressed",
+                    errors="; ".join(errors),
+                )
+            )
+            blocking_errors = []
 
         preset = draft_output.fields.get("preset", "default")
         audit = {
@@ -728,24 +740,29 @@ class ProjectManager(RoleBase):
             },
             "validation": {
                 "before": validation_before,
-                "after": errors,
+                "after": all_errors,
                 "rules": report_rule_validation,
                 "validation_only": not enforce_blocking,
-                "suppressed": suppressed_review_issues,
-                "status": "failed" if errors else "passed",
+                "suppressed": suppressed_review_issues
+                + suppressed_finalize_errors,
+                "suppressed_errors": suppressed_finalize_errors,
+                "status": "failed" if blocking_errors else "passed",
             },
-            "warnings": [
-                f"literal replacement {result['id']} left "
-                f"{result['remaining_outside_scope']} occurrence(s) of "
-                f"{result['old']!r} outside its scope"
-                for result in replacement_results
-                if result.get("status") == "applied"
-                and result.get("occurrence") == "all"
-                and int(result.get("remaining_outside_scope") or 0) > 0
-            ]
-            + list(review.fields.get("literal_replacement_warnings", []))
-            + list(review.fields.get("review_warnings", []))
-            + suppressed_review_issues,
+            "warnings": self._dedupe(
+                [
+                    f"literal replacement {result['id']} left "
+                    f"{result['remaining_outside_scope']} occurrence(s) of "
+                    f"{result['old']!r} outside its scope"
+                    for result in replacement_results
+                    if result.get("status") == "applied"
+                    and result.get("occurrence") == "all"
+                    and int(result.get("remaining_outside_scope") or 0) > 0
+                ]
+                + list(review.fields.get("literal_replacement_warnings", []))
+                + list(review.fields.get("review_warnings", []))
+                + suppressed_review_issues
+                + suppressed_finalize_errors
+            ),
             "final": {
                 "path": "",
                 "sha256": "",
@@ -766,13 +783,13 @@ class ProjectManager(RoleBase):
             "data_gaps": review.fields.get("data_gaps", []),
             "review_summary": review.narrative,
             "cited_evidence": review.cited_evidence,
-            "validation_errors": errors,
+            "validation_errors": all_errors,
             "required_sections": required_sections,
             "generated_files": [],
-            "status": "failed" if errors else "passed",
+            "status": "failed" if blocking_errors else "passed",
         }
 
-        if errors:
+        if blocking_errors:
             audit["status"] = "failed"
             attempt_files = write_review_attempt(
                 ctx.run_dir,
@@ -790,10 +807,10 @@ class ProjectManager(RoleBase):
             logger.error(
                 get_i18n().t(
                     "run.report_validation_failed",
-                    errors="; ".join(errors),
+                    errors="; ".join(blocking_errors),
                 )
             )
-            raise mark_error_logged(ReportValidationError(errors))
+            raise mark_error_logged(ReportValidationError(blocking_errors))
 
         generated_files = save_report_files(
             run_dir=ctx.run_dir,

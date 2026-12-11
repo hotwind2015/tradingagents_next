@@ -160,22 +160,26 @@ class CustomProjectManager(ProjectManager):
 
 当角色需要多个独立立场互相质疑、再由 judge 综合时，复用 `tradingagents/roles/debate.py`，不要复制执行代码。`ResearchManager` 和 `RiskManager` 是内置参考实现。
 
-角色侧的职责只有三件事：
+角色侧的职责只有四件事：
 
 1. 定义 `sides`（例如 `("bull", "bear")` 或 `("aggressive", "conservative", "neutral")`）
-2. 在 `prepare_context()` 注入上游输出和辩论占位变量
-3. 在 `analyze()` 中依次调用 `load_debate_config` → `prepare_evidence` → `resolve_phase_models` → `run_phase` → `run_judge` → `finalize_debate`
+2. 多轮辩论时声明额外阶段（例如 `extra_phases=("bull_rebuttal", "bear_rebuttal")`），并用 `round_limit` 限制可配置轮数
+3. 在 `prepare_context()` 注入上游输出和辩论占位变量（`debate_round`、`turn_kind`、`opponent_arguments`、`debate_history` 等）
+4. 在 `analyze()` 中依次调用 `load_debate_config` → `prepare_evidence` → `resolve_phase_models` → `run_phase`（按轮循环）→ `run_judge` → `finalize_debate`
 
 模板在同一条 YAML 下声明 `debate` 段，每个阶段提供 `prompts.system/user/forced_final/output_repair`：
 
 ```yaml
 debate:
-  max_rounds: 1
+  max_rounds: 1                 # RM 支持 1-3（默认 2）；Risk 固定 1
   max_tool_rounds_per_turn: 1
   max_output_repairs: 1
   max_citations_per_turn: 24
   max_key_points: 10
   max_evidence_per_claim: 3
+  history_mode: last_round      # last_round | full
+  max_history_chars: 8000
+  history_earlier_turn_chars: 1200
   aggressive_model_tier: quick
   conservative_model_tier: quick
   neutral_model_tier: quick
@@ -185,6 +189,8 @@ debate:
   # conservative / neutral / judge 同理
 ```
 
+多轮辩论的阶段名与 `max_rounds` 对应：第 1 轮执行 `sides` 中的开篇阶段，第 2..N 轮执行额外阶段（如 `bull_rebuttal` / `bear_rebuttal`），最后由 judge 综合。`run_phase(phase_key=..., turn_kind=..., debate_round=...)` 可让同一份统计和模板区分开篇与 rebuttal。
+
 约定：
 
 - 各辩论方输出 `argument` + `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台汇总
@@ -192,7 +198,8 @@ debate:
 - `max_key_points` / `max_evidence_per_claim` / `max_citations_per_turn` 会渲染进阶段提示词，模板应明确写出上限
 - user 消息应重申 `{{ output_language }}`，避免模型跟随证据或上游分析的语言
 - judge 输出角色最终合同字段，并用 `key_evidence_summary` 派生最终引用
-- transcript 写入 `outputs/<role>_debate.json`，不改动角色对外输出字段
+- transcript 写入 `outputs/<role>_debate.json`，每轮 turn 记录 `round` / `phase`，不改动角色对外输出字段
+- `history_mode=last_round`（默认）保留最近一轮完整内容、更早轮次截断；`full` 保留全部但受 `max_history_chars` 总长度限制
 - `max_rounds` 超出已实现范围时必须显式报错，不能静默降级
 - 引用数、每条论点证据数和引用总数超限时只告警，不静默裁剪论点
 
