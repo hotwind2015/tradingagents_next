@@ -391,10 +391,19 @@ def _quote_unit_amounts(quote: str) -> list[float]:
 def _value_in_text(value: float, unit: str, text: str) -> bool:
     multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
     base_value = value * multiplier
+    # Values reported in display units (万/亿) are rounded; allow a looser
+    # tolerance when comparing against raw base-unit numbers.
+    plain_tolerance = 1e-2 if multiplier != 1.0 else None
     for number, text_multiplier in _iter_numbers_with_units(text):
         if text_multiplier is None:
-            if _numbers_match(number, [value]) or _numbers_match(
-                number, [base_value]
+            if _numbers_match(
+                number,
+                [value],
+                relative_tolerance=plain_tolerance,
+            ) or _numbers_match(
+                number,
+                [base_value],
+                relative_tolerance=plain_tolerance,
             ):
                 return True
         elif _numbers_match(
