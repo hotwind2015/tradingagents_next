@@ -1,0 +1,215 @@
+# 人工审核与修正指南（用户版）
+
+> 面向使用者的操作指南。校验内部规则、`failure_kind` 和 raw 证据排查见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)。
+
+## 1. 什么时候需要人工审核
+
+常见场景：
+
+- `tradingagents validation` 显示某个角色存在 `rejected` 数据引用
+- 报告在最终定稿阶段失败，例如字面替换未覆盖、引用无效、缺少章节
+- 你发现报告中的数值、单位、期间或口径与证据不一致
+- 你想在重新运行前修正某个角色的 `data_refs` 或文本结论
+
+`partial`（期间/口径未完全核实）默认只记录 warning，不一定需要人工修正；如果它影响关键结论，建议处理。
+
+## 2. 先定位问题
+
+```bash
+# 查看 run 当前阶段和下一步
+tradingagents status --run-id <run_id>
+
+# 查看校验汇总
+tradingagents validation --run-id <run_id>
+
+# 只查看某个角色
+tradingagents validation --run-id <run_id> --role news_analyst
+```
+
+`status` 的 `next_action` 会提示：
+
+| next_action | 含义 |
+|---|---|
+| `adjust` | 存在被拒绝的数据引用，需要修正 |
+| `inspect_finalize_error` | 最终报告校验失败，需要检查审核记录 |
+| `run_review` / `finalize` | 还停留在审核/定稿阶段 |
+| `complete` | 已完成 |
+
+## 3. 标准修正流程
+
+```text
+status / validation
+  -> 生成 suggestions.json
+  -> 检查 adjustments 和 manual_review
+  -> 填写需要人工判断的字段
+  -> adjust --dry-run 预览
+  -> adjust --file 应用
+  -> run --resume 从受影响角色之后继续
+```
+
+### 3.1 生成修正建议
+
+```bash
+tradingagents validation --run-id <run_id> \
+  --suggest-corrections runs/<run_id>/suggestions.json
+```
+
+文件包含：
+
+- `adjustments`：可以自动修正的项，例如 10x 数值错误
+- `manual_review`：需要人工判断的项，例如单位不识别、口径不清、派生值缺公式
+
+### 3.2 检查并填写 `manual_review`
+
+`manual_review` 默认 `confirmed: false`，不会被自动执行。确认后填写：
+
+- `field`：要修正的字段，例如 `value`、`unit`、`period`、`basis`、`formula`
+- `new_value`：新的值
+- `reason`：修正原因
+- `confirmed: true`
+
+示例：
+
+```json
+{
+  "role": "news_analyst",
+  "ref_id": "DR006",
+  "confirmed": true,
+  "field": "value",
+  "new_value": 17.3,
+  "new_unit": "亿元",
+  "reason": "证据为 17.30 亿元，原值为 10x 错误",
+  "evidence_ids": ["ev-0028"]
+}
+```
+
+同时修改数值和单位时，使用 `new_value` + `new_unit`，可以保留 `17.3 亿元` 这样的表达。
+
+### 3.3 预览，不写文件
+
+```bash
+tradingagents adjust --run-id <run_id> \
+  --file runs/<run_id>/suggestions.json \
+  --dry-run
+```
+
+预览会显示每条修正的旧值、新值和校验结果。
+
+### 3.4 应用修正
+
+```bash
+tradingagents adjust --run-id <run_id> \
+  --file runs/<run_id>/suggestions.json
+```
+
+修正不会覆盖原始角色输出，而是追加 `manual_adjustments` 审计记录，并删除受影响的下游缓存。
+
+### 3.5 继续运行
+
+```bash
+tradingagents run --resume <run_id> --config <原配置>
+```
+
+`--resume` 会自动使用原 run 的标的；不要再传 `--ticker`。
+
+## 4. 示例：修正一个 10x 数值
+
+`validation` 显示：
+
+```text
+news_analyst: rejected
+DR006: value was not found in the cited evidence
+report 173 亿元, closest evidence 17.3 亿元
+```
+
+操作：
+
+```bash
+tradingagents validation --run-id <run_id> \
+  --suggest-corrections runs/<run_id>/suggestions.json
+```
+
+在 `suggestions.json` 中确认或填写：
+
+```json
+{
+  "role": "news_analyst",
+  "ref_id": "DR006",
+  "confirmed": true,
+  "field": "value",
+  "new_value": 17.3,
+  "new_unit": "亿元",
+  "reason": "证据为 17.30 亿元，原值 173 亿元为 10x 错误",
+  "evidence_ids": ["ev-0028"]
+}
+```
+
+然后：
+
+```bash
+tradingagents adjust --run-id <run_id> --file runs/<run_id>/suggestions.json --dry-run
+tradingagents adjust --run-id <run_id> --file runs/<run_id>/suggestions.json
+tradingagents run --resume <run_id> --config <原配置>
+```
+
+## 5. 示例：报告定稿失败
+
+`status` 显示 `next_action=inspect_finalize_error` 时，检查：
+
+```text
+runs/<run_id>/outputs/report_review.json
+runs/<run_id>/report/review_history.json
+runs/<run_id>/report/attempts/<NNN>/review.json
+```
+
+常见原因：
+
+- 字面替换只改了部分出现位置，全文仍有旧值
+- 引用 ID 无效或不存在
+- 缺少必需章节
+- 报告数字与证据不一致
+- PM 审核提出了 `impact=analysis` 的问题
+
+处理原则：
+
+- `text_only` 问题：优先用 `adjust` 修正上游文本或 Reporter 草稿
+- `analysis` 问题：说明错误已经影响分析结论，通常需要你决定是否重新分析
+- 当前没有自动重写全文的 revision loop；不要直接手改最终报告来绕过校验
+
+如果问题来自上游数据引用，按第 3 节修正后 resume；如果问题在报告结构或分析结论本身，建议重新运行或明确接受限制后再定稿。
+
+## 6. 可以修正什么
+
+`data_refs` 字段：
+
+`value`、`unit`、`period`、`basis`、`metric`、`evidence_ids`、`quote`、`source_path`、`formula`、`inputs`
+
+文本字段：
+
+`narrative`、`research_conclusion`、`bull_case`、`bear_case`、`draft_report`
+
+命令行单条修正示例：
+
+```bash
+tradingagents adjust --run-id <run_id> --role fundamentals_analyst \
+  --ref-id fund-001 --field value --new-value 6.45 \
+  --reason "归母净利润应为 6.45 亿" --evidence-id ev-0004
+```
+
+## 7. 安全规则
+
+- 不要编造修正值；以证据和 `source_path`/`quote` 为准
+- 保留原始 `evidence_ids`，不要用 `df-*` 反馈 ID 代替证据 ID
+- `--allow-unverified` 只在你明确接受未验证值时使用
+- 修正后会清理下游缓存，`--resume` 会重新运行受影响角色
+- 修改模型、提示词或数据源后，不建议直接 resume；建议新开 run
+- 原始角色输出和审核 attempt 都会保留，便于复盘
+
+## 8. 常见问题
+
+- 不知道该改 `value` 还是 `unit`：看 `validation` 的 `report` 快照和证据单位
+- `manual_review` 太多：优先处理高影响、阻断项；低频单位/口径问题可以逐案确认
+- 修正后仍失败：重新运行 `validation`，确认是否还有 `rejected`
+- 报告审核反复失败：检查 `report/attempts/` 是否使用了同一份草稿和同样的替换
+
+更多排查细节见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)；使用问题见 [`user-faq.zh-CN.md`](user-faq.zh-CN.md)。

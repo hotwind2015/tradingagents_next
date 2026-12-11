@@ -110,6 +110,8 @@ tradingagents run --ticker 300432 --config ./config/default_cn.yaml
 
 The current AKShare plugin has no A-share social-sentiment providers, so the Sentiment Analyst will explicitly disclose that coverage gap.
 
+The A-share market snapshot is enriched with PE/PB, total/circulating market cap, industry, share counts, and listing date from Eastmoney when available. Disable this with `akshare_kline.enrich_valuation` / `enrich_company_info`.
+
 The `quick` and `deep` tiers can use different providers, models, endpoints, and key environment variables. API keys still come from `.env` or environment variables; `config/default.yaml` and user recipes only store endpoints and runtime parameters:
 
 ```yaml

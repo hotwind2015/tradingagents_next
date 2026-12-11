@@ -1,0 +1,109 @@
+# Agent Skills 使用说明
+
+> 适用于 OpenCode 等支持 skills 的 Agent 环境。没有 Agent 环境时，直接使用 CLI 即可。
+
+## 1. skills 是什么
+
+skills 是 Agent 的可复用操作说明，负责把常用 CLI 和产物读取流程固定下来：
+
+- 不需要每次重新说明命令
+- 输出格式统一
+- 只读操作和修改操作有明确边界
+
+skills 不替代业务逻辑；底层仍调用 `tradingagents status`、`selftest`、`validation` 等命令。
+
+## 2. 注册
+
+项目级 skills 位于：
+
+```text
+skills/
+  flow-verify/SKILL.md
+  run-audit/SKILL.md
+  validation-triage/SKILL.md
+```
+
+在 `opencode.json` 中注册：
+
+```json
+{
+  "skills": ["./skills"]
+}
+```
+
+重新加载配置后，Agent 会看到这些 skill。
+
+## 3. flow-verify
+
+**用途**：流程、resume、审核、定稿或 `status` 相关改动后，跑离线回归。
+
+```text
+@flow-verify 检查这次流程改动
+```
+
+它会：
+
+1. 运行 `tradingagents selftest --suite flow`
+2. 检查 `summary.failed = 0`
+3. 审阅 Markdown/JSON 报告和失败场景产物
+4. 不通过降低断言标准来让测试变绿
+
+报告默认在 `runs/_selftest/flow_<timestamp>/`。
+
+## 4. run-audit
+
+**用途**：只读审计一个 run，回答“卡在哪、为什么失败、能不能继续”。
+
+```text
+@run-audit 看一下 20261211_024844_4b35e3
+```
+
+它会：
+
+1. 运行 `tradingagents status --run-id <id> --format json`
+2. 必要时运行 `tradingagents validation --run-id <id>`
+3. 汇报 phase、status、缺失角色、blocked、attempt、最近错误和 next_action
+
+不修改 run 目录。
+
+## 5. validation-triage
+
+**用途**：汇总 data_refs/规则失败，生成修正建议，预览 adjust。
+
+```text
+@validation-triage 汇总这个 run 的 rejected data_refs
+```
+
+它会：
+
+1. `tradingagents validation --run-id <id>`
+2. 生成 `suggestions.json`
+3. 区分 `adjustments` 和 `manual_review`
+4. 用 `adjust --dry-run` 预览
+5. 应用前必须得到用户确认
+
+不编造修正值，不擅自把 `manual_review` 标记为已确认。
+
+## 6. 输出约定
+
+- flow-verify：Markdown + JSON 报告
+- run-audit：终端摘要，必要时写 `run_report.md`
+- validation-triage：终端汇总 + `suggestions.json`
+
+## 7. 边界
+
+- skills 只封装现有 CLI/脚本，不复制分析、校验或报告业务逻辑
+- 只读 skill 不得修改 run
+- 修改类 skill 必须先预览，再由用户确认
+- 不把真实 API Key、密钥或敏感数据写入 skill 输出
+
+## 8. 扩展
+
+新增 skill 时：
+
+1. 在 `skills/<id>/SKILL.md` 写清触发条件、步骤、验收和边界
+2. 需要脚本时放在 `skills/<id>/scripts/`
+3. 需要参考文档时放在 `skills/<id>/references/`
+4. 先确保对应 CLI/脚本稳定，再封装 skill
+
+详见 [`../skills/README.md`](../skills/README.md)。

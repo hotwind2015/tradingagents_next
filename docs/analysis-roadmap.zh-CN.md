@@ -316,6 +316,7 @@ team:
 - 新增 provider 应优先保持 evidence type 语义稳定，避免分析师频繁改 `consumes`
 - 报告关键类型必须遵守 canonical payload 合同；新增 provider 直接输出 canonical 结构，不通过配置 alias 注册表做兼容
 - provider 结构差异统一在 `tradingagents/providers/canonical.py` 收口，`DataRouter` 落盘前校验并记录 schema 问题
+- A 股快照已尽量对齐 Yahoo 的估值/公司身份字段（PE/PB、市值、行业、股本、上市日期），通过 `akshare_kline.enrich_valuation` / `enrich_company_info` 控制
 
 **下一项数据专项（AKShare 补充）**：
 
@@ -374,3 +375,37 @@ team:
 Risk Manager 三方辩论已作为 `debate.py` 的第二个使用方完成验证；Research Manager 多轮辩论已实现默认 2 轮。后续新增辩论式角色继续复用该模块。
 
 PM 编排和 `debate.py` 是后续扩展的基础：先把执行模型、依赖、缓存、引用和错误边界打稳，后面的辩论和角色扩展才不会变成堆代码。当前分析主流程已基本定型，重点转向流程可观测性、自动化验证和工具化。
+
+## 9. v1.0 里程碑（已确认）
+
+v1.0 定位为**核心分析稳定版**，冻结新分析能力，集中稳定性、测试、文档和发版。
+
+**范围**：
+
+- 纳入：核心分析流程、RM 多轮/Risk 三方辩论、美股与 A 股核心数据对齐、报告审核/finalize、流程状态与离线回归、skills、双语文档与 release notes
+- 纳入：用户文档（安装/运行/配置概览/人工审核/FAQ）、开发文档 review、可运行的 plugin examples
+- 不纳入：专业分析师扩展、A 股社交情绪 provider、Portfolio/回测/交易执行、大规模新增 validation 规则
+
+**文档、示例与测试**：
+
+- 用户文档中文优先：`user-guide.zh-CN.md`、`manual-review.zh-CN.md`、`user-faq.zh-CN.md`、`configuration.zh-CN.md`
+- 运行时配置放用户文档，插件/role/rule 扩展配置放开发文档，避免重复
+- skills 文档独立成 `docs/skills.zh-CN.md`
+- examples 不强制使用产品内部的 LangChain/LangGraph 角色实现；采用 `RoleBase` + `.j2` + `llm_client.invoke()` 的简单路径
+- examples 由浅入深：最小 provider、自定义 role、validation rule、简单完整团队（从 legacy 复制/清理，mock 数据）
+- 产品完整代码作为最深化参考，不再复制一套 LangChain 全链路示例
+- 完整 `tests/` 暂不纳入 Git；正式回归入口为 `tradingagents selftest --suite flow` 和 examples smoke
+- 若后续启用 Git 跟踪 tests，先清理为 unit/integration/smoke 分层，并移除本地临时资产
+
+**默认校验策略**：
+
+- 核心事实阻断：rejected、下游 `downstream_allowed=false`、最终报告确定性错误、PM 审核 high/analysis 问题
+- `partial` 允许通过并保留 warning，报告披露 period/basis 未核实
+- `validation-only` 仅用于本地调试，不作为 v1.0 默认值
+
+**验收**：
+
+- `tradingagents selftest --suite flow` 全绿
+- 至少 2 个美股 + 2 个 A 股真实 run 在默认阻断模式下完成，或有明确、可执行的修正路径
+- 无已知高影响流程/校验 bug
+- 文档、示例、双语 release notes、tag 完整；已知限制明确披露

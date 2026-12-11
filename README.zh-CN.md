@@ -110,6 +110,8 @@ tradingagents run --ticker 300432 --config ./config/default_cn.yaml
 
 当前 AKShare 插件没有 A 股社交情绪数据源，Sentiment Analyst 会明确披露该数据缺口。
 
+A 股行情快照会尽量从东方财富补充 PE/PB、总市值/流通市值、行业、总股本/流通股和上市日期；可通过 `akshare_kline` 的 `enrich_valuation` / `enrich_company_info` 关闭。
+
 `quick` 和 `deep` 可以分别使用不同的 provider、模型、端点和 Key 环境变量。API Key 仍通过 `.env` / 环境变量提供，`config/default.yaml` 或用户配置只保存端点与运行参数：
 
 ```yaml

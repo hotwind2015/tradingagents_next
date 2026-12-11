@@ -1,0 +1,194 @@
+# 用户指南
+
+> 面向使用 TradingAgents Next 做股票研究分析的用户。  
+> 本文不涉及插件开发；扩展 provider、role 或 validation rule 请阅读 [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)。
+
+## 1. 这个工具做什么
+
+TradingAgents Next 读取行情、新闻、财务和宏观证据，运行一组分析角色，生成一份带证据引用的研究报告。
+
+它会：
+
+- 采集并保存证据
+- 运行市场、情绪、新闻、基本面分析
+- 运行多空研究和风险辩论
+- 生成报告草稿，由项目经理审核并定稿
+- 保存证据、角色输出、审核记录和最终报告
+
+它不会：
+
+- 执行交易
+- 提供保证收益的结论
+- 替代你自己的投资判断
+
+报告中的方向、情景和价格区间只作为研究参考，不构成投资建议。
+
+## 2. 安装
+
+要求 Python 3.11+。
+
+```bash
+pip install -e .
+```
+
+如需 Anthropic 或 Google 模型：
+
+```bash
+pip install -e ".[anthropic]"
+pip install -e ".[google]"
+```
+
+## 3. 第一次运行
+
+### 美股
+
+```bash
+tradingagents run --ticker AAPL
+```
+
+默认使用 `config/default.yaml`，数据来自 yfinance 和 FRED。
+
+### A 股
+
+```bash
+tradingagents run --ticker 300432 --config ./config/default_cn.yaml
+```
+
+A 股配置使用 AKShare，不需要 FRED。A 股社交情绪数据当前缺失，报告会明确披露。
+
+### API Key
+
+在项目根目录创建 `.env`：
+
+```dotenv
+TRADINGAGENTS_LLM_API_KEY=your-api-key
+TRADINGAGENTS_LLM_MODEL=gpt-4o-mini
+# 可选：兼容 OpenAI 的自定义端点
+# TRADINGAGENTS_LLM_BASE_URL=https://your-provider.example/v1
+
+# 仅美股默认配置需要 FRED
+TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
+```
+
+不要把包含真实密钥的 `.env` 提交到版本库。
+
+## 4. 运行产物
+
+```text
+runs/<run_id>/
+  evidence_manifest.json     # 证据清单
+  raw/                       # 原始证据
+  prompts/                   # 实际使用的提示词
+  outputs/                   # 各角色输出、审核摘要、数据反馈
+  report/                    # 报告草稿、审核 attempt、最终报告
+  run.log                    # 运行日志
+```
+
+最终报告通常在：
+
+```text
+runs/<run_id>/report/<ticker>_<preset>_<lang>_<run_id>.md
+runs/<run_id>/report/<ticker>_<preset>_<lang>_<run_id>.html
+```
+
+## 5. 常用配置
+
+完整配置说明见 [`configuration.zh-CN.md`](configuration.zh-CN.md)。
+
+最常见的调整：
+
+```bash
+# 指定配置
+tradingagents run --ticker AAPL --config ./config/default.yaml
+
+# 指定输出语言
+tradingagents run --ticker AAPL --lang en-US
+
+# 临时覆盖配置
+tradingagents run --ticker AAPL --set models.deep.model=gpt-4o
+
+# 指定插件目录
+tradingagents run --ticker AAPL --plugin-dir ./my_plugins
+```
+
+`--set` 适合临时实验；长期配置请写入自己的 YAML 文件。
+
+## 6. 分析过程中的人工审核
+
+系统会做两类检查：
+
+1. **角色输出的数据引用校验**：`data_refs` 中的数值、单位、期间、证据 ID 是否成立。
+2. **最终报告审核**：引用、必需章节、交易建议措辞、披露项和数字错误。
+
+默认情况下，被拒绝的核心事实会阻断下游；`partial`（期间或口径未完全核实）会保留 warning，但允许继续。报告的已知限制会写入报告。
+
+人工审核是目前相对需要手工处理的环节。典型流程：
+
+```bash
+# 1. 看 run 卡在哪
+tradingagents status --run-id <run_id>
+
+# 2. 看校验结果
+tradingagents validation --run-id <run_id>
+
+# 3. 生成修正建议
+tradingagents validation --run-id <run_id> \
+  --suggest-corrections runs/<run_id>/suggestions.json
+
+# 4. 检查并修改 suggestions.json（确认 manual_review 项）
+# 5. 预览
+tradingagents adjust --run-id <run_id> \
+  --file runs/<run_id>/suggestions.json --dry-run
+
+# 6. 应用并继续
+tradingagents adjust --run-id <run_id> \
+  --file runs/<run_id>/suggestions.json
+tradingagents run --resume <run_id> --config <原配置>
+```
+
+`adjust` 不会覆盖原始输出，而是追加 `manual_adjustments`，并清理下游缓存。
+
+完整的逐步说明、`suggestions.json` 示例、报告定稿失败处理和安全规则见：
+
+- [`manual-review.zh-CN.md`](manual-review.zh-CN.md)：人工审核与修正指南（用户版）
+- [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验内部规则、`failure_kind` 和 raw 证据排查
+
+## 7. 查看运行状态和恢复
+
+```bash
+tradingagents status --run-id <run_id>
+tradingagents status --run-id <run_id> --format json
+```
+
+输出阶段、完成角色、Reporter、PM 审核、最终报告、审核尝试、最近错误和建议下一步。
+
+`--resume` 会复用已有角色缓存；修改配置后能否安全复用缓存，目前需要你自己确认。修复数据或报告问题后，推荐流程是：
+
+```text
+validation -> 检查/修改 suggestions -> adjust -> run --resume
+```
+
+## 8. Agent 环境中的 skills
+
+如果你使用 OpenCode 等支持 skills 的 Agent 环境，可以直接使用：
+
+- `@flow-verify`：跑离线流程回归
+- `@run-audit`：只读审计一个 run
+- `@validation-triage`：汇总校验失败并预览修正
+
+详见 [`skills.zh-CN.md`](skills.zh-CN.md)。
+
+## 9. 已知限制
+
+- A 股社交/股吧情绪数据缺失，Sentiment Analyst 以公司新闻为主
+- AKShare 东方财富接口可能限流；快照估值补充可以关闭
+- 长报告可能触发模型输出长度限制
+- 报告审核暂不自动重写全文；失败后需要人工判断
+- 不提供交易执行、组合管理或回测
+
+## 10. 下一步
+
+- 先运行一次美股或 A 股分析，查看 `runs/<run_id>/report/`
+- 遇到校验失败，用 `validation` 和 `adjust` 处理
+- 需要扩展数据或角色，阅读 [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)
+- 需要了解流程和缓存，阅读 [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md)

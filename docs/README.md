@@ -5,17 +5,30 @@
 
 ## 当前阶段
 
-**阶段二收尾：分析主流程定型，进入流程平台化专项**
+**阶段二收尾：分析主流程定型，进入 v1.0 稳定化**
+
+v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。
 
 推进顺序：
 
-1. 流程平台化专项：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
-2. AKShare 数据补充：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环
-3. 分析精雕与专业分析师扩展
+1. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流
+2. AKShare 核心对齐：已完成快照估值/公司身份补充；限流、缓存、备用源后续专项
+3. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题，后续只按专项补期间标签、关键指标 partial 策略和 PM replacement 重试，暂不继续扩大 validation 范围。当前转入 flow/skill 专项，专项完成后再安排 AKShare 数据补充。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入 flow/skill 专项和 v1.0 稳定化，暂不继续扩大 validation 范围或新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
 
 ## 推荐阅读顺序
+
+使用项目：
+
+1. [`../README.zh-CN.md`](../README.zh-CN.md)：安装和快速开始
+2. [`user-guide.zh-CN.md`](user-guide.zh-CN.md)：完整使用流程
+3. [`manual-review.zh-CN.md`](manual-review.zh-CN.md)：人工审核与修正
+4. [`configuration.zh-CN.md`](configuration.zh-CN.md)：常用配置调整
+5. [`user-faq.zh-CN.md`](user-faq.zh-CN.md)：常见问题
+6. [`skills.zh-CN.md`](skills.zh-CN.md)：Agent 环境中的 skills
+
+开发或维护项目：
 
 1. [`AGENTS.md`](../AGENTS.md)：开发规范、提交要求、PM/角色/证据/LLM 边界
 2. 本页：文档索引和当前阶段
@@ -23,8 +36,6 @@
 4. [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md)：分析能力演进路线图
 5. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
 6. [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验失败后的定位、修正与恢复指南
-7. [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md)：长报告输出限制的后续预案
-8. [`../README.zh-CN.md`](../README.zh-CN.md)：安装、运行、配置和产物说明
 
 英文文档：
 
@@ -35,6 +46,11 @@
 
 | 文档 | 用途 | 何时阅读 |
 |---|---|---|
+| [`user-guide.zh-CN.md`](user-guide.zh-CN.md) | 安装、运行、产物、人工审核概览、resume、status | 首次使用或日常分析时 |
+| [`manual-review.zh-CN.md`](manual-review.zh-CN.md) | 人工审核与修正的逐步说明、示例和安全规则 | 出现 rejected、定稿失败或需要 adjust 时 |
+| [`configuration.zh-CN.md`](configuration.zh-CN.md) | 模型、数据源、语言、编排、辩论、校验等常用配置 | 调整运行配置时 |
+| [`user-faq.zh-CN.md`](user-faq.zh-CN.md) | 常见场景 Q/A | 遇到运行、数据、校验或报告问题时 |
+| [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage 时 |
 | [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md) | 端到端流程、run 状态、缓存、resume、校验门禁和失败重试 | 修改 run/resume/PM workflow 或设计自动化测试前 |
 | [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
 | [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md) | provider / role / LLM 插件开发，YAML 提示词和 review 模板 | 新增或修改插件时 |
