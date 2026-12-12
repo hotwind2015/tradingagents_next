@@ -38,6 +38,11 @@ _TEXT_FIELDS = {
     "research_conclusion",
     "bull_case",
     "bear_case",
+    "risk_assessment",
+    "aggressive_view",
+    "conservative_view",
+    "neutral_view",
+    "market_outlook",
     "draft_report",
 }
 TEXT_FIELDS = _TEXT_FIELDS

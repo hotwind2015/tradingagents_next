@@ -95,6 +95,9 @@ prompts:
     Deterministic validation errors:
     {{ validation_errors | tojson }}
 
+    Manual review notes (non-blocking; flag for human review):
+    {{ review_notes | tojson }}
+
     Allowed evidence IDs:
     {{ allowed_evidence_ids | join(", ") if allowed_evidence_ids else "none" }}
 

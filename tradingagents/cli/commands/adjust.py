@@ -48,6 +48,11 @@ def add_adjust_subparser(
             "research_conclusion",
             "bull_case",
             "bear_case",
+            "risk_assessment",
+            "aggressive_view",
+            "conservative_view",
+            "neutral_view",
+            "market_outlook",
             "draft_report",
         ],
         help=i18n.t(n("field_help")),
@@ -114,7 +119,9 @@ def run_adjust_command(args: argparse.Namespace, i18n: I18n) -> int:
             return 0
 
         if not args.role or not args.field or not args.new_value or not args.reason:
-            raise ValueError("--role, --field, --new-value and --reason are required")
+            raise ValueError(
+                "--role, --field, --new-value and --reason are required"
+            )
         if args.field in TEXT_FIELDS:
             if not args.old_text:
                 raise ValueError("--old-text is required for text fields")
@@ -129,7 +136,9 @@ def run_adjust_command(args: argparse.Namespace, i18n: I18n) -> int:
                 dry_run=args.dry_run,
             )
             adjustment = result["adjustment"]
-            message_key = "text_dry_run" if result["dry_run"] else "text_applied"
+            message_key = (
+                "text_dry_run" if result["dry_run"] else "text_applied"
+            )
             print(
                 i18n.t(
                     n(message_key),

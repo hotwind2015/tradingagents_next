@@ -36,7 +36,9 @@ from tradingagents.report.validation import (
     ReportValidationError,
     apply_literal_replacements,
     apply_section_patches_detailed,
+    citation_review_notes,
     normalize_literal_replacements,
+    report_fixes_from_rule_issues,
     sections_overlap,
     validate_report,
 )
@@ -186,6 +188,7 @@ class ProjectManager(RoleBase):
             "analyst_outputs": self._analyst_payload(ctx),
             "evidence_index": self._evidence_index(ctx),
             "validation_errors": [],
+            "review_notes": [],
             "allowed_evidence_ids": sorted(ctx.evidence.evidence_ids),
             "draft_report": "",
             "data_feedback": ctx.shared_state.get("data_feedback")
@@ -197,6 +200,7 @@ class ProjectManager(RoleBase):
         ctx: "AnalystContext",
         draft_report: str,
         validation_errors: list[str] | None = None,
+        review_notes: list[str] | None = None,
     ) -> RoleOutput:
         """使用 YAML + Jinja2 审核 spec 对报告草稿做一次有界语义审核。"""
         if not isinstance(draft_report, str) or not draft_report.strip():
@@ -211,6 +215,7 @@ class ProjectManager(RoleBase):
         prompt_ctx = self.prepare_context(ctx)
         prompt_ctx["draft_report"] = draft_report
         prompt_ctx["validation_errors"] = list(validation_errors or [])
+        prompt_ctx["review_notes"] = list(review_notes or [])
 
         renderer.validate_variables(self.template, set(prompt_ctx.keys()))
         rendered = renderer.render(self.template, prompt_ctx)
@@ -633,6 +638,14 @@ class ProjectManager(RoleBase):
         errors.extend(
             self._literal_replacement_errors(replacement_results, final_report)
         )
+        report_fixes = report_fixes_from_rule_issues(
+            report_rule_validation, final_report
+        )
+        review_notes = citation_review_notes(final_report)
+        if review_notes:
+            logger.warning(
+                "report finalize manual review: " + "; ".join(review_notes)
+            )
         if report_rule_validation:
             for issue in report_rule_validation.get("issues", []):
                 if issue.get("blocking"):
@@ -742,10 +755,12 @@ class ProjectManager(RoleBase):
                 "before": validation_before,
                 "after": all_errors,
                 "rules": report_rule_validation,
+                "fixes": report_fixes,
                 "validation_only": not enforce_blocking,
                 "suppressed": suppressed_review_issues
                 + suppressed_finalize_errors,
                 "suppressed_errors": suppressed_finalize_errors,
+                "manual_review": review_notes,
                 "status": "failed" if blocking_errors else "passed",
             },
             "warnings": self._dedupe(
@@ -760,6 +775,7 @@ class ProjectManager(RoleBase):
                 ]
                 + list(review.fields.get("literal_replacement_warnings", []))
                 + list(review.fields.get("review_warnings", []))
+                + review_notes
                 + suppressed_review_issues
                 + suppressed_finalize_errors
             ),
@@ -784,6 +800,7 @@ class ProjectManager(RoleBase):
             "review_summary": review.narrative,
             "cited_evidence": review.cited_evidence,
             "validation_errors": all_errors,
+            "manual_review": review_notes,
             "required_sections": required_sections,
             "generated_files": [],
             "status": "failed" if blocking_errors else "passed",
@@ -1143,6 +1160,7 @@ class ProjectManager(RoleBase):
                             self._validation_errors_for_review(
                                 ctx, draft_output, draft
                             ),
+                            citation_review_notes(draft),
                         )
                     except Exception as exc:
                         self.record_review_failure(

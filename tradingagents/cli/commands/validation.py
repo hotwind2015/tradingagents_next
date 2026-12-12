@@ -10,7 +10,9 @@ from pathlib import Path
 from tradingagents.config.settings import get_env_settings
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.models.evidence import EvidenceManifest
+from tradingagents.report.validation import report_fixes_from_rule_issues
 from tradingagents.roles.base import RoleOutput
+from tradingagents.run.adjustments import TEXT_FIELDS
 from tradingagents.utils import I18n
 from tradingagents.validation import run_validation_rules
 
@@ -39,6 +41,11 @@ def add_validation_subparser(
         help=i18n.t(n("format_help")),
     )
     parser.add_argument("--output", help=i18n.t(n("output_help")))
+    parser.add_argument(
+        "--attempt",
+        type=int,
+        help=i18n.t(n("attempt_help")),
+    )
     parser.add_argument(
         "--suggest-corrections",
         help=i18n.t(n("suggest_help")),
@@ -98,17 +105,117 @@ def _build_summary(run_id: str, outputs: dict[str, RoleOutput]) -> dict:
         rules = fields.get("rule_validation")
         if not drift and not rules:
             continue
-        roles[role_id] = {
+        role_summary = {
             "data_ref_validation": drift,
             "rule_validation": rules,
         }
+        roles[role_id] = role_summary
     return {"run_id": run_id, "roles": roles}
+
+
+def _load_report_review(
+    run_dir: Path, attempt: int | None
+) -> tuple[dict | None, str]:
+    """Load the newest (or requested) report review attempt."""
+    attempts_dir = run_dir / "report" / "attempts"
+    candidates: list[tuple[int, Path]] = []
+    if attempts_dir.exists():
+        for child in attempts_dir.iterdir():
+            if not child.is_dir() or not child.name.isdigit():
+                continue
+            review_path = child / "review.json"
+            if review_path.exists():
+                candidates.append((int(child.name), review_path))
+    candidates.sort()
+    if attempt is not None:
+        candidates = [item for item in candidates if item[0] == attempt]
+    if candidates:
+        _, path = candidates[-1]
+    else:
+        path = run_dir / "outputs" / "report_review.json"
+        if not path.exists():
+            return None, ""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, str(path)
+    return (payload if isinstance(payload, dict) else None), str(path)
+
+
+def _summarize_report(review: dict | None, path: str) -> dict | None:
+    """Extract the report-stage validation and fix suggestions for the summary."""
+    if not review:
+        return None
+    validation = review.get("validation") or {}
+    rules = validation.get("rules") or {}
+    report_text: str | None = None
+    draft_path = Path(path).parent / "draft.md"
+    if draft_path.is_file():
+        try:
+            report_text = draft_path.read_text(encoding="utf-8")
+        except OSError:
+            report_text = None
+    return {
+        "attempt": review.get("attempt"),
+        "review_id": review.get("review_id"),
+        "path": path,
+        "verdict": review.get("verdict"),
+        "status": validation.get("status") or review.get("status"),
+        "validation_before": validation.get("before") or [],
+        "validation_after": validation.get("after") or [],
+        "suppressed": validation.get("suppressed") or [],
+        "manual_review": validation.get("manual_review")
+        or review.get("manual_review")
+        or [],
+        "rules": rules,
+        "fixes": validation.get("fixes")
+        or report_fixes_from_rule_issues(rules, report_text),
+    }
 
 
 def _format_text(summary: dict, i18n: I18n) -> str:
     node = "cli.subcommands.validation"
     n = lambda key: f"{node}.{key}"
     lines = [i18n.t(n("title"), run_id=summary["run_id"])]
+    report = summary.get("report")
+    if report:
+        lines.append("")
+        lines.append(
+            i18n.t(
+                n("report_title"),
+                attempt=report.get("attempt"),
+                review_id=report.get("review_id"),
+                status=report.get("status"),
+            )
+        )
+        errors = report.get("validation_after") or []
+        if errors:
+            lines.append(
+                "  " + i18n.t(n("report_validation"), count=len(errors))
+            )
+            for error in errors:
+                lines.append(f"    - {error}")
+        notes = report.get("manual_review") or []
+        if notes:
+            lines.append(
+                "  " + i18n.t(n("report_manual_review"), count=len(notes))
+            )
+            for note in notes:
+                lines.append(f"    - {note}")
+        for issue in (report.get("rules") or {}).get("issues", []):
+            details = issue.get("details") or {}
+            if not (details.get("old") and details.get("new")):
+                continue
+            lines.append(
+                "  "
+                + i18n.t(
+                    n("report_fix"),
+                    old=details.get("old"),
+                    new=details.get("new"),
+                    count=details.get("occurrences", 1),
+                    evidence=", ".join(details.get("evidence_ids") or []) or "-",
+                )
+            )
     for role_id, data in summary["roles"].items():
         drift = data.get("data_ref_validation") or {}
         rules = data.get("rule_validation") or {}
@@ -136,6 +243,11 @@ def _format_text(summary: dict, i18n: I18n) -> str:
                 parts.append(
                     f"| report {report.get('value')} {report.get('unit') or ''} "
                     f"({report.get('period') or ''})"
+                )
+            if item.get("threshold_bound") is not None:
+                parts.append(
+                    f"| threshold bound {item.get('threshold_bound')} "
+                    f"{report.get('unit') or ''}"
                 )
             if nearest:
                 parts.append(
@@ -194,9 +306,19 @@ def _build_suggestions(summary: dict) -> dict:
                 )
             else:
                 failure_kind = item.get("failure_kind")
+                threshold_claim = bool(item.get("threshold_claim"))
                 recommended_field, alternative_fields = _RECOMMENDED_FIELDS.get(
                     failure_kind, ("", [])
                 )
+                prefill_field = ""
+                prefill_value: object = ""
+                if threshold_claim and failure_kind == "value_not_found":
+                    # The quote only gives a bound ("超千万元"); suggest using
+                    # that bound as value rather than inventing another number.
+                    recommended_field = "value"
+                    alternative_fields = ["unit", "quote"]
+                    prefill_field = "value"
+                    prefill_value = item.get("threshold_bound") or ""
                 manual_review.append(
                     {
                         "role": role_id,
@@ -205,8 +327,8 @@ def _build_suggestions(summary: dict) -> dict:
                         "required_fields": ["field", "new_value", "reason"],
                         "recommended_field": recommended_field,
                         "alternative_fields": alternative_fields,
-                        "field": "",
-                        "new_value": "",
+                        "field": prefill_field,
+                        "new_value": prefill_value,
                         "reason": "",
                         "failure_kind": failure_kind,
                         "report": item.get("report"),
@@ -216,11 +338,43 @@ def _build_suggestions(summary: dict) -> dict:
                         "suggestion": item.get("suggestion"),
                     }
                 )
+
+        # Rule-level text issues (for example narrative_amount_scale) carry
+        # old/new snippets in details and can be corrected with a text
+        # adjustment, even when data_refs itself has no rejected entries.
+        rules = data.get("rule_validation") or {}
+        seen_rule_fixes: set[tuple[str, str, str]] = set()
+        for issue in rules.get("issues") or []:
+            details = issue.get("details") or {}
+            old = str(details.get("old") or "")
+            new = str(details.get("new") or "")
+            location = str(
+                issue.get("location") or details.get("location") or ""
+            )
+            if not old or not new or old == new or location not in TEXT_FIELDS:
+                continue
+            key = (role_id, location, old)
+            if key in seen_rule_fixes:
+                continue
+            seen_rule_fixes.add(key)
+            adjustments.append(
+                {
+                    "role": role_id,
+                    "field": location,
+                    "old_text": old,
+                    "new_value": new,
+                    "reason": issue.get("message")
+                    or f"{issue.get('rule_id')} correction",
+                    "evidence_ids": list(issue.get("evidence_ids") or []),
+                    "rule_id": issue.get("rule_id"),
+                }
+            )
     return {
         "schema_version": "1",
         "run_id": summary["run_id"],
         "adjustments": adjustments,
         "manual_review": manual_review,
+        "report_fixes": list((summary.get("report") or {}).get("fixes") or []),
     }
 
 
@@ -233,6 +387,10 @@ def run_validation_command(args: argparse.Namespace, i18n: I18n) -> int:
         outputs = _load_role_outputs(run_dir, args.role)
         _refresh_outputs(outputs, _load_evidence_view(run_dir))
         summary = _build_summary(args.run_id, outputs)
+        review, review_path = _load_report_review(run_dir, getattr(args, "attempt", None))
+        report_summary = _summarize_report(review, review_path)
+        if report_summary:
+            summary["report"] = report_summary
         if args.format == "json":
             rendered = json.dumps(summary, ensure_ascii=False, indent=2, default=str)
         else:
@@ -260,6 +418,7 @@ def run_validation_command(args: argparse.Namespace, i18n: I18n) -> int:
                     path=suggestion_path,
                     adjustments=len(suggestions["adjustments"]),
                     manual=len(suggestions["manual_review"]),
+                    report_fixes=len(suggestions["report_fixes"]),
                 )
             )
         return 0

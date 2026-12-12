@@ -8,10 +8,20 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
-_CITATION_PATTERN = re.compile(r"\b(ev-[A-Za-z0-9_-]+)\b")
-_CITATION_RANGE_PATTERN = re.compile(r"^ev-(\d+)-(\d+)$")
+# 证据引用可能写成 ``ev-0001``、``ev-0008-14``（范围）或
+# ``ev-0002/03``（斜杠简写）。``\b`` 会把紧贴中文的 ``ev-0008-14仅...``
+# 截断成 ``ev-0008-``，因此改用显式边界：只排除 ASCII 字母数字和下划线。
+_CITATION_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(ev-[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*)(?![A-Za-z0-9])"
+)
+_CITATION_ID_PATTERN = re.compile(r"^ev-\d+$")
+_CITATION_RANGE_PATTERN = re.compile(r"^(\d+)-(\d+)$")
+_PLACEHOLDER_SEGMENT_PATTERN = re.compile(
+    r"^(?:[Xx*?]{2,}|[Nn]{2,}|0+[Xx]+|[Xx]+0+)$"
+)
+_MAX_CITATION_RANGE = 200
 _HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _CLAUSE_SPLIT_PATTERN = re.compile(r"[。！？!?;；\n]")
 _SECTION_NUMBER_PATTERN = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)(?![\d.])")
@@ -99,29 +109,174 @@ def find_forbidden_terms(
     return sorted(set(hits))
 
 
-def _expand_citation_token(token: str) -> list[str]:
-    """Expand a numeric range like ``ev-0014-0024`` into individual IDs."""
-    match = _CITATION_RANGE_PATTERN.match(token)
-    if not match:
-        return [token]
-    start_text, end_text = match.groups()
+def _expand_numeric_range(start_text: str, end_text: str) -> list[str]:
     start = int(start_text)
     end = int(end_text)
     if start > end:
         start, end = end, start
     width = max(len(start_text), len(end_text))
-    if end - start > 100:
-        return [f"ev-{start:0{width}d}", f"ev-{end:0{width}d}"]
+    if end - start > _MAX_CITATION_RANGE:
+        return []
     return [f"ev-{value:0{width}d}" for value in range(start, end + 1)]
+
+
+def _expand_citation_cluster(token: str) -> list[str]:
+    """Expand one citation token or shorthand cluster into evidence IDs.
+
+    Supported forms:
+
+    - ``ev-0001`` — a single ID.
+    - ``ev-0008-14`` / ``ev-0008-0014`` — a numeric range.
+    - ``ev-0002/03`` / ``ev-0015/16/17/24/25`` — slash shorthand, where the
+      first segment defines the ID width and the rest are relative numbers.
+
+    Tokens that cannot be expanded are returned unchanged so that
+    ``validate_report`` reports them instead of silently dropping citations.
+    """
+    body = token[3:]
+    head, _, tail = body.partition("/")
+    rest = tail.split("/") if tail else []
+
+    range_match = _CITATION_RANGE_PATTERN.fullmatch(head)
+    if range_match and not rest:
+        expanded = _expand_numeric_range(*range_match.groups())
+        return expanded or [token]
+
+    if not head.isdigit():
+        return [token]
+    width = len(head)
+    ids = [f"ev-{int(head):0{width}d}"]
+    for part in rest:
+        if not part.isdigit():
+            return [token]
+        ids.append(f"ev-{int(part):0{width}d}")
+    return ids
+
+
+def _is_citation_placeholder(token: str) -> bool:
+    """Return True for template placeholders such as ``ev-XXXX``.
+
+    Reports sometimes explain the citation convention with a literal
+    placeholder (``证据引用采用 ev-XXXX 逐条标注``). That is not a citation and
+    must not be reported as a malformed evidence ID.
+    """
+    body = token[3:] if token.startswith("ev-") else token
+    return any(
+        _PLACEHOLDER_SEGMENT_PATTERN.fullmatch(segment)
+        for segment in re.split(r"[/-]", body)
+        if segment
+    )
+
+
+def find_malformed_citation_tokens(text: str) -> list[str]:
+    """Return citation tokens that are neither ``ev-<digits>`` nor expandable."""
+    malformed: list[str] = []
+    for token in _CITATION_PATTERN.findall(text or ""):
+        if _is_citation_placeholder(token):
+            continue
+        expanded = _expand_citation_cluster(token)
+        if len(expanded) == 1 and expanded[0] == token and not _CITATION_ID_PATTERN.match(token):
+            if token not in malformed:
+                malformed.append(token)
+    return malformed
+
+
+def find_placeholder_citation_tokens(text: str) -> list[str]:
+    """Return template placeholders such as ``ev-XXXX`` used in writing notes.
+
+    These are not evidence IDs, but they are also not hard citation errors.
+    Callers surface them as manual-review notes so a human can confirm the
+    report is only explaining its citation convention.
+    """
+    return [
+        token
+        for token in _CITATION_PATTERN.findall(text or "")
+        if _is_citation_placeholder(token)
+    ]
+
+
+def citation_review_notes(text: str) -> list[str]:
+    """Return non-blocking manual-review notes for citation placeholders."""
+    placeholders = sorted(set(find_placeholder_citation_tokens(text)))
+    if not placeholders:
+        return []
+    return [
+        "manual review: template citation placeholder(s) "
+        + ", ".join(placeholders)
+        + " appear in the report; confirm they are writing notes rather than "
+        "missing evidence IDs"
+    ]
 
 
 def extract_citation_ids(text: str) -> list[str]:
     """Return evidence IDs cited in ``text``, in first-seen order."""
     seen: dict[str, None] = {}
     for token in _CITATION_PATTERN.findall(text or ""):
-        for evidence_id in _expand_citation_token(token):
+        if _is_citation_placeholder(token):
+            continue
+        for evidence_id in _expand_citation_cluster(token):
             seen.setdefault(evidence_id, None)
     return list(seen)
+
+
+def report_fixes_from_rule_issues(
+    rule_validation: Mapping[str, Any] | None,
+    report_text: str | None = None,
+) -> list[dict[str, Any]]:
+    """Turn report-stage rule ``details`` into literal-replacement fixes.
+
+    The resulting records use the same schema as PM ``literal_replacements`` so
+    the CLI and a later UI can review or apply them without a second format.
+    When ``report_text`` is supplied, ``expected_occurrences`` is recomputed
+    against the actual text; a suggestion whose old value no longer exists is
+    skipped instead of asking the applier to fail.
+    """
+    fixes: list[dict[str, Any]] = []
+    for index, issue in enumerate(
+        (rule_validation or {}).get("issues") or [], start=1
+    ):
+        details = issue.get("details") or {}
+        old = str(details.get("old") or "")
+        new = str(details.get("new") or "")
+        if not old or not new or old == new:
+            continue
+        context_before = str(details.get("context_before") or "")
+        context_after = str(details.get("context_after") or "")
+        if context_before or context_after:
+            scope: dict[str, Any] = {
+                "mode": "context",
+                "context_before": context_before,
+                "context_after": context_after,
+                "occurrence": "all",
+            }
+        else:
+            scope = {"mode": "report", "occurrence": "all"}
+        expected = details.get("occurrences")
+        expected = int(expected) if expected else None
+        if report_text is not None:
+            matches = _find_scope_matches(report_text, old, scope)
+            if expected is None or len(matches) != expected:
+                # The stored context only covered part of the occurrences;
+                # fall back to a report-wide fix so every bad value is covered.
+                scope = {"mode": "report", "occurrence": "all"}
+                matches = _find_scope_matches(report_text, old, scope)
+            if not matches:
+                continue
+            expected = len(matches)
+        fixes.append(
+            {
+                "id": f"fix-report-{index:03d}",
+                "source_rule": issue.get("rule_id"),
+                "scope": scope,
+                "old": old,
+                "new": new,
+                "expected_occurrences": expected,
+                "evidence_ids": list(details.get("evidence_ids") or []),
+                "reason": issue.get("message"),
+                "fixes_issues": [],
+            }
+        )
+    return fixes
 
 
 def validate_report(
@@ -154,10 +309,15 @@ def validate_report(
 
     valid_ids = set(evidence_ids)
     citations = set(extract_citation_ids(text))
-    invalid_citations = sorted(citations - valid_ids)
+    malformed = find_malformed_citation_tokens(text)
+    if malformed:
+        errors.append(
+            "unrecognized citation format: " + ", ".join(sorted(malformed))
+        )
+    invalid_citations = sorted(citations - valid_ids - set(malformed))
     if invalid_citations:
         errors.append("unknown evidence citations: " + ", ".join(invalid_citations))
-    if valid_ids and not citations:
+    if valid_ids and not (citations - set(malformed)):
         errors.append("report has no evidence citations")
 
     forbidden_hits = find_forbidden_terms(text, forbidden_terms)
