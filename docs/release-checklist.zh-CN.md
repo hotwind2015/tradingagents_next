@@ -73,7 +73,7 @@
 - examples 01-04 已提供；01/03 smoke 通过，02/04 离线 run 通过
 - 定向测试（evidence/validation/cli/run/report/providers）：190 passed
 - 新增 `derived-value-audit` skill：确定性派生值审计 + LLM 解释 + 候选修正文件 + dry-run，必须用户确认
-- 本轮 T1 代码改动尚未提交，待确认后统一 commit
+- 本轮 T1 校验/报告代码与 `derived-value-audit` skill 已按批次提交
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
 - 尚未完成：正式版本号、默认阻断真实 run 矩阵（含 `--lang en-US`）、T2 是否进入 v1.0 的评估、双语 v1.0 release notes、tag
 - 本地 `.env` 已为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认拦截开启），发版前复核未被改成 `0`
