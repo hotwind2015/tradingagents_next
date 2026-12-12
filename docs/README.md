@@ -51,7 +51,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 | [`manual-review.zh-CN.md`](manual-review.zh-CN.md) | 人工审核与修正的逐步说明、示例和安全规则 | 出现 rejected、定稿失败或需要 adjust 时 |
 | [`configuration.zh-CN.md`](configuration.zh-CN.md) | 模型、数据源、语言、编排、辩论、校验等常用配置 | 调整运行配置时 |
 | [`user-faq.zh-CN.md`](user-faq.zh-CN.md) | 常见场景 Q/A | 遇到运行、数据、校验或报告问题时 |
-| [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage / derived-value-audit 时 |
+| [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage / derived-value-audit / report-finalize-triage 时 |
 | [`../examples/README.md`](../examples/README.md) | 可运行的 provider/role/validation rule/完整团队示例 | 学习插件开发或验证示例时 |
 | [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md) | 端到端流程、run 状态、缓存、resume、校验门禁和失败重试 | 修改 run/resume/PM workflow 或设计自动化测试前 |
 | [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
@@ -75,7 +75,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - 分析师数据反馈聚合（`outputs/data_feedback.json`）与跨 run 汇总命令 `tradingagents feedback`
 - 只读 run 流程状态命令 `tradingagents status`（阶段、角色、审核、失败点和下一步）
 - 离线流程回归命令 `tradingagents selftest --suite flow`（Markdown/JSON 报告）
-- 项目级 Agent skills：`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`（见 [`../skills/README.md`](../skills/README.md)）
+- 项目级 Agent skills：`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`、`skills/report-finalize-triage`（见 [`../skills/README.md`](../skills/README.md)）
 - PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验

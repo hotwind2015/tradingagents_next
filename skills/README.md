@@ -9,6 +9,7 @@
 | `run-audit` | 只读审计一次 run 的阶段、失败点、attempt 和下一步 |
 | `validation-triage` | 汇总校验失败、生成修正建议并预览 adjust |
 | `derived-value-audit` | 审计派生值公式/依赖/narrative 不一致，生成候选修正文件并 dry-run |
+| `report-finalize-triage` | 诊断最终报告校验错误，生成文本型 draft 修正文件并 dry-run |
 
 ## 使用方式
 
@@ -19,6 +20,7 @@
 @run-audit 看一下 20261211_024844_4b35e3
 @validation-triage 汇总这个 run 的 rejected data_refs
 @derived-value-audit 检查这个 run 的派生值公式和 narrative 是否一致
+@report-finalize-triage 看一下这个 run 的最终报告校验错误
 ```
 
 或在 `opencode.json` 中注册本项目目录：

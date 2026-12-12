@@ -22,6 +22,7 @@ skills/
   run-audit/SKILL.md
   validation-triage/SKILL.md
   derived-value-audit/SKILL.md
+  report-finalize-triage/SKILL.md
 ```
 
 在 `opencode.json` 中注册：
@@ -103,12 +104,31 @@ skills/
 
 它不会自动应用修正，不会编造数值，也不会把 `impact=analysis` 的 PM issue 当普通文字修正。
 
+## 5.2 report-finalize-triage
+
+**用途**：诊断最终报告校验失败，生成文本型 `draft_report` 修正文件，处理引用范围、标签、ID/名称抄写和 literal replacement scope 错误。
+
+```text
+@report-finalize-triage 看一下这个 run 的最终报告校验错误
+```
+
+它会：
+
+1. 读取最新 `report/attempts/<NNN>/review.json` 和 `outputs/report_generator.json` 的 draft；
+2. 统计每个 `literal_replacements.old` 在 draft 中的实际出现次数；
+3. 生成 `report_fix_audit_<timestamp>.json` 和 `fix_report_<timestamp>.json`；
+4. 用 `adjust --field draft_report --dry-run` 预览；
+5. 用户确认后 apply，再 `validation` 和 `resume`。
+
+它只处理 `text_only` 问题；缺章节、缺披露、禁用词或 `impact=analysis` 会标记为人工处理/重新分析。
+
 ## 6. 输出约定
 
 - flow-verify：Markdown + JSON 报告
 - run-audit：终端摘要，必要时写 `run_report.md`
 - validation-triage：终端汇总 + `suggestions.json`
 - derived-value-audit：`derived_audit_<timestamp>.json` + `fix_derived_<timestamp>.json` + dry-run 摘要
+- report-finalize-triage：`report_fix_audit_<timestamp>.json` + `fix_report_<timestamp>.json` + dry-run 摘要
 
 ## 7. 边界
 
@@ -116,6 +136,7 @@ skills/
 - 只读 skill 不得修改 run
 - 修改类 skill 必须先预览，再由用户确认
 - `derived-value-audit` 的审计脚本只读 `outputs/`，不写角色输出；修正统一走 `adjust`
+- `report-finalize-triage` 只生成文本型 `draft_report` 修正建议；不改 `draft.md`、不应用 section patch、不绕过 `impact=analysis`
 - 不把真实 API Key、密钥或敏感数据写入 skill 输出
 
 ## 8. 扩展

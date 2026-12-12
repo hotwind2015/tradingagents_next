@@ -184,6 +184,8 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 
 > 报告“撰写说明”中的 `ev-XXXX`、`ev-NNNN` 等模板占位符不会触发硬失败，但会写入 `validation.manual_review`，并在 `validation` 的报告段显示为“报告人工复核”。确认它只是说明引用格式、不是漏写的证据 ID 即可继续定稿。
 
+文本型 finalize 错误（引用范围、标签、ID/名称、literal replacement scope）可以用 `@report-finalize-triage` 生成候选 `draft_report` 修正文件，先 `adjust --dry-run` 再人工确认；`impact=analysis` 或结构性问题仍需人工决定是否重跑。
+
 处理原则：
 
 - `text_only` 问题：优先用 `adjust` 修正上游文本或 Reporter 草稿

@@ -37,6 +37,7 @@
 - [ ] 降序 CSV（AKShare 财报）`get_evidence_fields` 返回最新期间，`csv_row_selection=latest_by_period`
 - [ ] `holders` / `transactions` 等 JSON 列表返回最新期间，`records_row_selection` 正确
 - [ ] `derived-value-audit` skill 在示例 run 上生成审计和候选修正文件，`adjust --dry-run` 通过
+- [ ] `report-finalize-triage` skill 在失败的 report attempt 上生成文本型 draft 修正文件，`adjust --dry-run` 通过
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
 ## 3. 文档
@@ -74,6 +75,7 @@
 - examples 01-04 已提供；01/03 smoke 通过，02/04 离线 run 通过
 - 定向测试（evidence/validation/cli/run/report/providers）：190 passed
 - 新增 `derived-value-audit` skill：确定性派生值审计 + LLM 解释 + 候选修正文件 + dry-run，必须用户确认
+- 新增 `report-finalize-triage` skill：最终报告文本型校验修正 + 候选 draft 修正文件 + dry-run，必须用户确认
 - 本轮 T1 校验/报告代码与 `derived-value-audit` skill 已按批次提交
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
 - 尚未完成：正式版本号、默认阻断真实 run 矩阵（含 `--lang en-US`）、T2 是否进入 v1.0 的评估、双语 v1.0 release notes、tag
