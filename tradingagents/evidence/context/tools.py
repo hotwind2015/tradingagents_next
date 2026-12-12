@@ -432,11 +432,29 @@ class EvidenceToolContext:
         limit: int,
     ) -> dict[str, Any]:
         requested = {name.casefold() for name in fields}
-        result = {
-            key: value
-            for key, value in payload.items()
-            if key.casefold() in requested and key != "csv"
-        }
+        result: dict[str, Any] = {}
+        record_selections: dict[str, str] = {}
+        for key, value in payload.items():
+            if key == "csv" or key.casefold() not in requested:
+                continue
+            if (
+                isinstance(value, list)
+                and value
+                and all(isinstance(item, dict) for item in value[:5])
+                and _is_time_series_records(value)
+            ):
+                rows, selection = _latest_records(value, limit)
+                result[key] = rows
+                record_selections[key] = selection
+            else:
+                result[key] = value
+        if record_selections:
+            result["records_row_selection"] = (
+                next(iter(set(record_selections.values())))
+                if len(set(record_selections.values())) == 1
+                else "mixed"
+            )
+            result["records_row_selection_by_field"] = record_selections
         include_all_csv = "csv" in requested
         csv_data = payload.get("csv")
         if isinstance(csv_data, str):
@@ -486,7 +504,7 @@ class EvidenceToolContext:
         unmatched = requested - matched_top_level
         if unmatched:
             nested: dict[str, Any] = {}
-            selected_latest = False
+            nested_selections: dict[str, str] = {}
             for key, value in payload.items():
                 if key == "csv":
                     continue
@@ -502,10 +520,11 @@ class EvidenceToolContext:
                     if not matched:
                         continue
                     if _is_time_series_records(value):
-                        rows = value[-limit:]
-                        selected_latest = True
+                        rows, selection = _latest_records(value, limit)
                     else:
                         rows = value[:limit]
+                        selection = "head"
+                    nested_selections[key] = selection
                     nested[key] = [
                         _select_record_fields(item, matched) for item in rows
                     ]
@@ -519,8 +538,12 @@ class EvidenceToolContext:
                         }
             if nested:
                 result["nested_fields"] = nested
-                if selected_latest:
-                    result["nested_row_selection"] = "latest"
+                if nested_selections:
+                    values = set(nested_selections.values())
+                    result["nested_row_selection"] = (
+                        next(iter(values)) if len(values) == 1 else "mixed"
+                    )
+                    result["nested_row_selection_by_field"] = nested_selections
             if not result or set(result) == {"nested_fields"}:
                 result["available_fields"] = list(payload.keys())
         return result
@@ -1138,15 +1161,96 @@ def _optional_string(value: Any) -> str | None:
     return str(value)
 
 
-_TIME_SERIES_KEYS = {"date", "datetime", "time", "timestamp", "日期", "时间"}
+_TIME_SERIES_KEYS = {
+    "date",
+    "datetime",
+    "time",
+    "timestamp",
+    "published_at",
+    "publish_date",
+    "announce_date",
+    "change_date",
+    "report_date",
+    "trade_date",
+    "period",
+    "日期",
+    "时间",
+    "公告日期",
+    "变动日期",
+    "变动期间",
+    "报告期",
+    "报告日期",
+    "截止日期",
+    "截至日期",
+    "数据日期",
+}
+
+
+def _record_date_key(rows: list[dict[str, Any]]) -> str:
+    """Return the date-like key used by a list of record dicts."""
+    if not rows:
+        return ""
+    keys = {str(key).strip().casefold(): str(key) for key in rows[0]}
+    for candidate in (
+        "报告日期",
+        "报告期",
+        "report_date",
+        "截至日期",
+        "截止日期",
+        "数据日期",
+        "公告日期",
+        "announce_date",
+        "变动日期",
+        "变动期间",
+        "change_date",
+        "published_at",
+        "publish_date",
+        "date",
+        "日期",
+        "time",
+        "时间",
+        "timestamp",
+        "datetime",
+        "trade_date",
+        "period",
+    ):
+        key = keys.get(candidate.casefold())
+        if key is not None:
+            return key
+    return ""
 
 
 def _is_time_series_records(rows: list[dict[str, Any]]) -> bool:
-    if not rows:
-        return False
-    return any(
-        str(key).strip().casefold() in _TIME_SERIES_KEYS for key in rows[0]
-    )
+    return bool(_record_date_key(rows))
+
+
+def _latest_records(
+    rows: list[dict[str, Any]],
+    limit: int,
+) -> tuple[list[dict[str, Any]], str]:
+    """Select the latest records by date-like key without trusting file order."""
+    if limit <= 0:
+        return [], "empty"
+    date_key = _record_date_key(rows)
+    if date_key:
+        dated: list[tuple[str, int]] = []
+        for index, row in enumerate(rows):
+            key = _csv_date_key(row.get(date_key))
+            if key is None:
+                dated = []
+                break
+            dated.append((key, index))
+        if dated:
+            latest_indices = {index for _, index in sorted(dated)[-limit:]}
+            return (
+                [
+                    row
+                    for index, row in enumerate(rows)
+                    if index in latest_indices
+                ],
+                "latest_by_date",
+            )
+    return rows[-limit:], "tail"
 
 
 def _select_record_fields(
