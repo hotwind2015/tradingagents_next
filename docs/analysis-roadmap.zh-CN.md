@@ -349,9 +349,9 @@ team:
 
 ### 6.5 Agent skills 与开发验证工具
 
-- 项目级 skills 放在 `.opencode/skills/<id>/SKILL.md`，配套 `scripts/` 和 `references/`
+- 项目级 skills 放在 `skills/<id>/SKILL.md`，配套 `scripts/` 和 `references/`
 - 优先封装稳定 CLI/脚本，不复制业务逻辑
-- 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`provider-check`（canonical/schema 检查）
+- 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`derived-value-audit`（派生值公式/依赖/narrative 一致性）
 - skills 输出统一为 Markdown + JSON，便于人和 agent 直接使用
 - ralphflow 仅用于 OpenCode 开发期的执行/独立验证编排，不进入 tradingagents 运行时；用项目级自定义工作流驱动“流程文档 → 实现 → 测试 → 报告”
 

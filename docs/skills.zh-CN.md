@@ -21,6 +21,7 @@ skills/
   flow-verify/SKILL.md
   run-audit/SKILL.md
   validation-triage/SKILL.md
+  derived-value-audit/SKILL.md
 ```
 
 在 `opencode.json` 中注册：
@@ -84,17 +85,37 @@ skills/
 
 不编造修正值，不擅自把 `manual_review` 标记为已确认。
 
+## 5.1 derived-value-audit
+
+**用途**：检查派生值 `formula` / `inputs` / `value` 不一致、下游派生值继续引用错误结果、narrative 复述旧数字的情况。
+
+```text
+@derived-value-audit 检查这个 run 的派生值公式和 narrative 是否一致
+```
+
+它会：
+
+1. 运行 `skills/derived-value-audit/scripts/audit_derived.py` 做确定性依赖图和算术复算；
+2. 让 LLM 结合 ref、单位、period/basis、narrative 和报告审核结果解释差异；
+3. 生成 `derived_audit_<timestamp>.json` 和 `fix_derived_<timestamp>.json`；
+4. 用 `adjust --file ... --dry-run` 预览；
+5. 由用户确认后再 apply，再 `validation` 和 `resume`。
+
+它不会自动应用修正，不会编造数值，也不会把 `impact=analysis` 的 PM issue 当普通文字修正。
+
 ## 6. 输出约定
 
 - flow-verify：Markdown + JSON 报告
 - run-audit：终端摘要，必要时写 `run_report.md`
 - validation-triage：终端汇总 + `suggestions.json`
+- derived-value-audit：`derived_audit_<timestamp>.json` + `fix_derived_<timestamp>.json` + dry-run 摘要
 
 ## 7. 边界
 
 - skills 只封装现有 CLI/脚本，不复制分析、校验或报告业务逻辑
 - 只读 skill 不得修改 run
 - 修改类 skill 必须先预览，再由用户确认
+- `derived-value-audit` 的审计脚本只读 `outputs/`，不写角色输出；修正统一走 `adjust`
 - 不把真实 API Key、密钥或敏感数据写入 skill 输出
 
 ## 8. 扩展

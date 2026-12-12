@@ -8,6 +8,7 @@
 | `flow-verify` | 运行离线流程回归矩阵并审阅 Markdown/JSON 报告 |
 | `run-audit` | 只读审计一次 run 的阶段、失败点、attempt 和下一步 |
 | `validation-triage` | 汇总校验失败、生成修正建议并预览 adjust |
+| `derived-value-audit` | 审计派生值公式/依赖/narrative 不一致，生成候选修正文件并 dry-run |
 
 ## 使用方式
 
@@ -17,6 +18,7 @@
 @flow-verify 检查这次流程改动
 @run-audit 看一下 20261211_024844_4b35e3
 @validation-triage 汇总这个 run 的 rejected data_refs
+@derived-value-audit 检查这个 run 的派生值公式和 narrative 是否一致
 ```
 
 或在 `opencode.json` 中注册本项目目录：

@@ -35,6 +35,7 @@
 - [ ] `report_numeric_scale` 的 details/fixes 与 `validation --suggest-corrections` 报告段可用
 - [ ] `narrative_amount_scale` 对宏观裸数值和“非/修正为”纠错语境不误报
 - [ ] 降序 CSV（AKShare 财报）`get_evidence_fields` 返回最新期间，`csv_row_selection=latest_by_period`
+- [ ] `derived-value-audit` skill 在示例 run 上生成审计和候选修正文件，`adjust --dry-run` 通过
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
 ## 3. 文档
@@ -71,6 +72,7 @@
 - `selftest --suite flow`：全部场景通过
 - examples 01-04 已提供；01/03 smoke 通过，02/04 离线 run 通过
 - 定向测试（evidence/validation/cli/run/report/providers）：190 passed
+- 新增 `derived-value-audit` skill：确定性派生值审计 + LLM 解释 + 候选修正文件 + dry-run，必须用户确认
 - 本轮 T1 代码改动尚未提交，待确认后统一 commit
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
 - 尚未完成：正式版本号、默认阻断真实 run 矩阵（含 `--lang en-US`）、T2 是否进入 v1.0 的评估、双语 v1.0 release notes、tag
