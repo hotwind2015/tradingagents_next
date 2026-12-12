@@ -21,6 +21,7 @@ prompts:
     Structured data references:
     - Output data_refs for every material numeric fact you use. Each item must contain ref_id, metric, value (number), unit, period, basis, evidence_ids (ev-* only), and quote or source_path.
     - Use basis consolidated for 净利润, attributable for 归母净利润, and state the period explicitly (for example 2026Q3). Do not relabel one basis as another.
+    - Use recognized unit labels only: currency amounts as 元/万元/亿元/CNY million, shares as 股/万股/shares, ratios as %/倍, and dates/periods as 日期/年月/年/季度/月份. Never invent labels such as 年季 or 单季; for a date-like number such as 202603 use 年月 or 日期 and include a verbatim quote from the evidence.
     - Every number in narrative must appear in data_refs. Do not convert units, annualize, or compute TTM unless the conversion is explicit in the ref with formula and inputs.
     - For derived metrics, set formula and inputs (ref_ids) instead of pretending the number is a raw evidence value. If a quote starts with "Derived:", the calculation must also be placed in formula with inputs; do not leave formula empty.
     - Do not create data_refs for missing datasets, provider errors, availability flags, or empty-list counts. Put those in narrative/data_suggestions. If a count is genuinely material, derive it with formula and inputs.

@@ -126,6 +126,53 @@ def canonicalize_payload(
     return raw
 
 
+_ENVELOPE_REQUIRED = {
+    "financials_raw": ("statement_type", "freq", "csv"),
+}
+
+_ENVELOPE_PERIOD_METADATA = (
+    "periods",
+    "period_format",
+    "row_count",
+    "sort",
+    "latest_data_date",
+)
+
+
+def envelope_warnings(
+    evidence_type: str,
+    payload: Mapping[str, Any] | None,
+) -> list[str]:
+    """Return non-blocking envelope contract warnings for non-canonical types.
+
+    Financial statement payloads keep provider-specific row labels, but they
+    must expose a minimal envelope so downstream tools can pick the latest
+    period without guessing. These checks stay as warnings during the v1.0
+    freeze.
+    """
+    if (
+        not isinstance(payload, Mapping)
+        or payload.get("error")
+        or payload.get("withheld")
+    ):
+        return []
+    required = _ENVELOPE_REQUIRED.get(evidence_type)
+    if not required:
+        return []
+    warnings: list[str] = []
+    for field in required:
+        value = payload.get(field)
+        if value is None or (isinstance(value, (str, list, dict)) and not value):
+            warnings.append(f"missing envelope field: {field}")
+    if evidence_type == "financials_raw" and payload.get("csv"):
+        for field in _ENVELOPE_PERIOD_METADATA:
+            if field not in payload:
+                warnings.append(
+                    f"financials_raw payload is missing period metadata: {field}"
+                )
+    return warnings
+
+
 def canonical_schema_errors(
     evidence_type: str,
     payload: Mapping[str, Any] | None,

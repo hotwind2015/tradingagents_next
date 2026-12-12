@@ -1,0 +1,221 @@
+# 数据引用单位与维度配置（data_refs 校验使用）
+#
+# 说明：
+# - 本文件只描述“单位 -> 维度/倍率”，不参与业务判断。
+# - 代码在文件缺失或格式错误时回退到内置常量，因此新增单位只需改本文件。
+# - ``corrections`` 用于把常见自然写法纠偏到规范单位键，例如“年季”->“季度”。
+# - ``metric_hints`` 只用于选择提示文案中的示例单位，不参与任何判定。
+schema_version: "1"
+
+dimensions:
+  amount:
+    description: "货币金额"
+    units:
+      元: 1
+      cny: 1
+      rmb: 1
+      usd: 1
+      千元: 1000
+      万元: 10000
+      万: 10000
+      百万元: 1000000
+      million cny: 1000000
+      million rmb: 1000000
+      cny million: 1000000
+      cny mn: 1000000
+      rmb million: 1000000
+      rmb mn: 1000000
+      usd million: 1000000
+      million usd: 1000000
+      usd mn: 1000000
+      亿元: 100000000
+      亿: 100000000
+      十亿元: 1000000000
+      十亿: 1000000000
+      billion cny: 1000000000
+      cny billion: 1000000000
+      billion rmb: 1000000000
+      rmb billion: 1000000000
+      usd billion: 1000000000
+      billion usd: 1000000000
+      usd bn: 1000000000
+
+  quantity:
+    description: "数量（股数、吨数等）"
+    units:
+      shares: 1
+      股: 1
+      tons: 1
+      tonnes: 1
+      吨: 1
+      ktons: 1000
+      千股: 1000
+      10k tons: 10000
+      10k tonnes: 10000
+      万吨: 10000
+      万股: 10000
+      million shares: 1000000
+      百万股: 1000000
+      billion shares: 1000000000
+      十亿股: 1000000000
+      亿股: 100000000
+
+  ratio:
+    description: "比例、倍数、百分比"
+    units:
+      - "%"
+      - "％"
+      - percent
+      - percentage
+      - pct
+      - 倍
+      - x
+      - ratio
+      - ratios
+      - times
+      - multiple
+      - multiples
+      - dimensionless
+      - 无量纲
+      - bps
+
+  price:
+    description: "价格与指数点位"
+    units:
+      - price
+      - index
+      - 点
+
+  duration:
+    description: "时长（天、周、月等）"
+    units:
+      - day
+      - days
+      - week
+      - weeks
+      - month
+      - months
+      - hour
+      - hours
+      - 天
+      - 日
+      - 周
+      - 小时
+
+  count:
+    description: "条数、个数等计数"
+    units:
+      - count
+      - counts
+      - number
+      - items
+      - 条
+      - 个
+      - 笔
+      - subreddits
+      - subreddit
+      - articles
+      - article
+      - posts
+      - post
+      - messages
+      - message
+      - records
+
+  period:
+    description: "日期与报告期"
+    units:
+      - date
+      - month
+      - year
+      - quarter
+      - 日期
+      - 年月
+      - 年月日
+      - 年度
+      - 年份
+      - 月份
+      - 年
+      - 季度
+      - 季
+      - yyyymmdd
+      - yyyymm
+      - yyyymmddhhmmss
+      - iso8601
+
+  flag:
+    description: "布尔标记"
+    units:
+      - boolean
+      - bool
+      - flag
+
+# 常见自然写法 -> 规范单位键（键值都会先做小写、去空格/下划线/连字符）
+corrections:
+  年季: 季度
+  年季度: 季度
+  单季: 季度
+  单季度: 季度
+  季报: 季度
+  年报: 年度
+  年份: 年
+  月度: 月份
+  当月: 月份
+
+# 仅用于在 unsupported_unit 提示中挑选示例单位
+metric_hints:
+  amount:
+    - net_inflow
+    - net_outflow
+    - inflow
+    - outflow
+    - margin_balance
+    - revenue
+    - profit
+    - cash
+    - 净流入
+    - 净流出
+    - 流入
+    - 流出
+    - 融资余额
+    - 成交额
+    - 营收
+    - 净利润
+    - 收入
+    - 市值
+  quantity:
+    - shares
+    - volume
+    - 股
+    - 吨
+    - 成交量
+  ratio:
+    - ratio
+    - rate
+    - margin
+    - pct
+    - percent
+    - 占比
+    - 比例
+    - 毛利率
+    - 净利率
+  period:
+    - date
+    - period
+    - 日期
+    - 期间
+    - 季度
+    - 年份
+  count:
+    - count
+    - 条
+    - 个
+    - 笔
+    - 股东数
+    - 户数
+  price:
+    - price
+    - close
+    - 收盘
+    - 股价
+    - 指数

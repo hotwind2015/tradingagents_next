@@ -26,6 +26,13 @@ DESCRIPTION = (
 )
 
 _AMOUNT_PATTERN = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*(亿元|亿)")
+# Values quoted only to correct an earlier mistake ("非1528亿元", "修正为152.8
+# 亿元") must not be treated as the analysis's own claim.
+_CORRECTION_PREFIX = re.compile(
+    r"(?:非|并非|而非|不是|不为|误(?:写|报|值)?|错误(?:值)?|"
+    r"应为|应改为|改为|修正为|调整为|实际为)\s*$"
+)
+_CORRECTION_SUFFIX = re.compile(r"^(?:（错误|\(错误|为误|系误)")
 _TEXT_FIELDS = (
     "narrative",
     "risk_assessment",
@@ -68,7 +75,7 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
 
     texts = build_number_index(cited, ctx.evidence_view)
     issues: list[ValidationIssue] = []
-    seen: set[tuple[str, str]] = set()
+    emitted: dict[tuple[str, str], ValidationIssue] = {}
     for location, text in _iter_texts(ctx.output):
         for match in _AMOUNT_PATTERN.finditer(text):
             raw_number = match.group(1)
@@ -77,7 +84,11 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
             if value is None or value == 0:
                 continue
             key = (location, match.group(0))
-            if key in seen:
+            prefix = text[max(0, match.start() - 24) : match.start()]
+            if _CORRECTION_PREFIX.search(prefix):
+                continue
+            suffix = text[match.end() : match.end() + 12]
+            if _CORRECTION_SUFFIX.match(suffix):
                 continue
             magnitude = abs(value)
             if amount_in_number_index(magnitude, unit, texts):
@@ -88,19 +99,38 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
             ):
                 if scaled == 0 or not amount_in_number_index(scaled, unit, texts):
                     continue
-                seen.add(key)
-                issues.append(
-                    ValidationIssue(
-                        rule_id=RULE_ID,
-                        severity=SEVERITY,
-                        message=(
-                            f"{location}: {match.group(0)} looks {label}; "
-                            f"cited evidence supports {scaled:g} {unit}"
-                        ),
-                        location=location,
-                        evidence_ids=cited,
-                        blocking=BLOCKING,
+                sign = "-" if value < 0 else ""
+                new_value = f"{sign}{scaled:g}{unit}"
+                if key in emitted:
+                    entry = emitted[key]
+                    entry.details["occurrences"] = (
+                        int(entry.details["occurrences"]) + 1
                     )
+                    break
+                issue = ValidationIssue(
+                    rule_id=RULE_ID,
+                    severity=SEVERITY,
+                    message=(
+                        f"{location}: {match.group(0)} looks {label}; "
+                        f"cited evidence supports {scaled:g} {unit}"
+                    ),
+                    location=location,
+                    evidence_ids=cited,
+                    blocking=BLOCKING,
+                    details={
+                        "old": match.group(0),
+                        "new": new_value,
+                        "occurrences": 1,
+                        "scale": scaled / magnitude if magnitude else None,
+                        "context_before": text[
+                            max(0, match.start() - 40) : match.start()
+                        ],
+                        "context_after": text[match.end() : match.end() + 40],
+                        "location": location,
+                        "evidence_ids": cited,
+                    },
                 )
+                emitted[key] = issue
+                issues.append(issue)
                 break
     return issues

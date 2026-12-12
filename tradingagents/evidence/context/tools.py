@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -439,7 +440,13 @@ class EvidenceToolContext:
         include_all_csv = "csv" in requested
         csv_data = payload.get("csv")
         if isinstance(csv_data, str):
-            columns, rows, total_rows = _parse_csv(csv_data, limit)
+            (
+                columns,
+                rows,
+                total_rows,
+                period_column,
+                row_selection,
+            ) = _parse_csv(csv_data, limit)
             display_names = {
                 column: ("line_item" if column == "" else column)
                 for column in columns
@@ -467,7 +474,9 @@ class EvidenceToolContext:
                 ]
                 result["csv_total_records"] = total_rows
                 result["csv_truncated"] = total_rows > limit
-                result["csv_row_selection"] = "latest"
+                result["csv_row_selection"] = row_selection
+                if period_column:
+                    result["csv_period_column"] = period_column
 
         matched_top_level = {
             key.casefold() for key in payload if key.casefold() in requested
@@ -1152,23 +1161,78 @@ def _select_record_fields(
     }
 
 
+_CSV_PERIOD_COLUMNS = (
+    "report_date",
+    "REPORT_DATE",
+    "报表日期",
+    "报告日",
+    "报告日期",
+    "报告期",
+    "日期",
+    "date",
+    "period",
+    "trade_date",
+)
+
+
+def _csv_period_column(columns: list[str]) -> str:
+    """Return the first column that looks like a reporting-date column."""
+    normalized = {column.strip().casefold(): column for column in columns}
+    for candidate in _CSV_PERIOD_COLUMNS:
+        column = normalized.get(candidate.casefold())
+        if column is not None:
+            return column
+    return ""
+
+
+def _csv_date_key(value: Any) -> str | None:
+    """Normalize a CSV period value to ``YYYYMMDD`` for sorting."""
+    match = re.search(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})", str(value or ""))
+    if not match:
+        return None
+    year, month, day = match.groups()
+    if not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
+        return None
+    return f"{year}{month}{day}"
+
+
 def _parse_csv(
     value: str,
     limit: int,
-) -> tuple[list[str], list[dict[str, str]], int]:
+) -> tuple[list[str], list[dict[str, str]], int, str, str]:
     lines = [
         line
         for line in value.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
     if not lines:
-        return [], [], 0
+        return [], [], 0, "", "empty"
     reader = csv.DictReader(io.StringIO("\n".join(lines)))
     columns = list(reader.fieldnames or [])
     all_rows = list(reader)
     total_rows = len(all_rows)
+    period_column = _csv_period_column(columns)
+    if period_column and limit > 0:
+        dated: list[tuple[str, int]] = []
+        for index, row in enumerate(all_rows):
+            key = _csv_date_key(row.get(period_column))
+            if key is None:
+                dated = []
+                break
+            dated.append((key, index))
+        if dated:
+            latest_indices = {
+                index for _, index in sorted(dated)[-limit:]
+            }
+            # Preserve the provider's row order inside the selected window.
+            rows = [
+                row
+                for index, row in enumerate(all_rows)
+                if index in latest_indices
+            ]
+            return columns, rows, total_rows, period_column, "latest_by_period"
     rows = all_rows[-limit:] if limit > 0 else []
-    return columns, rows, total_rows
+    return columns, rows, total_rows, period_column, "tail"
 
 
 def _entry_metadata(entry) -> dict[str, Any]:

@@ -153,13 +153,18 @@ cli:
       role_help: "Show only one role"
       format_help: "Output format"
       output_help: "Output file path (default: stdout)"
+      attempt_help: "Report review attempt number (default: latest)"
       suggest_help: "Path for a correction-suggestion JSON file"
       title: "Validation results: {run_id}"
       role: "Role: {role_id}"
       data_refs: "data_refs: {status} (verified {verified}, partial {partial}, rejected {rejected})"
       rules: "rules: {status} ({count} issue(s))"
+      report_title: "Report review attempt {attempt} ({review_id}): {status}"
+      report_validation: "Report validation: {count} error(s)"
+      report_manual_review: "Report manual review: {count} item(s)"
+      report_fix: "Suggested fix: {old} -> {new} ({count} occurrence(s), evidence {evidence})"
       saved: "Validation results saved to: {path}"
-      suggestions_saved: "Correction suggestions saved to: {path} ({adjustments} auto-fixable, {manual} manual review)"
+      suggestions_saved: "Correction suggestions saved to: {path} ({adjustments} auto-fixable, {manual} manual review, {report_fixes} report fix(es))"
       failed: "Failed to read validation results: {error}"
     status:
       help: "Show a run's flow phase, failure point, and next action (read-only)"
@@ -274,6 +279,7 @@ run:
   calling_llm: "Calling LLM {model_name}..."
   canonical_payload_failed: "Failed to canonicalize {provider_id} payload for {evidence_type}; falling back to the raw payload: {error}"
   canonical_schema_warning: "{provider_id} payload for {evidence_type} does not match the canonical schema: {errors}"
+  canonical_envelope_warning: "{provider_id} payload for {evidence_type} is missing envelope metadata (non-blocking): {errors}"
   provider_failed: "Provider {provider_id} failed to fetch {evidence_type}: {error}. Trying the next provider."
 errors:
   data_fetch_failed: "Unable to fetch required evidence type '{evidence_type}'. Check the network, provider configuration, or API rate limits."
@@ -573,3 +579,16 @@ providers:
     index:
       index_summary: "{index_name} latest close: {close}, change: {pct_change:.2f}%"
     
+validation:
+  data_refs:
+    unsupported_unit: "Unit {unit!r} is not recognized. {dimension_label} values should use {examples}; a verbatim quote only helps confirm wording and cannot replace locating {value} in the evidence or fixing value/unit."
+    unsupported_unit_closest: "Closest evidence value: {value} ({evidence_id})."
+    dimension_amount: "Amount"
+    dimension_quantity: "Quantity"
+    dimension_ratio: "Ratio"
+    dimension_period: "Date/period"
+    dimension_count: "Count"
+    dimension_price: "Price"
+    dimension_flag: "Flag"
+    dimension_unknown: "This metric"
+    threshold_claim: "The quote only gives a threshold or approximate amount (over/at least/near/under), not an exact figure. Using that bound as value (for example 超千万元 -> 1000 万元) will be marked partial with a warning; alternatively use an exact value from the evidence."

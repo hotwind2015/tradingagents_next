@@ -11,6 +11,7 @@ from tradingagents.providers.base import DataRequest
 from tradingagents.providers.canonical import (
     canonical_schema_errors,
     canonicalize_payload,
+    envelope_warnings,
 )
 from tradingagents.run.plugin_manager import PluginManager
 from tradingagents.utils import get_i18n
@@ -93,6 +94,19 @@ class DataRouter:
                                     provider_id=raw_ev.provider,
                                     evidence_type=raw_ev.evidence_type,
                                     errors="; ".join(schema_errors),
+                                )
+                            )
+
+                        envelope_issues = envelope_warnings(
+                            raw_ev.evidence_type, payload
+                        )
+                        if envelope_issues:
+                            logger.warning(
+                                i18n.t(
+                                    "run.canonical_envelope_warning",
+                                    provider_id=raw_ev.provider,
+                                    evidence_type=raw_ev.evidence_type,
+                                    errors="; ".join(envelope_issues),
                                 )
                             )
 

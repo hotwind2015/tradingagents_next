@@ -19,6 +19,13 @@ DESCRIPTION = (
 )
 
 _NUMBER_UNIT_PATTERN = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*(亿元|亿)")
+# A value quoted only to correct an earlier mistake ("非173.2亿元") is not the
+# report's own claim and must not be rewritten.
+_CORRECTION_PREFIX = re.compile(
+    r"(?:非|并非|而非|不是|不为|误(?:写|报|值)?|错误(?:值)?|"
+    r"应为|应改为|改为|修正为|调整为|实际为)\s*$"
+)
+_CORRECTION_SUFFIX = re.compile(r"^(?:（错误|\(错误|为误|系误)")
 _FLOW_MARKERS = (
     "流出",
     "流入",
@@ -65,6 +72,7 @@ def _collect_refs(prior_outputs):
                     "ref_id": ref.get("ref_id"),
                     "metric": metric,
                     "value": value,
+                    "evidence_ids": list(ref.get("evidence_ids") or []),
                 }
             )
     return refs
@@ -85,14 +93,17 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
         return []
 
     issues: list[ValidationIssue] = []
-    seen: set[tuple[int, str]] = set()
+    emitted: dict[tuple[str, str], ValidationIssue] = {}
     for match in _NUMBER_UNIT_PATTERN.finditer(report_text):
         number = _to_float(match.group(1))
         if number is None or number == 0:
             continue
         magnitude = abs(number)
-        seen_key = (match.start(), match.group(0))
-        if seen_key in seen:
+        prefix = report_text[max(0, match.start() - 24) : match.start()]
+        if _CORRECTION_PREFIX.search(prefix):
+            continue
+        suffix = report_text[match.end() : match.end() + 12]
+        if _CORRECTION_SUFFIX.match(suffix):
             continue
         window = report_text[max(0, match.start() - 50) : match.end() + 50]
         if not any(marker in window for marker in _FLOW_MARKERS):
@@ -100,28 +111,56 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
         if any(_numbers_match(magnitude, ref["value"]) for ref in refs):
             continue
         for ref in refs:
+            hit = False
             for scaled, label in (
                 (ref["value"] * 10, "10x too large"),
                 (ref["value"] / 10, "10x too small"),
             ):
                 if not _numbers_match(magnitude, scaled):
                     continue
-                seen.add(seen_key)
-                issues.append(
-                    ValidationIssue(
-                        rule_id=RULE_ID,
-                        severity="error",
-                        message=(
-                            f"report amount {match.group(0)} looks {label}; "
-                            f"verified {ref['role_id']}/{ref['ref_id']} "
-                            f"({ref['metric']}) is {ref['value']:g} 亿元"
-                        ),
-                        location="report",
-                        evidence_ids=[],
-                        blocking=True,
+                unit_label = match.group(2)
+                old = match.group(0)
+                new = f"{ref['value']:g}{unit_label}"
+                key = (old, new)
+                if key in emitted:
+                    entry = emitted[key]
+                    entry.details["occurrences"] = (
+                        int(entry.details["occurrences"]) + 1
                     )
+                    hit = True
+                    break
+                issue = ValidationIssue(
+                    rule_id=RULE_ID,
+                    severity="error",
+                    message=(
+                        f"report amount {old} looks {label}; "
+                        f"verified {ref['role_id']}/{ref['ref_id']} "
+                        f"({ref['metric']}) is {ref['value']:g} {unit_label}"
+                    ),
+                    location="report",
+                    evidence_ids=list(ref.get("evidence_ids") or []),
+                    blocking=True,
+                    details={
+                        "old": old,
+                        "new": new,
+                        "occurrences": 1,
+                        "scale": scaled / ref["value"] if ref["value"] else None,
+                        "context_before": report_text[
+                            max(0, match.start() - 40) : match.start()
+                        ],
+                        "context_after": report_text[
+                            match.end() : match.end() + 40
+                        ],
+                        "ref_id": ref.get("ref_id"),
+                        "role_id": ref.get("role_id"),
+                        "metric": ref.get("metric"),
+                        "evidence_ids": list(ref.get("evidence_ids") or []),
+                    },
                 )
+                emitted[key] = issue
+                issues.append(issue)
+                hit = True
                 break
-            if seen_key in seen:
+            if hit:
                 break
     return issues

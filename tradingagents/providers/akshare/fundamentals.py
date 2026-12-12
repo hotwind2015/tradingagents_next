@@ -9,6 +9,7 @@ Provides:
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import pandas as pd
@@ -28,6 +29,82 @@ import io
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+_PERIOD_KEYS = (
+    "report_date",
+    "REPORT_DATE",
+    "报表日期",
+    "报告日",
+    "报告日期",
+    "报告期",
+    "日期",
+    "date",
+    "period",
+    "trade_date",
+    "变动日期",
+)
+
+
+def _period_text(value: Any) -> str | None:
+    """Normalize a date-like value to ``YYYY-MM-DD`` when possible."""
+    match = re.search(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})", str(value or ""))
+    if not match:
+        return None
+    year, month, day = match.groups()
+    if not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
+        return None
+    return f"{year}-{month}-{day}"
+
+
+def _period_metadata(periods: list[str]) -> dict[str, Any]:
+    """Return minimal envelope metadata for a period column or row set."""
+    if not periods:
+        return {
+            "periods": [],
+            "period_format": "unknown",
+            "row_count": 0,
+            "sort": "unknown",
+        }
+    unique = [value for value in periods if value]
+    ascending = all(
+        unique[index] <= unique[index + 1] for index in range(len(unique) - 1)
+    )
+    descending = all(
+        unique[index] >= unique[index + 1] for index in range(len(unique) - 1)
+    )
+    sort = "asc" if ascending and not descending else "desc" if descending else "unsorted"
+    return {
+        "periods": sorted(set(unique)),
+        "period_format": "YYYY-MM-DD",
+        "row_count": len(periods),
+        "sort": sort,
+        "as_of_date": max(unique),
+        "latest_data_date": max(unique),
+    }
+
+
+def _row_periods(records: list[dict[str, Any]]) -> list[str]:
+    """Collect period values from row records in their original order."""
+    periods: list[str] = []
+    for record in records:
+        for key in _PERIOD_KEYS:
+            if key in record:
+                normalized = _period_text(record.get(key))
+                if normalized:
+                    periods.append(normalized)
+                    break
+    return periods
+
+
+def _column_periods(columns: list[Any]) -> list[str]:
+    """Collect period columns (wide tables) in their original order."""
+    periods: list[str] = []
+    for column in columns:
+        normalized = _period_text(column)
+        if normalized:
+            periods.append(normalized)
+    return periods
+
 
 # =============================================================================
 # Column Mapping
@@ -162,6 +239,8 @@ class AKShareFundamentalsProvider:
                 raise Exception(f"No Sina overview data for {symbol}")
 
             records = self._serialize_records(df.to_dict(orient="records"))
+            periods = _column_periods(list(df.columns))
+            period_meta = _period_metadata(periods)
             summary = f"Company overview (Sina) for {req.ticker}"
 
             return [RawEvidence(
@@ -173,7 +252,8 @@ class AKShareFundamentalsProvider:
                 raw_payload={
                     "source": "sina",
                     "fields": records,
-                    "raw_table": records,
+                    "row_count": len(records),
+                    **period_meta,
                 }
             )]
         except Exception as e:
@@ -298,6 +378,9 @@ class AKShareFundamentalsProvider:
 
             summary = f"{display_name} ({freq}, {source}) for {req.ticker}"
 
+            records = self._serialize_records(df.to_dict(orient="records"))
+            period_meta = _period_metadata(_row_periods(records))
+
             results.append(RawEvidence(
                 evidence_type="financials_raw",
                 provider=self.provider_id,
@@ -309,6 +392,7 @@ class AKShareFundamentalsProvider:
                     "freq": freq,
                     "source": source,
                     "csv": csv_data,
+                    **period_meta,
                 }
             ))
 

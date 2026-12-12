@@ -12,7 +12,10 @@ import json
 import logging
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
+
+import yaml
 
 logger = logging.getLogger(__name__)
 
@@ -96,16 +99,148 @@ _NON_NUMERIC_UNITS = {
 }
 
 
-def _unit_key(unit: Any) -> str:
+def _raw_unit_key(unit: Any) -> str:
     """Normalize a unit label, ignoring parenthetical hints and separators."""
     text = re.sub(r"[（(][^）)]*[）)]", "", str(unit or "")).strip().casefold()
     return re.sub(r"[\s_\-]+", "", text)
 
 
-_UNIT_MULTIPLIER_KEYS = {
-    _unit_key(key): value for key, value in _UNIT_MULTIPLIERS.items()
+# Corrections and dimensions are populated from ``config/validation/units.yaml``.
+# Missing or invalid config simply leaves the built-in constants in effect.
+_UNIT_CORRECTIONS: dict[str, str] = {}
+_UNIT_DIMENSIONS: dict[str, str] = {}
+_METRIC_DIMENSION_HINTS: dict[str, tuple[str, ...]] = {}
+
+_SUGGESTION_EXAMPLES = {
+    "amount": "亿元 / 万元 / 元 / CNY million",
+    "quantity": "shares / 股 / 万股 / 吨",
+    "ratio": "% / 倍 / ratio",
+    "period": "日期 / 年 / 季度 / quarter",
+    "count": "条 / 个 / 笔 / count",
+    "price": "price / 点 / index",
+    "flag": "boolean",
 }
-_NON_NUMERIC_KEYS = {_unit_key(key) for key in _NON_NUMERIC_UNITS}
+
+
+def _unit_key(unit: Any) -> str:
+    """Normalize a unit label and apply configured corrections."""
+    key = _raw_unit_key(unit)
+    return _UNIT_CORRECTIONS.get(key, key)
+
+
+def units_config_path() -> Path:
+    """Return the package-relative path of the units configuration file."""
+    return Path(__file__).resolve().parents[2] / "config" / "validation" / "units.yaml"
+
+
+def _load_units_config(path: Path | None = None) -> None:
+    """Merge ``units.yaml`` into the built-in unit tables.
+
+    The loader is intentionally addition-only: an invalid or missing file must
+    not change existing behavior, so failures only produce a warning.
+    """
+    config_path = Path(path) if path is not None else units_config_path()
+    if not config_path.is_file():
+        return
+    try:
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - config problems must not break runs
+        logger.warning("Failed to load units config %s: %s", config_path, exc)
+        return
+    if not isinstance(data, dict):
+        logger.warning("Units config must be a mapping: %s", config_path)
+        return
+
+    corrections = data.get("corrections") or {}
+    if isinstance(corrections, dict):
+        for source, target in corrections.items():
+            source_key = _raw_unit_key(source)
+            target_key = _raw_unit_key(target)
+            if source_key and target_key:
+                _UNIT_CORRECTIONS[source_key] = target_key
+
+    dimensions = data.get("dimensions") or {}
+    if isinstance(dimensions, dict):
+        for dimension, spec in dimensions.items():
+            if not isinstance(spec, dict):
+                continue
+            units = spec.get("units") or []
+            if isinstance(units, dict):
+                items = list(units.items())
+            elif isinstance(units, (list, tuple)):
+                items = [(unit, None) for unit in units]
+            else:
+                continue
+            for unit, multiplier in items:
+                key = _raw_unit_key(unit)
+                if not key:
+                    continue
+                _UNIT_DIMENSIONS.setdefault(key, str(dimension))
+                if multiplier is None:
+                    _UNITLESS_UNITS.add(str(unit))
+                else:
+                    try:
+                        _UNIT_MULTIPLIERS[str(unit)] = float(multiplier)
+                    except (TypeError, ValueError):
+                        continue
+
+    hints = data.get("metric_hints") or {}
+    if isinstance(hints, dict):
+        for dimension, values in hints.items():
+            if not isinstance(values, (list, tuple)):
+                continue
+            _METRIC_DIMENSION_HINTS[str(dimension)] = tuple(
+                str(value).casefold() for value in values
+            )
+
+
+def unit_dimension(unit: Any) -> str:
+    """Return the configured dimension for a unit (empty when unknown)."""
+    key = _unit_key(unit)
+    return _UNIT_DIMENSIONS.get(key) or _BUILTIN_DIMENSIONS.get(key, "")
+
+
+def _infer_metric_dimension(metric: Any, basis: Any = "") -> str:
+    haystack = f"{metric or ''} {basis or ''}".casefold()
+    for dimension, hints in _METRIC_DIMENSION_HINTS.items():
+        if any(hint and hint in haystack for hint in hints):
+            return dimension
+    return ""
+
+
+# Minimal fallback when config/validation/units.yaml is unavailable. Keys are
+# already normalized by ``_unit_key``.
+_BUILTIN_DIMENSIONS = {
+    "元": "amount",
+    "cny": "amount",
+    "rmb": "amount",
+    "usd": "amount",
+    "千元": "amount",
+    "万元": "amount",
+    "万": "amount",
+    "百万元": "amount",
+    "millioncny": "amount",
+    "cnymillion": "amount",
+    "cnymn": "amount",
+    "rmbmillion": "amount",
+    "rmbmn": "amount",
+    "usdmillion": "amount",
+    "millionusd": "amount",
+    "usdmn": "amount",
+    "亿元": "amount",
+    "亿": "amount",
+    "十亿元": "amount",
+    "十亿": "amount",
+    "billioncny": "amount",
+    "cnybillion": "amount",
+    "billionrmb": "amount",
+    "rmbbillion": "amount",
+    "usdbillion": "amount",
+    "billionusd": "amount",
+    "usdbn": "amount",
+}
+
+
 _UNITLESS_UNITS = {
     "%",
     "％",
@@ -142,6 +277,15 @@ _UNITLESS_UNITS = {
     "message",
     "records",
 }
+_UNITLESS_KEYS = {_unit_key(key) for key in _UNITLESS_UNITS}
+
+# Merge config/validation/units.yaml once at import, then rebuild the derived
+# lookup tables so configured units are recognized everywhere.
+_load_units_config()
+_UNIT_MULTIPLIER_KEYS = {
+    _unit_key(key): value for key, value in _UNIT_MULTIPLIERS.items()
+}
+_NON_NUMERIC_KEYS = {_unit_key(key) for key in _NON_NUMERIC_UNITS}
 _UNITLESS_KEYS = {_unit_key(key) for key in _UNITLESS_UNITS}
 
 
@@ -550,6 +694,202 @@ def _quote_has_calculation(ref: Mapping[str, Any]) -> bool:
     return "=" in quote and len(list(_iter_numbers(quote))) >= 3
 
 
+# Chinese news often states a threshold ("超千万元", "至少 3 家") instead of an
+# exact figure. _THRESHOLD_AMOUNT_PATTERN below parses the bound; ordinary words
+# such as 超市 do not match because 超/逾 must be followed by a numeral or
+# magnitude character.
+def _threshold_claim_suggestion() -> str:
+    """Explain how to express a threshold claim without inventing a value."""
+    try:
+        from tradingagents.utils import get_i18n
+
+        return get_i18n().t("validation.data_refs.threshold_claim")
+    except Exception:  # noqa: BLE001 - suggestion must never fail a role
+        return (
+            "the quote only states a threshold or approximate amount; use the "
+            "stated bound as value (it will be marked partial) or provide a "
+            "verbatim exact value"
+        )
+
+
+_CN_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+_CN_SMALL_UNITS = {"十": 10, "百": 100, "千": 1000}
+_CN_LARGE_UNITS = {"万": 10_000, "亿": 100_000_000}
+
+_THRESHOLD_PREFIX = (
+    r"(?:超过|超|逾|至少|不低于|不少于|不足|少于|不到|低于|多于|"
+    r"高于|大于|小于|近|约|大约|接近|"
+    r"\bover\b|\bat\s+least\b|\bmore\s+than\b|\bless\s+than\b|"
+    r"\bunder\b|\bbelow\b|\babout\b|\baround\b|\bapproximately\b)"
+)
+_THRESHOLD_AMOUNT_PATTERN = re.compile(
+    rf"(?P<prefix>{_THRESHOLD_PREFIX})?\s*"
+    rf"(?P<number>\d[\d,]*(?:\.\d+)?|[零〇一二三四五六七八九十百千万亿两]+)\s*"
+    rf"(?P<unit>亿元|亿|万元|万|千元|元|%|％|家|户|个|笔|条|次|"
+    rf"美元|usd|rmb|cny|million|billion|mn|bn)?",
+    re.IGNORECASE,
+)
+
+
+def _parse_chinese_number(text: str) -> float | None:
+    """Parse a Chinese numeral or magnitude expression such as 千万 or 三千五百."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", raw):
+        try:
+            return float(raw.replace(",", ""))
+        except ValueError:
+            return None
+    total = 0
+    section = 0
+    number = 0
+    for char in raw:
+        if char in _CN_DIGITS:
+            number = _CN_DIGITS[char]
+        elif char in _CN_SMALL_UNITS:
+            if number == 0:
+                number = 1
+            section += number * _CN_SMALL_UNITS[char]
+            number = 0
+        elif char in _CN_LARGE_UNITS:
+            if number:
+                section += number
+                number = 0
+            if section == 0:
+                section = 1
+            total += section * _CN_LARGE_UNITS[char]
+            section = 0
+        else:
+            return None
+    return float(total + section + number)
+
+
+def _unit_currency(unit: str) -> str:
+    key = _unit_key(unit)
+    if any(token in key for token in ("usd", "美元")):
+        return "USD"
+    if any(token in key for token in ("cny", "rmb", "元", "人民币")):
+        return "CNY"
+    return ""
+
+
+def _threshold_to_ref_unit(
+    number: float,
+    quote_unit: str,
+    ref_unit: str,
+) -> float | None:
+    """Convert a threshold amount to the data_ref's unit."""
+    if not quote_unit:
+        return number
+    quote_key = _unit_key(quote_unit)
+    ref_key = _unit_key(ref_unit)
+    if quote_key == ref_key:
+        return number
+    quote_dimension = unit_dimension(quote_unit)
+    ref_dimension = unit_dimension(ref_unit)
+    if (
+        quote_dimension
+        and quote_dimension == ref_dimension
+        and quote_dimension == "amount"
+    ):
+        quote_currency = _unit_currency(quote_unit)
+        ref_currency = _unit_currency(ref_unit)
+        if quote_currency and ref_currency and quote_currency != ref_currency:
+            return None
+        quote_multiplier = _UNIT_MULTIPLIER_KEYS.get(quote_key)
+        ref_multiplier = _UNIT_MULTIPLIER_KEYS.get(ref_key)
+        if quote_multiplier and ref_multiplier:
+            return number * quote_multiplier / ref_multiplier
+    return None
+
+
+def _threshold_semantics(prefix: str) -> str:
+    text = (prefix or "").casefold().strip()
+    if not text:
+        return "exact"
+    if text in {"近", "约", "大约", "接近"} or text in {
+        "about",
+        "around",
+        "approximately",
+    }:
+        return "approx"
+    if text in {"不足", "少于", "不到", "低于", "小于"} or text in {
+        "under",
+        "below",
+        "less than",
+    }:
+        return "upper"
+    return "lower"
+
+
+def _threshold_claims(ref: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return parsed threshold expressions from a ref's quote.
+
+    The ref value is compared with the bound in the ref's own unit, so
+    ``超千万元`` + ``unit=万元`` yields a bound of 1000. Only the bound itself
+    is accepted; this is a bound claim, not an exact observed value.
+    """
+    quote = str(ref.get("quote") or "")
+    ref_unit = str(ref.get("unit") or "")
+    claims: list[dict[str, Any]] = []
+    for match in _THRESHOLD_AMOUNT_PATTERN.finditer(quote):
+        prefix = match.group("prefix") or ""
+        number_text = match.group("number") or ""
+        quote_unit = match.group("unit") or ""
+        if not prefix and not any(char in number_text for char in "百千万亿"):
+            continue
+        if not quote_unit and any(
+            char in number_text for char in "百千万亿"
+        ):
+            # A bare magnitude such as 千万 means 元 in an amount context.
+            quote_unit = "元"
+        number = _parse_chinese_number(number_text)
+        if number is None or number == 0:
+            continue
+        bound = _threshold_to_ref_unit(number, quote_unit, ref_unit)
+        if bound is None:
+            continue
+        claims.append(
+            {
+                "expression": match.group(0).strip(),
+                "semantics": _threshold_semantics(prefix),
+                "bound": bound,
+                "quote_unit": quote_unit,
+                "ref_unit": ref_unit,
+            }
+        )
+    return claims
+
+
+def _matching_threshold_claim(ref: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return a threshold claim whose bound matches the ref value."""
+    value = _parse_number(ref.get("value"))
+    if value is None:
+        return None
+    for claim in _threshold_claims(ref):
+        bound = float(claim["bound"])
+        tolerance = 0.1 if claim["semantics"] == "approx" else 1e-2
+        if _numbers_match(
+            abs(value), [abs(bound)], relative_tolerance=tolerance
+        ):
+            return claim
+    return None
+
+
 _DERIVED_METRIC_PATTERN = re.compile(
     r"(?:"
     r"\b(?:ratio|rate|margin|turnover|coverage|percent|pct)\b"
@@ -650,6 +990,72 @@ def _safe_scale_candidate(
     return candidate
 
 
+_DIMENSION_LABEL_KEYS = {
+    "amount": "validation.data_refs.dimension_amount",
+    "quantity": "validation.data_refs.dimension_quantity",
+    "ratio": "validation.data_refs.dimension_ratio",
+    "period": "validation.data_refs.dimension_period",
+    "count": "validation.data_refs.dimension_count",
+    "price": "validation.data_refs.dimension_price",
+    "flag": "validation.data_refs.dimension_flag",
+}
+
+
+def _unsupported_unit_suggestion(
+    ref: Mapping[str, Any],
+    details: Mapping[str, Any],
+) -> str:
+    """Build a dimension-aware suggestion for an unrecognized unit.
+
+    The wording must not promise that a verbatim quote alone verifies the
+    value: for numeric refs the value still has to be located in the evidence.
+    """
+    unit = str(ref.get("unit") or "")
+    dimension = unit_dimension(unit) or _infer_metric_dimension(
+        ref.get("metric"), ref.get("basis")
+    )
+    examples = _SUGGESTION_EXAMPLES.get(dimension, "亿元 / 万元 / % / 日期")
+    try:
+        value_text = f"{_parse_number(ref.get('value')):g}"
+    except (TypeError, ValueError):
+        value_text = str(ref.get("value"))
+    try:
+        from tradingagents.utils import get_i18n
+
+        i18n = get_i18n()
+        label = i18n.t(
+            _DIMENSION_LABEL_KEYS.get(
+                dimension, "validation.data_refs.dimension_unknown"
+            )
+        )
+        message = i18n.t(
+            "validation.data_refs.unsupported_unit",
+            unit=unit,
+            dimension_label=label,
+            examples=examples,
+            value=value_text,
+        )
+        closest = (details.get("closest_matches") or [])[:1]
+        if closest:
+            nearest = closest[0]
+            try:
+                nearest_value = f"{float(nearest.get('value')):g}"
+            except (TypeError, ValueError):
+                nearest_value = str(nearest.get("value"))
+            message += " " + i18n.t(
+                "validation.data_refs.unsupported_unit_closest",
+                value=nearest_value,
+                evidence_id=nearest.get("evidence_id") or "-",
+            )
+        return message
+    except Exception:  # noqa: BLE001 - suggestion must never fail a role
+        return (
+            f"unit {unit!r} is not recognized; use a recognized unit "
+            f"({examples}); a quote cannot replace locating the value "
+            f"({value_text}) in the evidence"
+        )
+
+
 def _build_rejection(
     ref: Mapping[str, Any],
     failure_kind: str,
@@ -681,6 +1087,15 @@ def _build_rejection(
         )
 
     if failure_kind == "value_not_found":
+        threshold_claims = _threshold_claims(ref)
+        if threshold_claims:
+            claim = threshold_claims[0]
+            details["threshold_claim"] = True
+            details["threshold_expression"] = claim["expression"]
+            details["threshold_bound"] = claim["bound"]
+            details["threshold_semantics"] = claim["semantics"]
+            details["suggestion"] = _threshold_claim_suggestion()
+            return details
         quote_candidate = _quote_scale_candidate(ref, value)
         if quote_candidate is not None:
             details["closest_matches"].insert(0, quote_candidate)
@@ -765,10 +1180,7 @@ def _build_rejection(
             "matching consolidated or attributable field"
         )
     elif failure_kind == "unsupported_unit":
-        details["suggestion"] = (
-            f"unit {unit!r} is not recognized; use a recognized unit "
-            "(for example 亿元, 万元, %, CNY million) or provide a verbatim quote"
-        )
+        details["suggestion"] = _unsupported_unit_suggestion(ref, details)
     elif failure_kind == "derived_unverified":
         details["suggestion"] = (
             "derived value has no formula/inputs; add formula and inputs "
@@ -823,18 +1235,23 @@ def amount_in_number_index(
 ) -> bool:
     """Check a value as a base-unit amount against a prebuilt number index.
 
-    Both index lists are normalised to base units (for example CNY), so a
-    reported ``1674.4 亿元`` is compared as ``1.6744e11`` rather than as the
-    literal ``1674.4``. This avoids matching unrelated unitless numbers.
+    Unit-bearing evidence numbers are normalised to base units (for example
+    CNY), so a reported ``1674.4 亿元`` is compared as ``1.6744e11`` rather than
+    as the literal ``1674.4``. Provider payloads often store macro amounts as
+    bare numbers and declare the unit once at the indicator level (for example
+    ``"当月": -5846.0`` for social financing in 亿元). Those bare numbers are
+    compared at face value and by absolute magnitude, which deliberately favours
+    avoiding false 10x rejections over matching unrelated unitless counts.
     """
     plain, scaled = index
     multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
-    base_value = value * multiplier
+    raw_magnitude = abs(value)
+    base_value = abs(value * multiplier)
     return any(
-        _numbers_match(number, [base_value], relative_tolerance=1e-2)
+        _numbers_match(abs(number), [raw_magnitude], relative_tolerance=1e-2)
         for number in plain
     ) or any(
-        _numbers_match(number, [base_value], relative_tolerance=1e-2)
+        _numbers_match(abs(number), [base_value], relative_tolerance=1e-2)
         for number in scaled
     )
 
@@ -991,6 +1408,7 @@ def validate_data_refs(
     partial: list[str] = []
     rejected: list[dict[str, Any]] = []
     warnings: list[str] = []
+    threshold_claims: list[dict[str, Any]] = []
 
     for ref in refs:
         ref_id = str(ref.get("ref_id") or "")
@@ -1131,6 +1549,43 @@ def validate_data_refs(
                 verified.append(ref_id)
                 continue
 
+        threshold_candidates = _threshold_claims(ref)
+        if threshold_candidates and not _value_in_text(value, unit, quote):
+            matched_threshold = _matching_threshold_claim(ref)
+            if matched_threshold is not None:
+                partial.append(ref_id)
+                threshold_claims.append(
+                    {
+                        "ref_id": ref_id,
+                        "expression": matched_threshold["expression"],
+                        "semantics": matched_threshold["semantics"],
+                        "bound": matched_threshold["bound"],
+                        "value": value,
+                        "unit": unit,
+                        "evidence_ids": evidence_ids,
+                    }
+                )
+                warnings.append(
+                    f"{ref_id}: quote states a "
+                    f"{matched_threshold['semantics']} bound "
+                    f"({matched_threshold['expression']}); value {value:g} "
+                    f"{unit} is treated as the stated bound, not an exact "
+                    "verified figure"
+                )
+                continue
+            # Threshold wording is the only anchor. A value that is not even
+            # present in the quote must not pass just because a small number
+            # such as 1 appears somewhere in a large evidence payload.
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    "value_not_found",
+                    "value does not match the threshold bound in the quote",
+                    evidence_view,
+                )
+            )
+            continue
+
         quote_amounts = _quote_unit_amounts(quote) if quote else []
         multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
         base_value = value * multiplier
@@ -1171,14 +1626,13 @@ def validate_data_refs(
                 failure_kind = "derived_unverified"
             else:
                 failure_kind = "value_not_found"
-            rejected.append(
-                _build_rejection(
-                    ref,
-                    failure_kind,
-                    "value was not found in the cited evidence",
-                    evidence_view,
-                )
+            rejection = _build_rejection(
+                ref,
+                failure_kind,
+                "value was not found in the cited evidence",
+                evidence_view,
             )
+            rejected.append(rejection)
             continue
 
         if quote_ok or path_ok:
@@ -1202,6 +1656,7 @@ def validate_data_refs(
         "partial": partial,
         "rejected": rejected,
         "warnings": warnings,
+        "threshold_claims": threshold_claims,
         "checked_count": len(refs),
     }
 
