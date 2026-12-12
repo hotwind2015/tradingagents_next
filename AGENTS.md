@@ -429,7 +429,7 @@ evidence_types:
 - `list_evidence_types` 和 `get_evidence_schema` 必须显式标注共享语义配置状态；缺少配置时继续暴露实际 provider/method schema，并提醒模型不要推断未配置的字段含义。
 - 使用 `tradingagents evidence type-report --task-id <run_id>` 检查当前 run 的类型配置覆盖情况。报告可列出未映射的 source type、provider/method 选择器缺项、映射冲突和观察到的实际字段，并给出候选草稿；它不得自动写入或覆盖 `config/evidence_types/`。报告中的 provider 字段不能直接视为跨来源共享语义。
 - 工具返回当前证据实际可确认的 `params`、`metadata`、日期范围、频率、单位和记录数；无法确认的值应标记为未知，不得从 provider 名称或配置提示推断。
-- JSON 中嵌入 CSV 的 payload 必须显式报告 CSV 列，并通过字段工具按列提取；不得把 CSV 列误报为 JSON 顶层字段。大数据返回应有行数上限并报告是否截断；CSV 字段提取按 `报告日` / `report_date` / `date` 等期间列选择最新 N 行，不依赖 provider 的文件顺序，并通过 `csv_row_selection` 标注选择策略。
+- JSON 中嵌入 CSV 的 payload 必须显式报告 CSV 列，并通过字段工具按列提取；不得把 CSV 列误报为 JSON 顶层字段。大数据返回应有行数上限并报告是否截断；CSV 字段提取按 `报告日` / `report_date` / `date` 等期间列选择最新 N 行，不依赖 provider 的文件顺序，并通过 `csv_row_selection` 标注选择策略。JSON 列表证据（`holders`、`transactions`、macro `data` 等）同样按 `date` / `公告日期` / `截至日期` 选择最新 N 行，并通过 `records_row_selection` 标注选择策略。
 - Analyst 构造证据工具时应传入该角色的 `consumes` 作为 `allowed_evidence_types`，并默认关闭 `include_analysis_outputs`；证据类型范围必须由工具运行时对列表、搜索、schema 和 raw 提取一并执行，不能只依赖提示词约束。Reporter 等确需跨角色读取的场景保留显式宽范围配置。
 - DataRouter 只接受 provider 声明 `provides` 的请求类型，并校验返回的 `RawEvidence.evidence_type` 与请求一致；写入 manifest 时保留 provider 返回的 `params`。落盘前必须调用 `tradingagents/providers/canonical.py` 归一化报告关键类型，并按 canonical schema 校验；失败或不合规只能显式告警/回退，不能静默接受 provider 结构差异。
 

@@ -35,6 +35,7 @@
 - [ ] `report_numeric_scale` 的 details/fixes 与 `validation --suggest-corrections` 报告段可用
 - [ ] `narrative_amount_scale` 对宏观裸数值和“非/修正为”纠错语境不误报
 - [ ] 降序 CSV（AKShare 财报）`get_evidence_fields` 返回最新期间，`csv_row_selection=latest_by_period`
+- [ ] `holders` / `transactions` 等 JSON 列表返回最新期间，`records_row_selection` 正确
 - [ ] `derived-value-audit` skill 在示例 run 上生成审计和候选修正文件，`adjust --dry-run` 通过
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
