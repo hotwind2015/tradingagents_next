@@ -44,6 +44,7 @@ prompts:
     Return one valid JSON object, without Markdown fences, with these keys:
     - verdict: "approved" or "needs_revision"
     - issues: array of objects with severity (high/medium/low), category (trading_advice/citation/evidence/consistency/missing_data/structure), impact (text_only/analysis), location, problem, required_fix
+      - Each issue must include a stable issue_id such as i-0001. Use those exact IDs in fixes_issues; never use positional labels such as issue-0.
     - analytical_bias: one of "positive", "neutral", "cautious"
     - confidence: one of "low", "medium", "high"
     - section_patches: array of objects with section and replacement_markdown; only include patches needed to fix the issues
@@ -72,6 +73,9 @@ prompts:
     - Prefer scope.mode = "section" with the exact section number/title. Use "context" when the same literal appears in several places and context_before/context_after disambiguate it. Use "report" only for an unambiguous string that must be corrected everywhere, and then always set expected_occurrences.
     - occurrence defaults to "all". When occurrence is "all", every occurrence of old inside the scope must be replaced, and old must not remain anywhere else in the report. If old legitimately appears elsewhere, add a separate scoped replacement for each location instead of leaving a stale copy.
     - Set expected_occurrences to the exact number of matches you expect. The platform fails the review if the count differs.
+    - Before returning, search the draft for every `old` value. If it occurs in more than one section, either use one report-scope replacement with `expected_occurrences` equal to the total count, or emit exactly one section-scoped replacement for each section that actually contains it. Never scope a replacement to a section that does not contain `old`.
+    - The issue `location` and the replacement `scope.section` must match the section that actually contains the text. Do not guess the section number.
+    - Do not emit two replacements for the same `old` value with overlapping or ambiguous scopes; merge them or make their scopes disjoint so every occurrence is covered exactly once.
     - Put the issue_id values from your issues list in fixes_issues when the replacement fixes those issues. Each issue may include an issue_id; if you omit it, the platform assigns one.
     - old and new must be non-empty and different. Keep old as short as possible while still being unique in the chosen scope.
     - Do not use literal_replacements for semantic rewrites, tone changes, or new claims; use section_patches for those.
