@@ -289,6 +289,22 @@ total_shares = hold_shares / (hold_ratio / 100)
 
 预置规则 `holder_concentration_method` 会拦截“只加 `hold_ratio` 百分比”的公式；`data_refs` 仍然负责检查数值、quote 和 `source_path`。
 
+### 5.2 派生值 `value` 与 `formula` / `inputs` 不一致
+
+带 `formula` 的派生 ref 当前只标记为 `partial`，并写 warning：
+
+```text
+<ref_id>: derived fact was not independently recomputed
+```
+
+校验器不会自动代入 `inputs` 复算 `value`。因此可能出现“公式和 inputs 是对的，但 value 是旧值”，后面的派生 ref 又继续引用这个错误结果。此时需要人工按依赖顺序修：
+
+1. 基础派生 ref 的 `formula` / `inputs` 或 `value`；
+2. 依赖它的派生 ref；
+3. narrative 中复述的数字。
+
+完整示例见 [`user-faq.zh-CN.md`](user-faq.zh-CN.md) Q13.1。公式自动求值属于 v1.x 能力，v1.0 仍以人工修正 + PM 审核兜底。
+
 ## 6. failure_kind 速查
 
 | failure_kind | 含义 | 常见处理 |

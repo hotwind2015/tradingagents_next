@@ -121,6 +121,75 @@ tradingagents run --resume <run_id> --config <原配置>
 
 `adjust` 会按 `outputs/orchestration_plan.json` 删除受影响的下游缓存，避免继续使用旧结论。`--resume` 会从受影响角色之后继续。
 
+### Q13.1：派生字段的 value 和公式不一致怎么办？
+
+这是比较典型、也容易被漏掉的一类错误：派生字段的 `formula` / `inputs` 看起来是对的，但 `value` 是旧的；后面的派生字段又引用了这个错误结果，narrative 还把它写进了结论。
+
+例如：
+
+- `interest_bearing_debt = 短借 + 长借 + 租赁负债`，三项实际合计 43.28 亿，但 `value` 还是 25.36 亿；
+- `net_cash = 现金 - interest_bearing_debt`，于是净现金也按 25.36 亿算成了 80.87 亿；
+- narrative 写成“有息负债仅25.4亿元……净现金80.8亿元”。
+
+为什么没在 fundamentals 阶段被拦截：
+
+- 带 `formula` 的派生值目前只标记为 `partial`，校验器不会自动复算公式；
+- `warning` 里的 `derived fact was not independently recomputed` 就是在提示“这个派生值没有独立复算”；
+- 它可能一路传到 research/report，最后由 PM 审核发现。
+
+修正顺序：
+
+1. **先修最基础的派生字段**：如果公式或 inputs 错了，改 `formula` / `inputs`；如果公式正确但 value 是旧值，只改 `value`；
+2. **再修依赖它的派生字段**，例如 `net_cash`；
+3. **最后修 narrative 中复述这些数字的句子**；
+4. `adjust --dry-run` 预览，确认后应用，再 `resume`。
+
+示例修正文件：
+
+```json
+{
+  "adjustments": [
+    {
+      "role": "fundamentals_analyst",
+      "ref_id": "interest_bearing_debt_2026q3",
+      "field": "value",
+      "new_value": "4328604198.65",
+      "reason": "短借 22.07 亿 + 长借 3.27 亿 + 租赁负债 17.94 亿 = 43.28 亿元"
+    },
+    {
+      "role": "fundamentals_analyst",
+      "ref_id": "net_cash_2026q3",
+      "field": "value",
+      "new_value": "6294732504.11",
+      "reason": "货币资金 106.23 亿元 - 有息负债 43.28 亿元 = 62.95 亿元"
+    },
+    {
+      "role": "fundamentals_analyst",
+      "field": "narrative",
+      "old_text": "有息负债仅25.4亿元（短借22.1亿+长借3.3亿+租赁负债17.9亿），净现金80.8亿元",
+      "new_value": "有息负债合计43.28亿元（短借22.07亿+长借3.27亿+租赁负债17.94亿），净现金62.95亿元",
+      "reason": "有息负债合计应为三项之和，净现金同步修正"
+    }
+  ]
+}
+```
+
+执行：
+
+```bash
+tradingagents adjust --run-id <run_id> --file runs/<run_id>/fix_derived.json --dry-run
+tradingagents adjust --run-id <run_id> --file runs/<run_id>/fix_derived.json
+tradingagents validation --run-id <run_id>
+tradingagents run --resume <run_id> --config <原配置>
+```
+
+注意：
+
+- 不要只修报告文字。上游派生值仍然是错的，下次 run 还会复现；
+- `adjust` 会保留原始 output 并追加 `manual_adjustments` 审计记录；
+- 修正 fundamentals 会失效 research、trader、risk、report 的下游缓存，报告会重新生成；
+- `data_ref_validation` 对派生值通常仍是 `partial`，重点确认 `rejected` 为空、公式和值一致。
+
 ## 报告与定稿
 
 ### Q14：报告审核失败怎么办？

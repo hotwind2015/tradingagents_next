@@ -95,6 +95,8 @@ tradingagents validation --run-id <run_id> \
 
 规则级文本错误（例如 `narrative_amount_scale` 报出的 10x 金额）会在 `adjustments` 中以 `field` + `old_text` + `new_value` 的形式出现，可直接预览和应用，不需要手工改输出文件。
 
+派生字段的 `formula` / `inputs` 正确、但 `value` 是旧值，或下游派生字段引用了错误结果时，需要先修基础派生字段，再修依赖字段和 narrative；完整示例见 [`user-faq.zh-CN.md`](user-faq.zh-CN.md) Q13.1。
+
 ### 3.3 预览，不写文件
 
 ```bash
