@@ -361,7 +361,8 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 - 能识别的源结构会被转换成 canonical payload；
 - 无法转换时回退到原始 payload，并记录 `run.canonical_payload_failed`；
-- 不符合 canonical schema 时记录 `run.canonical_schema_warning`，提前暴露 provider 问题。
+- 不符合 canonical schema 时记录 `run.canonical_schema_warning`，提前暴露 provider 问题；
+- `financials_raw` 等 provider-specific 类型缺少最小信封字段时记录 `run.canonical_envelope_warning`，只告警、不阻断本次分析。
 
 Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段。
 
@@ -488,6 +489,9 @@ macro_raw               -> data.0.value
 - 使用 JSON-serializable dict；
 - 在 provider schema 中明确字段含义、单位和 provider/method 限定；
 - `financials_raw` 保持 `statement_type`、`freq`、`csv` 三个 envelope 字段，CSV 行项目名称可以保留 provider 原始标签；
+- `financials_raw` 应尽量补充 `periods`、`period_format`、`row_count`、`sort`、`latest_data_date`，让下游不必靠“猜最新”。这些字段缺失时只记 `run.canonical_envelope_warning`，不阻断分析；
+- 财报 CSV 可以按 provider 原始顺序（例如 AKShare Sina 为降序）保存；证据工具会按 `报告日` / `report_date` / `date` 等期间列选择最新 N 行，不依赖文件顺序，但仍建议 provider 提供 `periods` / `sort` 元数据；
+- 同一 payload 内不要同时输出内容重复的 `fields` 与 `raw_table`，避免证据工具重复计入 token；
 - 不允许把 provider 字段差异伪装成 canonical 字段。
 
 新增或修改 provider 时，至少添加 canonical payload 测试和 `DataRouter` 落盘测试。不能只验证 provider 能返回数据，还要验证下游看到的结构符合本节合同。

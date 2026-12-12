@@ -146,6 +146,12 @@ models:
 
 内置 provider 包括 OpenAI 兼容族、`anthropic`、`google` 和 `mock`。选择 `anthropic` / `google` 时需要安装可选依赖：`pip install tradingagents[anthropic]` 或 `pip install tradingagents[google]`。未指定 `api_key_env` 时，框架会按 provider 读取标准环境变量（如 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`）。
 
+### 模型选择建议
+
+长报告分析和逐条证据引用对模型的长上下文能力、指令遵循和数字抄写稳定性要求较高。`quick` 档位可以使用较轻量的模型；`deep` 档位（研究裁决、风险裁决、Reporter）建议选择各家的旗舰或次旗舰通用模型，例如 OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等，具体可用型号以你的服务商为准。
+
+> **测试提示**：本项目测试中观察到 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告任务里出现过数值放大（如把 17.32 亿写成 173.2 亿）、单位/期间抄写偏差和引用简写（如 `ev-0002/03`）；该观察仅针对本项目的长报告场景，不代表模型在其他任务上的整体表现。平台的 `data_refs`、`report_numeric_scale` 和引用校验会拦截这些问题，但会增加人工复核和修正成本。若使用该模型或同类模型，建议把 `deep` 档位换成更强的模型，并保留默认阻断模式；出报告后重点抽查金额、单位和证据引用。
+
 ### 自定义配置和插件
 
 通过 `--config` 指定 YAML 配方，并通过 `--plugin-dir` 加载自定义插件：

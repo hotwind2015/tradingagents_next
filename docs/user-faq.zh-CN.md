@@ -28,6 +28,13 @@ tradingagents run --ticker AAPL --set models.deep.model=gpt-4o
 
 长期配置建议写在自己的 YAML 中，参考 [`configuration.zh-CN.md`](configuration.zh-CN.md)。
 
+模型档位建议：
+
+- `quick`：分析师、辩论方等轻量调用，可用较小模型；
+- `deep`：研究裁决、风险裁决和 Reporter，建议使用旗舰或次旗舰通用模型（OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等）。
+
+测试中 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告里出现过数值放大（17.32 亿 → 173.2 亿）、单位/期间抄写偏差和 `ev-0002/03` 这类引用简写；该观察仅针对本项目的长报告场景，不代表模型整体能力。平台会拦截，但会增加修正成本。若使用同类模型，建议把 `deep` 换成更强的模型，并保留默认阻断模式。
+
 ### Q4：如何切换输出语言？
 
 ```bash

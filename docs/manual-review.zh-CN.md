@@ -56,8 +56,8 @@ tradingagents validation --run-id <run_id> \
 
 文件包含：
 
-- `adjustments`：可以自动修正的项，例如 10x 数值错误
-- `manual_review`：需要人工判断的项，例如单位不识别、口径不清、派生值缺公式
+- `adjustments`：可以自动修正的项，例如 10x 数值错误；规则级文本错误（如 `narrative_amount_scale`）也会以 `field` + `old_text` + `new_value` 出现
+- `manual_review`：需要人工判断的项，例如单位不识别、口径不清、派生值缺公式、阈值引用数值与边界不一致
 
 ### 3.2 检查并填写 `manual_review`
 
@@ -84,6 +84,16 @@ tradingagents validation --run-id <run_id> \
 ```
 
 同时修改数值和单位时，使用 `new_value` + `new_unit`，可以保留 `17.3 亿元` 这样的表达。
+
+### 3.2.1 阈值/定性引用
+
+中文新闻常用“超千万元”“近千万”“至少 3 家”这类阈值或近似表达。平台会解析 quote 中的常见阈值：
+
+- 如果 `value` 使用该边界值（例如“超千万元”对应 `1000 万元`），校验会标记为 `partial` 并保留 warning，不会阻断下游；
+- 不需要删除引用，也不需要增加 ignore 开关；
+- 如果 `value` 与阈值不一致，仍会 `rejected`，按普通字段修正处理（通常是改 `value` / `unit`）。
+
+规则级文本错误（例如 `narrative_amount_scale` 报出的 10x 金额）会在 `adjustments` 中以 `field` + `old_text` + `new_value` 的形式出现，可直接预览和应用，不需要手工改输出文件。
 
 ### 3.3 预览，不写文件
 
@@ -169,6 +179,8 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 - 缺少必需章节
 - 报告数字与证据不一致
 - PM 审核提出了 `impact=analysis` 的问题
+
+> 报告“撰写说明”中的 `ev-XXXX`、`ev-NNNN` 等模板占位符不会触发硬失败，但会写入 `validation.manual_review`，并在 `validation` 的报告段显示为“报告人工复核”。确认它只是说明引用格式、不是漏写的证据 ID 即可继续定稿。
 
 处理原则：
 

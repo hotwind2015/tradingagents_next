@@ -146,6 +146,12 @@ models:
 
 Built-in providers include the OpenAI-compatible family, `anthropic`, `google`, and `mock`. Anthropic and Google require optional dependencies: `pip install tradingagents[anthropic]` or `pip install tradingagents[google]`. When `api_key_env` is omitted, standard provider keys are used (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and so on).
 
+### Model Selection
+
+Long-form report generation and per-claim evidence citation put a premium on long-context capability, instruction following, and stable number copying. The `quick` tier can use a smaller model; for `deep` (research judge, risk judge, and Reporter), prefer a flagship or near-flagship general model such as the OpenAI GPT-5 series, Anthropic Claude Sonnet/Opus, Google Gemini Pro, DeepSeek V3/R1, or Qwen-Max. Exact model availability depends on your provider.
+
+> **Testing note**: In this project's testing, NVIDIA `nemotron-3-ultra-550b-a55b` showed number magnification (for example 17.32 亿元 written as 173.2 亿元), unit/period copying drift, and shorthand citations such as `ev-0002/03` on long reports. This observation is specific to this project's long-report scenario and is not a general verdict on the model's capabilities. The platform's `data_refs`, `report_numeric_scale`, and citation checks catch these issues, but they increase manual review and correction effort. If you use this model or a similar one, prefer a stronger model for the `deep` tier, keep blocking validation enabled, and spot-check amounts, units, and citations in the final report.
+
 ### Custom Configuration and Plugins
 
 Pass a YAML recipe with `--config` and load custom plugins with `--plugin-dir`:

@@ -130,6 +130,12 @@ tradingagents run --ticker AAPL --plugin-dir ./my_plugins
 
 `--set` 适合临时实验；长期配置请写入自己的 YAML 文件。
 
+### 5.1 模型选择建议
+
+`quick` 档位用于分析师、辩论方等轻量调用；`deep` 档位用于研究裁决、风险裁决和报告生成。报告阶段需要跨多个分析师输出做长上下文汇总并逐条引用证据，建议 `deep` 使用旗舰或次旗舰通用模型，例如 OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等，具体可用型号以你的服务商为准。
+
+测试中观察到 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告里出现过数值放大（如 17.32 亿 → 173.2 亿）、单位/期间抄写偏差和 `ev-0002/03` 这类引用简写；该观察仅针对本项目的长报告场景，不代表模型在其他任务上的整体表现。平台校验会拦截这些问题，但需要人工修正。若使用该模型或同类模型，建议只放在 `quick` 档位，或出报告后重点核对金额、单位和证据引用；排查和修正流程见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)。
+
 ## 6. 分析过程中的人工审核
 
 系统会做两类检查：

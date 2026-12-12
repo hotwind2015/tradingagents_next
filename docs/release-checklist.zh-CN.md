@@ -21,7 +21,21 @@
 - [ ] `examples/04_full_team_simple` 离线 run 通过
 - [ ] 至少 2 个美股真实 run 完成，或有明确失败/修正路径
 - [ ] 至少 2 个 A 股真实 run 完成，或有明确失败/修正路径
+- [ ] 至少 1 个英文报告真实 run（`--lang en-US`）完成，数值、单位、引用和必需披露项通过校验
+- [ ] 英文报告抽查金额量级、单位拼写、`ev-XXXX` 引用格式和章节完整性
+- [ ] 中文报告已覆盖的数值/引用规则，在英文报告上复核一次（英文输出不是免检项）
+- [ ] `deep` 档位使用建议中的旗舰/次旗舰模型；已知数值稳定性较弱的模型未用于 Reporter
 - [ ] 默认阻断模式下没有未处理的高影响校验/报告错误
+
+### 2.1 T1 专项验证
+
+- [ ] `config/validation/units.yaml` 缺失或格式错误时回退内置常量（临时改名验证后恢复）
+- [ ] 单位维度提示、阈值边界、周期 quote 在 `zh-CN` / `en-US` 下文案正确
+- [ ] 引用范围/斜杠简写正常展开；`ev-abc` 为硬错误；`ev-XXXX` 进入 `validation.manual_review`
+- [ ] `report_numeric_scale` 的 details/fixes 与 `validation --suggest-corrections` 报告段可用
+- [ ] `narrative_amount_scale` 对宏观裸数值和“非/修正为”纠错语境不误报
+- [ ] 降序 CSV（AKShare 财报）`get_evidence_fields` 返回最新期间，`csv_row_selection=latest_by_period`
+- [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
 ## 3. 文档
 
@@ -50,10 +64,14 @@
 - [ ] 发布后核对 tag、Release body、文档链接和安装命令
 - [ ] 记录发布结果和后续修复计划
 
-## 当前已知状态（2026-12-11）
+## 当前已知状态（2026-12-12）
 
 - 已提交 flow status、selftest、skills、AKShare 快照增强和 v1.0 用户文档
-- `selftest --suite flow`：9/9 通过
+- T1 校验/报告专项代码完成：`config/validation/units.yaml`、引用解析（范围/斜杠/占位符人工复核）、`report_numeric_scale` details/fixes、`validation --suggest-corrections` 规则文本建议、阈值引用 `partial`、报告/叙事 10x 规则误报修复
+- `selftest --suite flow`：全部场景通过
 - examples 01-04 已提供；01/03 smoke 通过，02/04 离线 run 通过
-- 尚未完成：正式版本号、默认阻断真实 run 矩阵、双语 v1.0 release notes、tag
+- 定向测试（evidence/validation/cli/run/report/providers）：190 passed
+- 本轮 T1 代码改动尚未提交，待确认后统一 commit
+- v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
+- 尚未完成：正式版本号、默认阻断真实 run 矩阵（含 `--lang en-US`）、T2 是否进入 v1.0 的评估、双语 v1.0 release notes、tag
 - 本地 `.env` 已为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认拦截开启），发版前复核未被改成 `0`

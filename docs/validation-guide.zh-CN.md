@@ -182,6 +182,17 @@ news_article_date: unsupported_unit
 news_article_date: verified
 ```
 
+> 单位白名单与维度来自 `config/validation/units.yaml`；配置缺失或格式错误时回退内置常量。日期/周期写法（`YYYYMMDD`、`年`、`季度`、`年月`）按非数值单位处理：有逐字 `quote` 时 verified，否则 partial 并记录 warning。`年季`、`年份` 等自然写法由 `corrections` 纠偏为 `季度`、`年`；新增单位只需改配置，不需要改 Python。v1.0 中 `units.yaml` 是内置校验配置，不提供用户/插件覆盖；自定义单位扩展放到 v1.x。
+
+### 4.1 阈值/定性表述（“超千万元”“近千万”）
+
+中文新闻常用“超千万元”“近千万”“至少 3 家”“不足 5%”等阈值或近似表达。这类内容没有逐字出现的精确数值，但边界本身是可解析的：
+
+- 解析 quote 中的常见阈值得出边界值（如“超千万元” → `1000 万元`，“超亿元” + `unit=万元` → `10000 万元`）；
+- 如果 `data_ref.value` 等于该边界值，标记为 `partial`，写入 `threshold_claims` 和 warning，**不阻断下游**；
+- 如果 `value` 与边界不一致，才 `rejected`，`failure_kind=value_not_found`，并带上 `threshold_bound` / `threshold_expression`，按普通字段修正（通常改 `value` / `unit`）；
+- 当前不做 remove / ignore 开关；修订方式仍保持现有 `adjust` 字段修正和文本修正。
+
 ## 5. 示例 B：派生计数缺少 formula
 
 模型写了：
@@ -282,8 +293,8 @@ total_shares = hold_shares / (hold_ratio / 100)
 
 | failure_kind | 含义 | 常见处理 |
 |---|---|---|
-| `unsupported_unit` | 单位不认识 | 补单位别名，或改模型写法 |
-| `value_not_found` | 证据里找不到这个值 | 检查 quote、scale、unit、是否派生 |
+| `unsupported_unit` | 单位不认识（维度与白名单见 `config/validation/units.yaml`） | 按 suggestion 给出的维度示例补单位，或修正模型写法；quote 只能辅助核对，不能替代数值定位 |
+| `value_not_found` | 证据里找不到这个值 | 检查 quote、scale、unit、是否派生；阈值/近似表述把边界值作为 value，或改用精确值 |
 | `value_scale_mismatch` | 数量级不一致，例如 10x | 对比 quote 与 report |
 | `value_scale_ambiguous` | 多个可能数量级 | 人工确认正确值 |
 | `derived_unverified` | 派生值缺少 formula/inputs | 补 `formula`，必要时补 `inputs` |
@@ -293,6 +304,10 @@ total_shares = hold_shares / (hold_ratio / 100)
 | `unknown_evidence` | evidence ID 不存在 | 检查 manifest |
 
 > `ratio`、`times`、`multiple`、`dimensionless` 现在按无量纲单位处理。quote 以 `Derived:` 开头但没有 `formula` 时，会判为 `derived_unverified`，应补 `formula` 和 `inputs`，而不是只改 `unit`。
+
+> **语言覆盖**：引用解析、`data_refs` 和报告金额规则都不依赖报告语言；只要金额仍使用 `亿元/亿`、引用仍是 `ev-XXXX`，英文报告与中文报告走同一套校验。当前 `report_numeric_scale` / `narrative_amount_scale` 只识别中文金额单位；如果英文报告把金额改写成 `billion/million`，规则不会复核该数值。发版前需用 `--lang en-US` 真实 run 抽查金额量级和单位，必要时让模型保留来源的 `亿元` 原始单位。
+
+> **引用占位符**：报告“撰写说明”里可能写 `ev-XXXX`、`ev-NNNN`、`ev-000X` 来说明引用格式。这些不是损坏的引用，不会触发 `unrecognized citation format` 硬错误，但会作为 **人工复核项** 写入 `report_review.json` 的 `validation.manual_review`，并由 `tradingagents validation` 的报告段展示；需要人工确认它们只是撰写说明，不是漏写的证据 ID。`ev-abc` 这类既不是数字、也不是模板占位的 token 仍然报 `unrecognized citation format`。
 
 ## 7. 是规则、模型还是数据问题
 

@@ -50,6 +50,8 @@ models:
 
 - `quick` 用于分析师、辩论方等轻量调用
 - `deep` 用于研究裁决、Risk judge、Reporter 等重调用
+- 报告生成对数字和引用稳定性要求高，`deep` 建议使用旗舰或次旗舰通用模型
+- 测试观察：NVIDIA `nemotron-3-ultra-550b-a55b` 出现过数值放大、单位/期间偏差和引用简写，建议仅用于轻量档位或换用更强模型
 - `api_key_env` 指定读取哪个环境变量；不写时按 provider 标准变量读取
 - `rpm` 是进程内请求限流；`tpm` 是 provider 级 token 限流（可选）
 - 兼容 OpenAI 的端点通过 `base_url` 配置

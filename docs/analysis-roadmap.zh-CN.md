@@ -389,6 +389,7 @@ v1.0 定位为**核心分析稳定版**，冻结新分析能力，集中稳定�
 **文档、示例与测试**：
 
 - 用户文档中文优先：`user-guide.zh-CN.md`、`manual-review.zh-CN.md`、`user-faq.zh-CN.md`、`configuration.zh-CN.md`
+- README / user-guide / FAQ / configuration 提供模型选择建议，并提醒测试中观察到数值/单位/引用不稳定的模型，建议 `deep` 档位使用更强的通用模型
 - 运行时配置放用户文档，插件/role/rule 扩展配置放开发文档，避免重复
 - skills 文档独立成 `docs/skills.zh-CN.md`
 - examples 不强制使用产品内部的 LangChain/LangGraph 角色实现；采用 `RoleBase` + `.j2` + `llm_client.invoke()` 的简单路径
@@ -408,5 +409,6 @@ v1.0 定位为**核心分析稳定版**，冻结新分析能力，集中稳定�
 
 - `tradingagents selftest --suite flow` 全绿
 - 至少 2 个美股 + 2 个 A 股真实 run 在默认阻断模式下完成，或有明确、可执行的修正路径
+- 至少 1 个英文报告真实 run（`--lang en-US`）完成，数值、单位、引用和必需披露项通过校验
 - 无已知高影响流程/校验 bug
 - 文档、示例、双语 release notes、tag 完整；已知限制明确披露

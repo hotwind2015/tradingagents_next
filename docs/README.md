@@ -1,7 +1,7 @@
 # 项目文档索引
 
 > 新会话或新成员从本页开始建立项目上下文。  
-> 更新日期：2026-12-11
+> 更新日期：2026-12-12
 
 ## 当前阶段
 
@@ -15,7 +15,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 2. AKShare 核心对齐：已完成快照估值/公司身份补充；限流、缓存、备用源后续专项
 3. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入 flow/skill 专项和 v1.0 稳定化，暂不继续扩大 validation 范围或新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入 flow/skill 专项和 v1.0 稳定化，暂不继续扩大 validation 范围或新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。发版核验除中英文真实 run 外，需补至少一个 `--lang en-US` 报告 run；README、user-guide、FAQ 和 configuration 已加入模型选择建议与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。
 
 ## 推荐阅读顺序
 
