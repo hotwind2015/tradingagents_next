@@ -182,7 +182,7 @@ news_article_date: unsupported_unit
 news_article_date: verified
 ```
 
-> 单位白名单与维度来自 `config/validation/units.yaml`；配置缺失或格式错误时回退内置常量。日期/周期写法（`YYYYMMDD`、`年`、`季度`、`年月`）按非数值单位处理：有逐字 `quote` 时 verified，否则 partial 并记录 warning。`年季`、`年份` 等自然写法由 `corrections` 纠偏为 `季度`、`年`；新增单位只需改配置，不需要改 Python。v1.0 中 `units.yaml` 是内置校验配置，不提供用户/插件覆盖；自定义单位扩展放到 v1.x。
+> 单位白名单与维度来自 `config/validation/units.yaml`；配置缺失或格式错误时回退内置常量。金额单位同时支持人民币和美元量级：`美元`、`千美元`、`万美元`、`百万美元`、`亿美元`、`十亿美元`、`万亿美元`，以及 `million` / `billion` / `trillion` / `mn` / `bn` / `m` / `b`。当 quote 中出现**同维度**金额时，`data_refs` 会按单位倍率比较；report 值与 quote 金额只在 10x / 0.1x 关系时会判为 `value_scale_mismatch`，并在 suggestion 中给出按 ref 单位换算后的正确值（例如 `8 亿美元` vs `$8 billion` → 建议 `80 亿美元`）。日期/周期写法（`YYYYMMDD`、`年`、`季度`、`年月`）按非数值单位处理：有逐字 `quote` 时 verified，否则 partial 并记录 warning。`年季`、`年份` 等自然写法由 `corrections` 纠偏为 `季度`、`年`；新增单位只需改配置，不需要改 Python。v1.0 中 `units.yaml` 是内置校验配置，不提供用户/插件覆盖；自定义单位扩展放到 v1.x。
 
 ### 4.1 阈值/定性表述（“超千万元”“近千万”）
 
@@ -309,7 +309,7 @@ total_shares = hold_shares / (hold_ratio / 100)
 
 | failure_kind | 含义 | 常见处理 |
 |---|---|---|
-| `unsupported_unit` | 单位不认识（维度与白名单见 `config/validation/units.yaml`） | 按 suggestion 给出的维度示例补单位，或修正模型写法；quote 只能辅助核对，不能替代数值定位 |
+| `unsupported_unit` | 单位不认识（维度与白名单见 `config/validation/units.yaml`） | 按 suggestion 给出的维度示例补单位，或修正模型写法；美元金额可使用 `美元` / `亿美元` / `万亿美元` / `billion` / `trillion` 等已支持单位。quote 只能辅助核对，不能替代数值定位 |
 | `value_not_found` | 证据里找不到这个值 | 检查 quote、scale、unit、是否派生；阈值/近似表述把边界值作为 value，或改用精确值 |
 | `value_scale_mismatch` | 数量级不一致，例如 10x | 对比 quote 与 report |
 | `value_scale_ambiguous` | 多个可能数量级 | 人工确认正确值 |
@@ -321,7 +321,7 @@ total_shares = hold_shares / (hold_ratio / 100)
 
 > `ratio`、`times`、`multiple`、`dimensionless` 现在按无量纲单位处理。quote 以 `Derived:` 开头但没有 `formula` 时，会判为 `derived_unverified`，应补 `formula` 和 `inputs`，而不是只改 `unit`。
 
-> **语言覆盖**：引用解析、`data_refs` 和报告金额规则都不依赖报告语言；只要金额仍使用 `亿元/亿`、引用仍是 `ev-XXXX`，英文报告与中文报告走同一套校验。当前 `report_numeric_scale` / `narrative_amount_scale` 只识别中文金额单位；如果英文报告把金额改写成 `billion/million`，规则不会复核该数值。发版前需用 `--lang en-US` 真实 run 抽查金额量级和单位，必要时让模型保留来源的 `亿元` 原始单位。
+> **语言覆盖**：引用解析和 `data_refs` 不依赖报告语言；`data_refs` 现在支持美元量级单位（`美元` / `亿美元` / `万亿美元` / `billion` / `trillion` 等）和英文 `billion/million` quote。报告阶段的 `report_numeric_scale` / `narrative_amount_scale` 仍只识别中文 `亿元/亿`；如果英文报告把金额改写成 `billion/million` 或 `亿美元`，这两条报告规则不会复核该数值，属于 v1.0 已知限制。发版前仍需用 `--lang en-US` 真实 run 抽查金额量级和单位。
 
 > **引用占位符**：报告“撰写说明”里可能写 `ev-XXXX`、`ev-NNNN`、`ev-000X` 来说明引用格式。这些不是损坏的引用，不会触发 `unrecognized citation format` 硬错误，但会作为 **人工复核项** 写入 `report_review.json` 的 `validation.manual_review`，并由 `tradingagents validation` 的报告段展示；需要人工确认它们只是撰写说明，不是漏写的证据 ID。`ev-abc` 这类既不是数字、也不是模板占位的 token 仍然报 `unrecognized citation format`。
 

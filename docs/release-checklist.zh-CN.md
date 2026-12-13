@@ -31,6 +31,7 @@
 
 - [ ] `config/validation/units.yaml` 缺失或格式错误时回退内置常量（临时改名验证后恢复）
 - [ ] 单位维度提示、阈值边界、周期 quote 在 `zh-CN` / `en-US` 下文案正确
+- [ ] 美股 USD 金额单位（`美元` / `亿美元` / `万亿美元` / `billion` / `trillion`）被识别；quote 与 report 10x 差异生成 `value_scale_mismatch` 建议
 - [ ] 引用范围/斜杠简写正常展开；`ev-abc` 为硬错误；`ev-XXXX` 进入 `validation.manual_review`
 - [ ] `report_numeric_scale` 的 details/fixes 与 `validation --suggest-corrections` 报告段可用
 - [ ] `narrative_amount_scale` 对宏观裸数值和“非/修正为”纠错语境不误报

@@ -112,7 +112,7 @@ _UNIT_DIMENSIONS: dict[str, str] = {}
 _METRIC_DIMENSION_HINTS: dict[str, tuple[str, ...]] = {}
 
 _SUGGESTION_EXAMPLES = {
-    "amount": "亿元 / 万元 / 元 / CNY million",
+    "amount": "亿元 / 万元 / 元 / 亿美元 / USD million",
     "quantity": "shares / 股 / 万股 / 吨",
     "ratio": "% / 倍 / ratio",
     "period": "日期 / 年 / 季度 / quarter",
@@ -209,7 +209,8 @@ def _infer_metric_dimension(metric: Any, basis: Any = "") -> str:
 
 
 # Minimal fallback when config/validation/units.yaml is unavailable. Keys are
-# already normalized by ``_unit_key``.
+# already normalized by ``_unit_key``. The YAML file is the source of truth for
+# the full unit list; do not mirror every configured unit here.
 _BUILTIN_DIMENSIONS = {
     "元": "amount",
     "cny": "amount",
@@ -452,13 +453,22 @@ def _match_unit_suffix(text: str) -> str | None:
         index += 1
     tail_folded = text[index : index + 32].casefold()
     for unit in _UNIT_SUFFIXES:
-        if tail_folded.startswith(unit.casefold()):
-            return unit
+        unit_folded = unit.casefold()
+        if not tail_folded.startswith(unit_folded):
+            continue
+        # ASCII word units need a boundary: "$50b" matches, "5 big" does not.
+        if unit.isascii() and unit[-1:].isalpha():
+            end = len(unit_folded)
+            if end < len(tail_folded) and tail_folded[end].isalnum():
+                continue
+        return unit
     return None
 
 
-def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
-    """Yield numbers with their trailing unit multiplier when one is present."""
+def _iter_numbers_with_unit_labels(
+    text: str,
+) -> Iterable[tuple[float, str | None, float | None]]:
+    """Yield ``(number, matched_unit, multiplier)`` for numbers in text."""
     for match in _NUMBER_PATTERN.finditer(text or ""):
         if _is_ticker_date_token(text, match):
             continue
@@ -471,6 +481,12 @@ def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
         multiplier = None
         if unit is not None:
             multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+        yield number, unit, multiplier
+
+
+def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
+    """Yield numbers with their trailing unit multiplier when one is present."""
+    for number, _unit, multiplier in _iter_numbers_with_unit_labels(text):
         yield number, multiplier
 
 
@@ -530,6 +546,18 @@ def _quote_unit_amounts(quote: str) -> list[float]:
         for number, multiplier in _iter_numbers_with_units(quote)
         if multiplier is not None
     ]
+
+
+def _quote_amounts_for_dimension(quote: str, dimension: str) -> list[float]:
+    """Return quote amounts whose unit belongs to ``dimension``."""
+    if not dimension:
+        return []
+    amounts: list[float] = []
+    for number, unit, multiplier in _iter_numbers_with_unit_labels(quote):
+        if unit is None or unit_dimension(unit) != dimension:
+            continue
+        amounts.append(number * (multiplier if multiplier is not None else 1.0))
+    return amounts
 
 
 def _value_in_text(value: float, unit: str, text: str) -> bool:
@@ -738,8 +766,11 @@ _THRESHOLD_PREFIX = (
 _THRESHOLD_AMOUNT_PATTERN = re.compile(
     rf"(?P<prefix>{_THRESHOLD_PREFIX})?\s*"
     rf"(?P<number>\d[\d,]*(?:\.\d+)?|[零〇一二三四五六七八九十百千万亿两]+)\s*"
-    rf"(?P<unit>亿元|亿|万元|万|千元|元|%|％|家|户|个|笔|条|次|"
-    rf"美元|usd|rmb|cny|million|billion|mn|bn)?",
+    rf"(?P<unit>"
+    rf"万亿美元|亿美元|十亿美元|百万美元|千美元|万美元|美元|"
+    rf"亿元|亿|万元|万|千元|元|%|％|家|户|个|笔|条|次|"
+    rf"(?:trillion|billion|million|thousand|usd|rmb|cny|tn|bn|mn)\b"
+    rf")?",
     re.IGNORECASE,
 )
 
@@ -936,15 +967,18 @@ def _quote_scale_candidate(
     if not quote:
         return None
     unit = str(ref.get("unit") or "")
+    unit_multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0) or 1.0
     targets = _candidate_values(abs(value), unit)
     best = None
-    for number in _iter_numbers(quote):
-        magnitude = abs(number)
+    for amount in _quote_amounts_for_dimension(quote, unit_dimension(unit)):
+        magnitude = abs(amount)
         for target in targets:
             for scaled, label in ((target * 10, 10), (target / 10, 0.1)):
                 if not _numbers_match(magnitude, [scaled]):
                     continue
-                expected = -magnitude if value < 0 else magnitude
+                expected = magnitude / unit_multiplier
+                if value < 0:
+                    expected = -expected
                 diff = abs(magnitude - scaled) / max(abs(scaled), 1e-9)
                 if best is None or diff < best["relative_diff"]:
                     best = {
@@ -1096,7 +1130,11 @@ def _build_rejection(
             details["threshold_semantics"] = claim["semantics"]
             details["suggestion"] = _threshold_claim_suggestion()
             return details
-        quote_candidate = _quote_scale_candidate(ref, value)
+        quote_candidate = (
+            _quote_scale_candidate(ref, value)
+            if unit_dimension(unit) == "amount"
+            else None
+        )
         if quote_candidate is not None:
             details["closest_matches"].insert(0, quote_candidate)
             details["failure_kind"] = "value_scale_mismatch"
@@ -1586,17 +1624,42 @@ def validate_data_refs(
             )
             continue
 
-        quote_amounts = _quote_unit_amounts(quote) if quote else []
+        quote_dimension = unit_dimension(unit)
+        quote_amounts = (
+            _quote_amounts_for_dimension(quote, quote_dimension) if quote else []
+        )
         multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
         base_value = value * multiplier
         quote_amount_ok = any(
+            _numbers_match(
+                abs(amount),
+                [abs(base_value)],
+                relative_tolerance=1e-2,
+            )
+            for amount in quote_amounts
+        )
+        if quote_amount_ok and value < 0 and not any(
             _numbers_match(
                 amount,
                 [base_value],
                 relative_tolerance=1e-2,
             )
             for amount in quote_amounts
-        )
+        ):
+            warnings.append(
+                f"{ref_id}: negative sign was not found as a literal; "
+                "value matched by absolute amount and direction context"
+            )
+        if quote_amounts and not quote_amount_ok and quote_dimension == "amount":
+            rejected.append(
+                _build_rejection(
+                    ref,
+                    "value_not_found",
+                    "reported value/unit does not match the amount in the quote",
+                    evidence_view,
+                )
+            )
+            continue
         search_texts = list(texts)
         value_found = quote_amount_ok or any(
             _value_in_text(value, unit, text) for text in search_texts
