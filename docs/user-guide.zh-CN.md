@@ -108,6 +108,15 @@ runs/<run_id>/report/<ticker>_<preset>_<lang>_<run_id>.md
 runs/<run_id>/report/<ticker>_<preset>_<lang>_<run_id>.html
 ```
 
+最终报告末尾默认包含“附：报告修订记录”表格，汇总 PM 审核修订和 `adjust` 人工修正，列出修订方式、对象、原内容、修订后内容和原因。该附录由代码生成，不参与正文引用/章节校验；同时会写一份 `report/adjustment_log.md`。
+
+如需关闭，可覆盖 Reporter 参数：
+
+```bash
+tradingagents run --ticker AAPL \
+  --set roles.report_generator.args.include_adjustment_log=false
+```
+
 ## 5. 常用配置
 
 完整配置说明见 [`configuration.zh-CN.md`](configuration.zh-CN.md)。

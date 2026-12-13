@@ -191,6 +191,22 @@ roles:
 
 报告产物在 `runs/<run_id>/report/`，审核历史在 `report/attempts/`。
 
+最终报告默认在末尾追加“附：报告修订记录”表格，列出系统/人工修订的对象、原内容、修订后内容和原因。该开关属于 Reporter 参数，默认 `true`，默认配置文件中不写出；需要关闭时用命令行或自定义配置覆盖：
+
+```bash
+tradingagents run --ticker AAPL \
+  --set roles.report_generator.args.include_adjustment_log=false
+```
+
+```yaml
+roles:
+  report_generator:
+    args:
+      include_adjustment_log: false
+```
+
+关闭后不追加附录，也不生成 `report/adjustment_log.md`。修改该开关后，已有 run 需要重新生成报告（新 run，或清理 PM/Reporter 缓存后 resume）才会生效。
+
 ## 10. 环境变量
 
 推荐从项目根目录的 `.env.example` 复制：

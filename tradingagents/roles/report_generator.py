@@ -19,6 +19,7 @@ class ReportConfig:
     output_formats: List[str] = None
     model_config: Dict = None
     verbose: bool = False
+    include_adjustment_log: bool = True
     
     def __post_init__(self):
         if self.output_formats is None:
@@ -57,6 +58,15 @@ class ReportGenerator(RoleBase):
             if not isinstance(verbose, bool):
                 raise ValueError("report_generator.args.verbose must be a boolean")
             self.config.verbose = verbose
+        if "include_adjustment_log" in args:
+            include_log = args["include_adjustment_log"]
+            if isinstance(include_log, str):
+                include_log = include_log.lower() in ("true", "1", "yes", "on")
+            if not isinstance(include_log, bool):
+                raise ValueError(
+                    "report_generator.args.include_adjustment_log must be a boolean"
+                )
+            self.config.include_adjustment_log = include_log
     
     def prepare_context(self, ctx: "AnalystContext") -> Dict[str, Any]:
         """准备上下文 - 不需要，LangGraph 直接用 ctx"""
@@ -110,6 +120,7 @@ class ReportGenerator(RoleBase):
                 "validation_errors": result.get("validation_errors", []),
                 "required_sections": result.get("required_sections", []),
                 "preset": result.get("preset", self.config.preset),
+                "include_adjustment_log": self.config.include_adjustment_log,
                 "report_metadata": result.get("metadata", {}),
                 "sections": list(result.get("sections", {}).keys()),
                 "generated_files": [],

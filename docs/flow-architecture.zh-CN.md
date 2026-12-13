@@ -66,6 +66,7 @@ runs/<run_id>/
     report_review.json         # 最新审核摘要（兼容入口）
   report/
     draft_<ticker>_<preset>_<lang>.md
+    adjustment_log.md            # 最新报告修订记录附录（代码生成）
     attempts/<NNN>/
       draft.md
       review.json
@@ -84,6 +85,7 @@ runs/<run_id>/
 - `adjust` 会追加 `manual_adjustments`，并按 `orchestration_plan.json` 删除下游角色输出
 - 同一 run 目录使用进程锁 `.run.lock`：`run` / `run --resume` 启动时获取，`adjust` 获取失败时拒绝执行并提示先停止运行；锁由操作系统在进程退出时自动释放，诊断信息写入 `.run.lock.info`
 - `report/attempts/` 是不可变审核历史；`outputs/report_review.json` 只是最新摘要指针
+- 最终报告末尾由代码追加“附：报告修订记录”表格（`adjustment-log` marker），正文校验先剥离附录；`report/adjustment_log.md` 是最新附录副本，attempt 的 `final.md` 保留当时版本
 - 当前 `outputs/project_manager.json` 保存的是 PM review 输出，不是 finalize 后的最终输出；最终报告元数据在 `report_review.json` / `review_history.json`
 
 ## 5. 只读状态模型

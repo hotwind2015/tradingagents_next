@@ -10,6 +10,8 @@ import hashlib
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
+from tradingagents.report.adjustment_log import strip_adjustment_log
+
 # 证据引用可能写成 ``ev-0001``、``ev-0008-14``（范围）或
 # ``ev-0002/03``（斜杠简写）。``\b`` 会把紧贴中文的 ``ev-0008-14仅...``
 # 截断成 ``ev-0008-``，因此改用显式边界：只排除 ASCII 字母数字和下划线。
@@ -197,7 +199,9 @@ def find_placeholder_citation_tokens(text: str) -> list[str]:
 
 def citation_review_notes(text: str) -> list[str]:
     """Return non-blocking manual-review notes for citation placeholders."""
-    placeholders = sorted(set(find_placeholder_citation_tokens(text)))
+    placeholders = sorted(
+        set(find_placeholder_citation_tokens(strip_adjustment_log(text)))
+    )
     if not placeholders:
         return []
     return [
@@ -288,7 +292,7 @@ def validate_report(
 ) -> list[str]:
     """Return deterministic validation errors for a report draft or final report."""
     errors: list[str] = []
-    text = report or ""
+    text = strip_adjustment_log(report or "")
     if not text.strip():
         return ["report is empty"]
 
@@ -429,6 +433,8 @@ def apply_section_patches_detailed(
                 {
                     "section": section,
                     "status": "appended",
+                    "old_excerpt": "",
+                    "new_excerpt": replacement.strip()[:200],
                     "before_sha256": before_digest,
                     "after_sha256": _sha256(updated),
                 }
@@ -436,6 +442,7 @@ def apply_section_patches_detailed(
             continue
 
         _, end, match = bounds
+        old_body = updated[match.end() : end].strip()
         updated = (
             updated[: match.end()]
             + "\n\n"
@@ -447,6 +454,8 @@ def apply_section_patches_detailed(
             {
                 "section": section,
                 "status": "applied",
+                "old_excerpt": old_body[:200],
+                "new_excerpt": replacement.strip()[:200],
                 "before_sha256": before_digest,
                 "after_sha256": _sha256(updated),
             }

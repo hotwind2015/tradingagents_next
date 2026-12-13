@@ -23,6 +23,11 @@ from tradingagents.evidence.data_feedback import (
     write_data_feedback,
 )
 from tradingagents.logging.setup import mark_error_logged
+from tradingagents.report.adjustment_log import (
+    append_adjustment_log,
+    build_adjustment_log,
+    collect_manual_adjustments,
+)
 from tradingagents.report.citations import collect_citation_records
 from tradingagents.report.output import (
     next_review_attempt,
@@ -37,6 +42,7 @@ from tradingagents.report.validation import (
     apply_literal_replacements,
     apply_section_patches_detailed,
     citation_review_notes,
+    extract_citation_ids,
     normalize_literal_replacements,
     report_fixes_from_rule_issues,
     sections_overlap,
@@ -573,6 +579,7 @@ class ProjectManager(RoleBase):
     ) -> RoleOutput:
         """应用 PM 补丁、重新校验并写入最终报告与审核审计记录。"""
         draft_output = self._find_reporter_output(ctx)
+        include_adjustment_log = self._include_adjustment_log(ctx, draft_output)
         preserve_legacy_review(ctx.run_dir)
         attempt = next_review_attempt(ctx.run_dir)
         review_id = f"rr-{attempt:04d}"
@@ -751,6 +758,13 @@ class ProjectManager(RoleBase):
                 "section_patches": patch_results,
                 "literal_replacements": replacement_results,
             },
+            "adjustment_log": {
+                "included": False,
+                "count": 0,
+                "path": "",
+                "body_sha256": "",
+                "full_sha256": "",
+            },
             "validation": {
                 "before": validation_before,
                 "after": all_errors,
@@ -829,9 +843,60 @@ class ProjectManager(RoleBase):
             )
             raise mark_error_logged(ReportValidationError(blocking_errors))
 
+        final_report_with_log = final_report
+        adjustment_log_path = ""
+        adjustment_log_count = 0
+        if include_adjustment_log:
+            adjustment_block, adjustment_log_count = build_adjustment_log(
+                lang=getattr(ctx, "lang", "zh-CN"),
+                attempt=attempt,
+                review_id=review_id,
+                verdict=review.fields.get("verdict"),
+                validation_errors=all_errors,
+                validation_only=not enforce_blocking,
+                citation_count=len(extract_citation_ids(final_report)),
+                manual_review_count=len(review_notes),
+                section_patch_results=patch_results,
+                replacement_results=replacement_results,
+                manual_adjustments=collect_manual_adjustments(ctx.prior_outputs),
+                issues=issues,
+                generated_at=audit["reviewed_at"],
+            )
+            final_report_with_log = append_adjustment_log(
+                final_report, adjustment_block
+            )
+            log_path = Path(ctx.run_dir) / "report" / "adjustment_log.md"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(adjustment_block + "\n", encoding="utf-8")
+            adjustment_log_path = str(log_path)
+
+            # The appendix is code-generated and stripped from validation; this
+            # second pass catches marker or escaping regressions.
+            final_errors = validate_report(
+                final_report_with_log,
+                required_sections=required_sections,
+                evidence_ids=ctx.evidence.evidence_ids,
+                forbidden_terms=forbidden_terms,
+                disclosure_groups=disclosure_groups,
+            )
+            new_errors = [error for error in final_errors if error not in all_errors]
+            if new_errors:
+                raise RuntimeError(
+                    "Generated adjustment log introduced validation errors: "
+                    + "; ".join(new_errors)
+                )
+
+        audit["adjustment_log"] = {
+            "included": include_adjustment_log,
+            "count": adjustment_log_count,
+            "path": adjustment_log_path,
+            "body_sha256": self._text_digest(final_report),
+            "full_sha256": self._text_digest(final_report_with_log),
+        }
+
         generated_files = save_report_files(
             run_dir=ctx.run_dir,
-            report_md=final_report,
+            report_md=final_report_with_log,
             lang=ctx.lang,
             ticker=ctx.ticker,
             preset=preset,
@@ -850,8 +915,8 @@ class ProjectManager(RoleBase):
         audit["generated_files"] = generated_files
         audit["final"] = {
             "path": generated_files[0],
-            "sha256": self._text_digest(final_report),
-            "chars": len(final_report),
+            "sha256": self._text_digest(final_report_with_log),
+            "chars": len(final_report_with_log),
             "generated_files": generated_files,
         }
         audit["status"] = "passed"
@@ -860,7 +925,7 @@ class ProjectManager(RoleBase):
             attempt,
             audit,
             draft_report,
-            final_report,
+            final_report_with_log,
             generated_files,
         )
         audit["attempt_final_paths"] = attempt_files["final_paths"]
@@ -1691,6 +1756,7 @@ class ProjectManager(RoleBase):
             "draft_path": audit.get("draft_snapshot"),
             "generated_files": audit.get("generated_files", []),
             "validation_status": (audit.get("validation") or {}).get("status"),
+            "adjustment_log": audit.get("adjustment_log") or {},
             "issue_count": len(issues),
             "high_issue_count": sum(
                 1 for issue in issues if issue.get("severity") == "high"
@@ -1737,6 +1803,26 @@ class ProjectManager(RoleBase):
                 seen.add(error)
                 ordered.append(error)
         return ordered
+
+    @staticmethod
+    def _include_adjustment_log(ctx: Any, draft_output: RoleOutput) -> bool:
+        """Read the Reporter-level switch, preferring the current recipe."""
+        value = None
+        recipe = getattr(ctx, "recipe", None)
+        roles = getattr(recipe, "roles", {}) if recipe is not None else {}
+        reporter_spec = roles.get(draft_output.role_id) if roles else None
+        if reporter_spec is not None:
+            args = getattr(reporter_spec, "args", {}) or {}
+            value = args.get("include_adjustment_log")
+        if value is None:
+            value = (draft_output.fields or {}).get("include_adjustment_log")
+        if value is None:
+            return True
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() in {"true", "1", "yes", "on"}
+        return bool(value)
 
     @staticmethod
     def _text_digest(text: str) -> str:
