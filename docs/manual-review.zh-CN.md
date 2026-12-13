@@ -120,6 +120,15 @@ tradingagents adjust --run-id <run_id> \
 
 ### 3.5 继续运行
 
+续跑前先运行 resume 闸门：
+
+```bash
+.venv/Scripts/python.exe skills/run-audit/scripts/assess_resume.py \
+  runs/<run_id> --format text
+```
+
+`resume_allowed=false` 时不要执行下面的命令。尤其是 `stop_data_unavailable` / `stop_empty_evidence`：关键证据无法从 provider 获得，`resume` 不会补出数据，应报告缺失类型并考虑切换 provider、重新起 run 或标记标的暂不支持。检测到 `TRADINGAGENTS_VALIDATION_BLOCKING=0` 时闸门返回 `stop_validation_override`，应先恢复正常阻断模式。
+
 ```bash
 tradingagents run --resume <run_id> --config <原配置>
 ```
@@ -195,6 +204,24 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 - 当前没有自动重写全文的 revision loop；不要直接手改最终报告来绕过校验
 
 如果问题来自上游数据引用，按第 3 节修正后 resume；如果问题在报告结构或分析结论本身，建议重新运行或明确接受限制后再定稿。
+
+## 5.1 报告修订记录
+
+最终报告末尾默认追加“附：报告修订记录”表格，由代码生成，不调用 LLM。内容包括：
+
+- **系统**：PM 审核的章节补丁、字面替换，以及 `source=file` 且未确认的自动建议；
+- **人工**：`confirmed: true`、`source=cli` 或 `status=manual_override` 的修正。
+
+表格列为：修订方式、角色、对象、原内容、修订后内容、修订原因。文本修正会截断显示，完整内容仍在 `outputs/<role>.json` 的 `manual_adjustments` 和 `report/attempts/<NNN>/review.json` 中。
+
+附录用 `<!-- adjustment-log:start/end -->` 隔离，正文校验会先剥离它，旧值或证据 ID 不会触发引用/禁用词/数字规则误报。同时生成 `report/adjustment_log.md`。
+
+关闭方式：
+
+```bash
+tradingagents run --ticker AAPL \
+  --set roles.report_generator.args.include_adjustment_log=false
+```
 
 ## 6. 可以修正什么
 

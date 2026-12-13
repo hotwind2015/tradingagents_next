@@ -468,6 +468,8 @@ TRADINGAGENTS_VALIDATION_BLOCKING=0
 - 被抑制的审核问题仍完整保留在 attempt 历史和 `run.log`，便于事后复盘
 - 恢复拦截：删除该环境变量或设为 `1`
 - 该开关用于本地临时验证，不要写入默认配置或提交
+- 项目级 skills 不会自动设置或建议该模式；`skills/run-audit/scripts/assess_resume.py` 检测到 `0` 时返回 `stop_validation_override` 并拒绝 resume。不要用它跑发版真实 run 验证，也不要用它绕过 `adjust` 或报告修正。
+- 最终报告默认追加“附：报告修订记录”表格；`validate_report()` 和 `citation_review_notes()` 会先剥离该附录，`report_numeric_scale` 只对正文运行，因此附录中的旧值、证据 ID 和说明文字不会触发报告校验误报。
 
 ## 11. 未来 UI 的对应关系
 

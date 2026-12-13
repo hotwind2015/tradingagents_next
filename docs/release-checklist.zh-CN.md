@@ -39,6 +39,10 @@
 - [ ] `derived-value-audit` skill 在示例 run 上生成审计和候选修正文件，`adjust --dry-run` 通过
 - [ ] `report-finalize-triage` skill 在失败的 report attempt 上生成文本型 draft 修正文件，`adjust --dry-run` 通过
 - [ ] run 执行期间 `adjust` 被进程锁拒绝；停止后可正常修正并失效下游缓存
+- [ ] skills 在必需证据缺失/为空时拒绝 resume；检测到 `TRADINGAGENTS_VALIDATION_BLOCKING=0` 时拒绝 resume
+- [ ] HK/Yahoo 等数据不全标的不会循环 resume，报告缺失类型并给出 provider/unsupported 结论
+- [ ] 最终报告追加修订记录表格，系统/人工分类正确；`include_adjustment_log=false` 时不追加
+- [ ] 修订记录附录不触发引用/数字/禁用词校验；`report/adjustment_log.md` 与 `report_review.json.adjustment_log` 一致
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
 ## 3. 文档
@@ -77,6 +81,8 @@
 - 定向测试（evidence/validation/cli/run/report/providers）：190 passed
 - 新增 `derived-value-audit` skill：确定性派生值审计 + LLM 解释 + 候选修正文件 + dry-run，必须用户确认
 - 新增 `report-finalize-triage` skill：最终报告文本型校验修正 + 候选 draft 修正文件 + dry-run，必须用户确认
+- 新增 `skills/run-audit/scripts/assess_resume.py`：resume 闸门，数据不可用/blocking override 时拒绝 resume
+- 最终报告新增“附：报告修订记录”表格，由代码生成；`roles.report_generator.args.include_adjustment_log` 默认 true，可关闭
 - 本轮 T1 校验/报告代码与 `derived-value-audit` skill 已按批次提交
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
 - 尚未完成：正式版本号、默认阻断真实 run 矩阵（含 `--lang en-US`）、T2 是否进入 v1.0 的评估、双语 v1.0 release notes、tag
