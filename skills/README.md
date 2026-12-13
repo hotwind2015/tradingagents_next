@@ -6,7 +6,7 @@
 | Skill ID | 用途 |
 |---|---|
 | `flow-verify` | 运行离线流程回归矩阵并审阅 Markdown/JSON 报告 |
-| `run-audit` | 只读审计一次 run 的阶段、失败点、attempt 和下一步 |
+| `run-audit` | 只读审计一次 run 的阶段、失败点、attempt、下一步，并判断能否安全 resume |
 | `validation-triage` | 汇总校验失败、生成修正建议并预览 adjust |
 | `derived-value-audit` | 审计派生值公式/依赖/narrative 不一致，生成候选修正文件并 dry-run |
 | `report-finalize-triage` | 诊断最终报告校验错误，生成文本型 draft 修正文件并 dry-run |
@@ -34,5 +34,8 @@
 ## 约定
 
 - 先只读，再修改；apply 前必须得到用户确认
+- 任何 `run --resume` 之前必须运行 `run-audit` 的 `assess_resume.py`；`resume_allowed=false` 时不得 resume
+- 禁止设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`、修改 `.env` 或用 validation-only 绕过校验门禁
+- 证据数据无法提供（`stop_data_unavailable` / `stop_empty_evidence`）时停止并报告，不循环 resume
 - 不编造证据 ID、数值或修正值
 - 报告统一输出到 `runs/_selftest/` 或用户指定路径

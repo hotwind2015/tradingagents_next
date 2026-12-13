@@ -20,9 +20,12 @@ skills 不替代业务逻辑；底层仍调用 `tradingagents status`、`selftes
 skills/
   flow-verify/SKILL.md
   run-audit/SKILL.md
+  run-audit/scripts/assess_resume.py
   validation-triage/SKILL.md
   derived-value-audit/SKILL.md
+  derived-value-audit/scripts/audit_derived.py
   report-finalize-triage/SKILL.md
+  report-finalize-triage/scripts/audit_report_finalize.py
 ```
 
 在 `opencode.json` 中注册：
@@ -63,10 +66,15 @@ skills/
 它会：
 
 1. 运行 `tradingagents status --run-id <id> --format json`
-2. 必要时运行 `tradingagents validation --run-id <id>`
-3. 汇报 phase、status、缺失角色、blocked、attempt、最近错误和 next_action
+2. 运行 `skills/run-audit/scripts/assess_resume.py` 判断能否安全 resume
+3. 必要时运行 `tradingagents validation --run-id <id>`
+4. 汇报 phase、status、缺失角色、blocked、attempt、最近错误、`next_action` 和 `resume_allowed`
 
-不修改 run 目录。
+**resume 闸门**：`resume_allowed=false` 时不得执行 `run --resume`。`stop_data_unavailable` / `stop_empty_evidence` 表示关键证据无法获取，应报告缺失类型并建议切换 provider 或标记该标的暂不支持；`stop_validation_override` 表示本地仍处于 validation-only 模式，应先恢复默认阻断；`ask_user_reanalysis` 表示存在 `impact=analysis` 问题，由用户决定是否重跑。
+
+关键证据类型为 `market_raw_kline`、`market_verified_snapshot`、`market_indicators`、`news_raw`、`fundamentals_raw`、`financials_raw`。`insider_raw`、社交情绪等次要缺口不阻断 resume，应在报告中披露。
+
+不修改 run 目录，不设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`，不修改 `.env`。
 
 ## 5. validation-triage
 
@@ -83,6 +91,7 @@ skills/
 3. 区分 `adjustments` 和 `manual_review`
 4. 用 `adjust --dry-run` 预览
 5. 应用前必须得到用户确认
+6. resume 前运行 `run-audit` 的 `assess_resume.py`；`resume_allowed=false` 时停止
 
 不编造修正值，不擅自把 `manual_review` 标记为已确认。
 
@@ -100,7 +109,8 @@ skills/
 2. 让 LLM 结合 ref、单位、period/basis、narrative 和报告审核结果解释差异；
 3. 生成 `derived_audit_<timestamp>.json` 和 `fix_derived_<timestamp>.json`；
 4. 用 `adjust --file ... --dry-run` 预览；
-5. 由用户确认后再 apply，再 `validation` 和 `resume`。
+5. 由用户确认后再 apply，再 `validation` 和 resume 闸门；
+6. `assess_resume.py` 返回 `resume_allowed=true` 后才 resume。
 
 它不会自动应用修正，不会编造数值，也不会把 `impact=analysis` 的 PM issue 当普通文字修正。
 
@@ -118,14 +128,15 @@ skills/
 2. 统计每个 `literal_replacements.old` 在 draft 中的实际出现次数；
 3. 生成 `report_fix_audit_<timestamp>.json` 和 `fix_report_<timestamp>.json`；
 4. 用 `adjust --field draft_report --dry-run` 预览；
-5. 用户确认后 apply，再 `validation` 和 `resume`。
+5. 用户确认后 apply，再 `validation` 和 resume 闸门；
+6. `assess_resume.py` 返回 `resume_allowed=true` 后才 resume。
 
 它只处理 `text_only` 问题；缺章节、缺披露、禁用词或 `impact=analysis` 会标记为人工处理/重新分析。
 
 ## 6. 输出约定
 
 - flow-verify：Markdown + JSON 报告
-- run-audit：终端摘要，必要时写 `run_report.md`
+- run-audit：终端摘要 + `assess_resume.py` JSON（可选 `--output`），必要时写 `run_report.md`
 - validation-triage：终端汇总 + `suggestions.json`
 - derived-value-audit：`derived_audit_<timestamp>.json` + `fix_derived_<timestamp>.json` + dry-run 摘要
 - report-finalize-triage：`report_fix_audit_<timestamp>.json` + `fix_report_<timestamp>.json` + dry-run 摘要
@@ -137,6 +148,9 @@ skills/
 - 修改类 skill 必须先预览，再由用户确认
 - `derived-value-audit` 的审计脚本只读 `outputs/`，不写角色输出；修正统一走 `adjust`
 - `report-finalize-triage` 只生成文本型 `draft_report` 修正建议；不改 `draft.md`、不应用 section patch、不绕过 `impact=analysis`
+- 所有 skill 在 `run --resume` 前必须运行 `assess_resume.py`；`resume_allowed=false` 时不得 resume
+- skills 不得设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`、修改 `.env` 或用 validation-only 绕过校验门禁
+- 必需证据无法获取时停止并报告，不循环 resume；HK/Yahoo 数据缺口按 provider 限制处理
 - 不把真实 API Key、密钥或敏感数据写入 skill 输出
 
 ## 8. 扩展

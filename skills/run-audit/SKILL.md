@@ -22,15 +22,49 @@ Use this skill when the user asks "where is this run stuck", "why did it fail",
    tradingagents validation --run-id <run_id>
    ```
 
-3. Report:
-   - `phase` and `status`
-   - missing analyst roles or blocked downstream roles
-   - reporter / PM review / final report readiness
-   - attempt count and latest error
-   - `next_action`
+3. Assess whether resume is safe:
+
+   ```bash
+   .venv/Scripts/python.exe skills/run-audit/scripts/assess_resume.py \
+     runs/<run_id> --format json
+   ```
+
+   Read `resume_allowed`, `recommended_action`, `reasons`, and
+   `evidence.missing_required`. Do not run `run --resume` when
+   `resume_allowed=false`.
 
 4. Only read `outputs/`, `report/`, `raw/`, and `run.log` when the status is
    insufficient. Do not edit the run.
+
+## Resume gate
+
+| `recommended_action` | Meaning |
+|---|---|
+| `none` | Run is already complete; no resume needed |
+| `resume` | Resume is safe |
+| `resume_fetch_evidence` | Missing required types will be fetched on resume; retry once, then stop |
+| `adjust_then_resume` | Fix rejected data refs first, then resume |
+| `fix_report_then_resume` | Fix the report layer first, then resume |
+| `stop_data_unavailable` | Required evidence providers failed; rerunning will not create data |
+| `stop_empty_evidence` | Required evidence returned empty; do not loop resume |
+| `stop_validation_override` | `TRADINGAGENTS_VALIDATION_BLOCKING=0` is active; restore blocking mode first |
+| `ask_user_reanalysis` | PM review has an `impact=analysis` issue; the user must decide |
+
+Hard stops:
+
+- Never set `TRADINGAGENTS_VALIDATION_BLOCKING=0`, edit `.env`, or pass a
+  validation-only override to bypass a gate. Use `adjust` or ask the user.
+- For `stop_data_unavailable` / `stop_empty_evidence`, report the missing
+  evidence types and recommend switching the provider chain or marking the
+  ticker unsupported for v1.0. Do not retry resume.
+- Only critical types (`market_raw_kline`, `market_verified_snapshot`,
+  `market_indicators`, `news_raw`, `fundamentals_raw`, `financials_raw`) block
+  resume. Insider, social, and other secondary gaps should be disclosed in the
+  report instead of blocking the run.
+- HK tickers on Yahoo frequently have incomplete fundamentals/news. Treat
+  missing required evidence as a data-availability problem, not an analysis bug.
+- At most one resume per correction batch. If the same failure recurs, stop and
+  report instead of looping.
 
 ## Next-action mapping
 

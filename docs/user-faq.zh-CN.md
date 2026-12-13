@@ -71,6 +71,15 @@ tradingagents feedback --runs-dir runs
 
 汇总跨 run 的数据需求。
 
+### Q6.1：港股标的数据不全，能否靠 resume 补？
+
+港股（例如 `0700.HK`）当前主要走 Yahoo/yfinance provider，部分标的的行情、财务或新闻会返回空或缺失。`resume` 只会重新请求 provider，不会凭空产生数据。
+
+- 先运行 `tradingagents status --run-id <run_id>` 和 `skills/run-audit/scripts/assess_resume.py`；
+- 若缺少的是关键证据（行情、快照、指标、新闻、基本面/财务），应视为数据源限制，不要循环 resume；
+- 可以切换 provider chain、重新起一次 run 验证是否临时故障，或将该标的标记为 v1.0 暂不支持；
+- 内部人、社交情绪等次要缺口可在报告中披露，不阻断 resume。
+
 ### Q7：A 股为什么没有社交情绪分析？
 
 当前 AKShare 插件没有 A 股股吧/社交情绪 provider，Sentiment Analyst 以公司新闻为主，并在报告中披露该缺口。这属于 v1.x 的数据补充方向。

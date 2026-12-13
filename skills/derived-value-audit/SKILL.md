@@ -131,11 +131,22 @@ tradingagents adjust --run-id <run_id> \
 
 ```bash
 tradingagents validation --run-id <run_id>
-tradingagents run --resume <run_id> --config <original config>
+.venv/Scripts/python.exe skills/run-audit/scripts/assess_resume.py \
+  runs/<run_id> --format json
 ```
 
 Confirm that the target role has no rejected refs and that the derived values
-now agree with their formulas before resuming.
+now agree with their formulas. Resume only when `resume_allowed=true` and the
+user agrees:
+
+```bash
+tradingagents run --resume <run_id> --config <original config>
+```
+
+If `recommended_action` is `stop_data_unavailable`, `stop_empty_evidence`, or
+`stop_validation_override`, do not resume. Report the blocking reason and
+recommend switching the provider chain, restoring blocking mode, or marking the
+ticker unsupported.
 
 ## References
 
@@ -159,6 +170,15 @@ now agree with their formulas before resuming.
   decide whether to re-analyze; do not silently rewrite conclusions.
 - Keep `unit`, `period`, `basis`, `evidence_ids`, and `source_path` unchanged
   unless the user explicitly asks to change them.
+- Never set `TRADINGAGENTS_VALIDATION_BLOCKING=0`, edit `.env`, or pass a
+  validation-only override to bypass a gate.
+- If required evidence is unavailable, stop instead of resuming; resume cannot
+  create data that the provider does not return.
+- Run the resume gate before applying corrections. If it returns
+  `stop_data_unavailable`, `stop_empty_evidence`, or `stop_validation_override`,
+  do not apply or resume; report the blocking reason.
+- At most one resume per correction batch. If the same failure recurs, stop and
+  report instead of looping.
 
 ## Acceptance example
 

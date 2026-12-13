@@ -38,15 +38,36 @@ what to fix before resuming.
    tradingagents adjust --run-id <run_id> --file runs/<run_id>/suggestions.json
    ```
 
-6. Resume only after the user agrees:
+6. Before any resume, run the resume gate:
+
+   ```bash
+   .venv/Scripts/python.exe skills/run-audit/scripts/assess_resume.py \
+     runs/<run_id> --format json
+   ```
+
+   Resume only when `resume_allowed=true` and the user agrees:
 
    ```bash
    tradingagents run --resume <run_id> --config <original config>
    ```
 
+   If `recommended_action` is `stop_data_unavailable`, `stop_empty_evidence`, or
+   `stop_validation_override`, do not resume. Report the blocking reason and
+   recommend switching the provider chain, restoring blocking mode, or marking
+   the ticker unsupported.
+
 ## Rules
 
+- Never set `TRADINGAGENTS_VALIDATION_BLOCKING=0`, edit `.env`, or pass a
+  validation-only override to bypass a gate.
 - Never invent a corrected value.
 - Never convert `manual_review` to `confirmed: true` without the user's explicit decision.
 - Do not treat `unread_existing` feedback as missing data.
 - Keep the original evidence IDs in the correction.
+- If required evidence is unavailable, stop instead of resuming; resume cannot
+  create data that the provider does not return.
+- Run the resume gate before applying adjustments. If it returns
+  `stop_data_unavailable`, `stop_empty_evidence`, or `stop_validation_override`,
+  do not adjust or resume; report the blocking reason.
+- At most one resume per correction batch. If the same failure recurs, stop and
+  report instead of looping.
