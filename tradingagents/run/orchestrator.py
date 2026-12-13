@@ -29,6 +29,11 @@ from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
 from tradingagents.run.role_contracts import fill_role_contracts
 from tradingagents.run.role_runner import RoleRunner
+from tradingagents.run.run_lock import (
+    RunLock,
+    RunLockedError,
+    append_run_log,
+)
 from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
 
@@ -118,6 +123,16 @@ class Orchestrator:
         else:
             self.run_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_") + str(uuid.uuid4())[:6]
         self.run_dir = env.runs_dir / self.run_id
+        self._lock: RunLock | None = None
+
+    def _append_run_log(self, message: str) -> None:
+        """在日志系统初始化前把并发错误写入 run.log。"""
+        append_run_log(self.run_dir, message, create=True)
+
+    def release_lock(self) -> None:
+        """释放 run 目录进程锁；未获取时安全无操作。"""
+        if self._lock is not None:
+            self._lock.release()
 
     def _manifest_ticker(self) -> str:
         """Return the ticker recorded in an existing run, if available."""
@@ -182,6 +197,19 @@ class Orchestrator:
         i18n = get_i18n()
 
         self.ticker = self._resolve_ticker(i18n)
+
+        # 同一 run 目录只允许一个活动进程；锁由操作系统在进程退出时自动释放。
+        self._lock = RunLock(self.run_dir, create=True)
+        try:
+            self._lock.acquire()
+        except RunLockedError as exc:
+            message = i18n.t(
+                "run.locked",
+                run_id=self.run_id,
+                holder=exc.describe_holder() or "-",
+            )
+            self._append_run_log(message)
+            raise RuntimeError(message) from exc
 
         logger = setup_logging(self.run_dir, get_env_settings().log_level)
         if self.resume_run_id:

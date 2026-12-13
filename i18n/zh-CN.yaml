@@ -146,6 +146,7 @@ cli:
       batch_item: "  #{index} {adjustment_id}：{role_id}.{field} {old} -> {new}"
       invalidated: "已清理下游缓存：{roles}"
       failed: "修正失败：{error}"
+      run_active: "运行 {run_id} 正在执行中（{holder}），已拒绝修正。请先停止该 run 后再调整。"
     validation:
       help: "汇总本次 run 的数据引用与规则校验结果"
       run_id_help: "运行 ID"
@@ -226,6 +227,7 @@ run:
   resume_ticker_unknown: "无法从运行 {run_id} 的证据清单确定原始标的；请重新启动一次运行，或检查该 run 是否完整。"
   resume_run_missing: "未找到要续跑的运行目录：{run_id}。请检查运行 ID。"
   ticker_required: "请提供 --ticker，或使用 --resume 继续已有运行。"
+  locked: "运行 {run_id} 正在被另一个进程使用（{holder}），已拒绝启动。请等待该进程结束后再试。"
   fetching_evidence: "正在获取证据数据..."
   fetched_evidence: "从 [{provider}] 获取证据 {ev_id}：{summary}"
   analyst_started: "正在运行分析师：{role_id}"

@@ -116,6 +116,8 @@ tradingagents adjust --run-id <run_id> \
 
 修正不会覆盖原始角色输出，而是追加 `manual_adjustments` 审计记录，并删除受影响的下游缓存。
 
+> `adjust` 会在应用前获取 run 目录进程锁。如果该 run 正在执行（`run` / `run --resume` 尚未退出），`adjust` 会拒绝并显示持有者 PID/启动时间；请先停止运行时进程，再执行修正。锁由操作系统在进程退出时自动释放，正常结束后可以直接重试。
+
 ### 3.5 继续运行
 
 ```bash

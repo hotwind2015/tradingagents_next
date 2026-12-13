@@ -71,7 +71,12 @@ def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
             resume_run_id=args.resume,
             cli_plugin_dirs=args.plugin_dir,
         )
-        report_path = orchestrator.run()
+        try:
+            report_path = orchestrator.run()
+        finally:
+            release_lock = getattr(orchestrator, "release_lock", None)
+            if callable(release_lock):
+                release_lock()
         print(f"\n{i18n.t('cli.success', report_path=report_path)}")
         return 0
     except Exception as e:

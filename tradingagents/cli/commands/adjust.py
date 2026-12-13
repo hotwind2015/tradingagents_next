@@ -12,6 +12,11 @@ from tradingagents.run.adjustments import (
     apply_data_ref_adjustment,
     apply_text_adjustment,
 )
+from tradingagents.run.run_lock import (
+    RunLock,
+    RunLockedError,
+    append_run_log,
+)
 from tradingagents.utils import I18n
 
 
@@ -85,104 +90,120 @@ def run_adjust_command(args: argparse.Namespace, i18n: I18n) -> int:
     n = lambda key: f"{node}.{key}"
     try:
         run_dir = get_env_settings().runs_dir / args.run_id
-        if args.file:
-            result = apply_adjustment_file(
-                run_dir=run_dir,
-                file_path=args.file,
-                author=args.author,
-                dry_run=args.dry_run,
-            )
-            message_key = "batch_dry_run" if result["dry_run"] else "batch_applied"
-            print(
-                i18n.t(
-                    n(message_key),
-                    count=len(result["results"]),
-                    path=result["source_file"],
+        lock = RunLock(run_dir)
+        if run_dir.exists():
+            try:
+                lock.acquire()
+            except RunLockedError as exc:
+                message = i18n.t(
+                    n("run_active"),
+                    run_id=args.run_id,
+                    holder=exc.describe_holder() or "-",
                 )
-            )
-            for index, item in enumerate(result["results"], start=1):
-                adjustment = item["adjustment"]
+                append_run_log(run_dir, message)
+                print(message, file=sys.stderr)
+                return 1
+        try:
+            if args.file:
+                result = apply_adjustment_file(
+                    run_dir=run_dir,
+                    file_path=args.file,
+                    author=args.author,
+                    dry_run=args.dry_run,
+                )
+                message_key = "batch_dry_run" if result["dry_run"] else "batch_applied"
                 print(
                     i18n.t(
-                        n("batch_item"),
-                        index=index,
+                        n(message_key),
+                        count=len(result["results"]),
+                        path=result["source_file"],
+                    )
+                )
+                for index, item in enumerate(result["results"], start=1):
+                    adjustment = item["adjustment"]
+                    print(
+                        i18n.t(
+                            n("batch_item"),
+                            index=index,
+                            adjustment_id=adjustment["adjustment_id"],
+                            role_id=adjustment["role_id"],
+                            field=adjustment["field"],
+                            old=adjustment["old"],
+                            new=adjustment["new"],
+                        )
+                    )
+                    removed = item.get("removed_outputs") or []
+                    if removed:
+                        print(i18n.t(n("invalidated"), roles=", ".join(removed)))
+                return 0
+
+            if not args.role or not args.field or not args.new_value or not args.reason:
+                raise ValueError(
+                    "--role, --field, --new-value and --reason are required"
+                )
+            if args.field in TEXT_FIELDS:
+                if not args.old_text:
+                    raise ValueError("--old-text is required for text fields")
+                result = apply_text_adjustment(
+                    run_dir=run_dir,
+                    role_id=args.role,
+                    field=args.field,
+                    old_text=args.old_text,
+                    new_text=args.new_value,
+                    reason=args.reason,
+                    author=args.author,
+                    dry_run=args.dry_run,
+                )
+                adjustment = result["adjustment"]
+                message_key = (
+                    "text_dry_run" if result["dry_run"] else "text_applied"
+                )
+                print(
+                    i18n.t(
+                        n(message_key),
                         adjustment_id=adjustment["adjustment_id"],
                         role_id=adjustment["role_id"],
+                        field=adjustment["field"],
+                        occurrences=adjustment["occurrences"],
+                        old=adjustment["old"],
+                        new=adjustment["new"],
+                    )
+                )
+            else:
+                if not args.ref_id:
+                    raise ValueError("--ref-id is required for data_ref fields")
+                result = apply_data_ref_adjustment(
+                    run_dir=run_dir,
+                    role_id=args.role,
+                    ref_id=args.ref_id,
+                    field=args.field,
+                    new_value=args.new_value,
+                    reason=args.reason,
+                    evidence_ids=args.evidence_id or None,
+                    author=args.author,
+                    allow_unverified=args.allow_unverified,
+                    dry_run=args.dry_run,
+                    new_unit=args.new_unit,
+                )
+                adjustment = result["adjustment"]
+                message_key = "dry_run" if result["dry_run"] else "applied"
+                print(
+                    i18n.t(
+                        n(message_key),
+                        adjustment_id=adjustment["adjustment_id"],
+                        role_id=adjustment["role_id"],
+                        ref_id=adjustment["ref_id"],
                         field=adjustment["field"],
                         old=adjustment["old"],
                         new=adjustment["new"],
                     )
                 )
-                removed = item.get("removed_outputs") or []
-                if removed:
-                    print(i18n.t(n("invalidated"), roles=", ".join(removed)))
+            removed = result.get("removed_outputs") or []
+            if removed:
+                print(i18n.t(n("invalidated"), roles=", ".join(removed)))
             return 0
-
-        if not args.role or not args.field or not args.new_value or not args.reason:
-            raise ValueError(
-                "--role, --field, --new-value and --reason are required"
-            )
-        if args.field in TEXT_FIELDS:
-            if not args.old_text:
-                raise ValueError("--old-text is required for text fields")
-            result = apply_text_adjustment(
-                run_dir=run_dir,
-                role_id=args.role,
-                field=args.field,
-                old_text=args.old_text,
-                new_text=args.new_value,
-                reason=args.reason,
-                author=args.author,
-                dry_run=args.dry_run,
-            )
-            adjustment = result["adjustment"]
-            message_key = (
-                "text_dry_run" if result["dry_run"] else "text_applied"
-            )
-            print(
-                i18n.t(
-                    n(message_key),
-                    adjustment_id=adjustment["adjustment_id"],
-                    role_id=adjustment["role_id"],
-                    field=adjustment["field"],
-                    occurrences=adjustment["occurrences"],
-                    old=adjustment["old"],
-                    new=adjustment["new"],
-                )
-            )
-        else:
-            if not args.ref_id:
-                raise ValueError("--ref-id is required for data_ref fields")
-            result = apply_data_ref_adjustment(
-                run_dir=run_dir,
-                role_id=args.role,
-                ref_id=args.ref_id,
-                field=args.field,
-                new_value=args.new_value,
-                reason=args.reason,
-                evidence_ids=args.evidence_id or None,
-                author=args.author,
-                allow_unverified=args.allow_unverified,
-                dry_run=args.dry_run,
-                new_unit=args.new_unit,
-            )
-            adjustment = result["adjustment"]
-            message_key = "dry_run" if result["dry_run"] else "applied"
-            print(
-                i18n.t(
-                    n(message_key),
-                    adjustment_id=adjustment["adjustment_id"],
-                    role_id=adjustment["role_id"],
-                    ref_id=adjustment["ref_id"],
-                    field=adjustment["field"],
-                    old=adjustment["old"],
-                    new=adjustment["new"],
-                )
-            )
-        removed = result.get("removed_outputs") or []
-        if removed:
-            print(i18n.t(n("invalidated"), roles=", ".join(removed)))
-        return 0
+        finally:
+            lock.release()
     except Exception as exc:
         print(i18n.t(n("failed"), error=exc), file=sys.stderr)
         return 1

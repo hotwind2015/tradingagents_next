@@ -146,6 +146,7 @@ cli:
       batch_item: "  #{index} {adjustment_id}: {role_id}.{field} {old} -> {new}"
       invalidated: "Invalidated downstream caches: {roles}"
       failed: "Adjustment failed: {error}"
+      run_active: "Run {run_id} is still executing ({holder}); adjustment refused. Stop the run first, then adjust."
     validation:
       help: "Summarize data-ref and rule validation for a run"
       run_id_help: "Run ID"
@@ -226,6 +227,7 @@ run:
   resume_ticker_unknown: "Cannot determine the original ticker for run {run_id} from its evidence manifest. Start a new run or check that the run is complete."
   resume_run_missing: "Run directory to resume was not found: {run_id}. Check the run ID."
   ticker_required: "Provide --ticker, or use --resume to continue an existing run."
+  locked: "Run {run_id} is already in use by another process ({holder}); startup refused. Wait for that process to finish and retry."
   fetching_evidence: "Fetching evidence data..."
   fetched_evidence: "Fetched evidence from [{provider}] {ev_id}: {summary}"
   analyst_started: "Running analyst: {role_id}"

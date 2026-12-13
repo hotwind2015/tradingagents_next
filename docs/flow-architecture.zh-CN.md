@@ -74,12 +74,15 @@ runs/<run_id>/
     最终报告 .md / .html
   run.log
   integrity.chain
+  .run.lock                     # 进程锁（空文件，OS 文件锁）
+  .run.lock.info                # 锁持有者诊断信息（运行期间存在）
 ```
 
 关键约定：
 
 - 角色输出是 resume 的主要缓存；`--resume` 不会主动让它失效
 - `adjust` 会追加 `manual_adjustments`，并按 `orchestration_plan.json` 删除下游角色输出
+- 同一 run 目录使用进程锁 `.run.lock`：`run` / `run --resume` 启动时获取，`adjust` 获取失败时拒绝执行并提示先停止运行；锁由操作系统在进程退出时自动释放，诊断信息写入 `.run.lock.info`
 - `report/attempts/` 是不可变审核历史；`outputs/report_review.json` 只是最新摘要指针
 - 当前 `outputs/project_manager.json` 保存的是 PM review 输出，不是 finalize 后的最终输出；最终报告元数据在 `report_review.json` / `review_history.json`
 
@@ -127,6 +130,13 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 - resume 不检测配置变化，可能复用旧配置下的角色输出
 - 最终报告已存在时再次 resume 仍可能创建新的 attempt
 - finalize 应用错误没有回流到 PM review，容易重复相同失败
+
+并发保护：
+
+- `run` / `run --resume` 在解析标的之后获取 `runs/<run_id>/.run.lock`，CLI 退出时释放；
+- `adjust` 在应用修正前尝试获取同一把锁，失败时直接拒绝并显示持有者 PID/启动时间，不删除任何缓存；
+- 锁使用 `fcntl.flock`（POSIX）或 `msvcrt.locking`（Windows），进程异常退出由操作系统释放，无需 `--force-unlock`；
+- 该保护防止“run 正在写下游输出时 adjust 删除缓存，随后旧进程又写回”导致的混合缓存状态。
 
 ## 7. 校验门禁
 

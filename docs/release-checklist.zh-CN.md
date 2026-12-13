@@ -38,6 +38,7 @@
 - [ ] `holders` / `transactions` 等 JSON 列表返回最新期间，`records_row_selection` 正确
 - [ ] `derived-value-audit` skill 在示例 run 上生成审计和候选修正文件，`adjust --dry-run` 通过
 - [ ] `report-finalize-triage` skill 在失败的 report attempt 上生成文本型 draft 修正文件，`adjust --dry-run` 通过
+- [ ] run 执行期间 `adjust` 被进程锁拒绝；停止后可正常修正并失效下游缓存
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
 ## 3. 文档
