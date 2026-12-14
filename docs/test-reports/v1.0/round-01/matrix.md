@@ -5,8 +5,8 @@
 
 | ID | Market | Ticker | Lang | Preset | Config | Run ID | Status | Bugs | Final report |
 |---|---|---|---|---|---|---|---|---|---|
-| US-01 | US | NVDA | en-US | default | `config/default.yaml` | 20261214_054650_281017 | retest | R01-BUG-001 | - |
-| US-02 | US | AAPL | en-US | default | `config/default.yaml` | - | running | - | - |
+| US-01 | US | NVDA | en-US | default | `config/default.yaml` | 20261214_054650_281017 | passed | R01-BUG-001 (fixed) | runs/20261214_054650_281017/report/NVDA_default_en-US_20261214_054650_281017.md |
+| US-02 | US | AAPL | en-US | default | `config/default.yaml` | 20261214_063131_5d1bbc | running | - | - |
 | US-03 | US | TSLA | en-US | default | `config/default.yaml` | - | pending (optional) | - | - |
 | CN-01 | A-share | 600036 | zh-CN | default | `config/default_cn.yaml` | - | pending | - | - |
 | CN-02 | A-share | 002011 | zh-CN | default | `config/default_cn.yaml` | - | pending | - | - |
@@ -14,10 +14,10 @@
 
 ## 计数
 
-- 美股完成：0 / 2
+- 美股完成：1 / 2
 - A 股完成：0 / 2
-- en-US 报告完成：0 / 1
-- 程序 bug：0 open / 1 retest
+- en-US 报告完成：1 / 1
+- 程序 bug：0 open / 1 fixed
 - 已知限制：待记录
 
 ## 备注

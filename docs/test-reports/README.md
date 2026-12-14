@@ -171,6 +171,7 @@ final_report: runs/.../report/...
 - 测试 agent 不要反复重试已知程序问题；发一次后等实现侧回复。
 - 实现侧修复后更新 bug 的 `resolution` / `verification`。
 - 实现侧可以运行 `session_bridge.py watch-bugs` 监控本轮 `bugs/`，新增 YAML 会自动转发；测试 agent 仍应写 bug YAML，必要时再手动发 `[TEST_ISSUE]`。
+- 长轮次建议用 automation 每分钟执行一次 `watch-bugs --once --skip-existing`，避免单个长驻 shell 进程被工具超时终止。
 
 ## 7. 停止条件
 

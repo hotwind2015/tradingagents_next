@@ -30,7 +30,7 @@
 
 | Bug | Round | 标题 | 状态 |
 |---|---|---|---|
-| R01-BUG-001 | 01 | English report rejected for 'Analysis Bias' disclosure synonym | retest |
+| R01-BUG-001 | 01 | English report rejected for 'Analysis Bias' disclosure synonym | fixed |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 

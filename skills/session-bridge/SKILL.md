@@ -64,6 +64,11 @@ python skills/session-bridge/scripts/session_bridge.py watch-bugs \
 bug IDs. The watcher ignores `BUG-TEMPLATE.yaml` and closed statuses. Use
 `--once --dry-run` to preview without sending.
 
+For a round that lasts longer than one shell budget, create an automation with
+a one-minute interval and a shell action that runs `watch-bugs --once
+--skip-existing`. This avoids relying on a single long-lived shell process,
+which can be stopped by the shell timeout.
+
 ### Raw operations
 
 ```bash
