@@ -63,6 +63,9 @@
 | Bug | 标题 | 状态 | Run |
 |---|---|---|---|
 | R01-BUG-001 | English report rejected for 'Analysis Bias' disclosure synonym | fixed | `20261214_054650_281017` |
+| R01-BUG-002 | 600036 news refs flagged by threshold parser and fund-flow scale | retest | `20261214_071722_ab2918` |
+| R01-BUG-003 | 002011 fundamentals refs use wrong period/column and 10x values | retest | `20261214_073727_2ae1c2` |
+| R01-BUG-004 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) | `20261214_075003_506c9e` |
 
 模板：[`bugs/BUG-TEMPLATE.yaml`](bugs/BUG-TEMPLATE.yaml)。
 

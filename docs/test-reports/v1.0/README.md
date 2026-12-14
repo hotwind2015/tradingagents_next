@@ -31,13 +31,16 @@
 | Bug | Round | 标题 | 状态 |
 |---|---|---|---|
 | R01-BUG-001 | 01 | English report rejected for 'Analysis Bias' disclosure synonym | fixed |
+| R01-BUG-002 | 01 | 600036 news refs flagged by threshold parser and fund-flow scale | retest |
+| R01-BUG-003 | 01 | 002011 fundamentals refs use wrong period/column and 10x values | retest |
+| R01-BUG-004 | 01 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 
 ## 已知限制
 
 - `report_numeric_scale` / `narrative_amount_scale` 仍只识别中文 `亿元/亿`；英文 `billion/million` 需要人工抽查。
-- 港股 Yahoo 数据缺口按 `stop_data_unavailable` / `stop_empty_evidence` 处理，不循环 resume。
+- 港股 Yahoo 数据缺口可能以 validation rejected 形式出现，而不是运行时提前停止；resume 闸门避免循环续跑。v1.0 将 HK 标记为 unsupported / 已知限制，运行时提前中止留到 v1.x。
 - 连续 3 次连接超时暂停本轮，等待用户指令后再继续。
 
 ## 发版引用
