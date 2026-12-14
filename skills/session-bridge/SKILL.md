@@ -46,6 +46,24 @@ python skills/session-bridge/scripts/session_bridge.py fixed \
   --next "Remove the stale PM review cache and resume run <run_id>"
 ```
 
+### Bug watcher
+
+The implementation session can watch a bug directory and forward new YAML files
+automatically:
+
+```bash
+python skills/session-bridge/scripts/session_bridge.py watch-bugs \
+  --to <program-session-id> \
+  --from-session <test-session-id> \
+  --dir docs/test-reports/v1.0/round-01/bugs \
+  --interval 5 \
+  --skip-existing
+```
+
+`--skip-existing` marks current files as already handled and only forwards new
+bug IDs. The watcher ignores `BUG-TEMPLATE.yaml` and closed statuses. Use
+`--once --dry-run` to preview without sending.
+
 ### Raw operations
 
 ```bash
