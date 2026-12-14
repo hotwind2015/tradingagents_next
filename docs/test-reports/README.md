@@ -62,6 +62,13 @@ tests/manual/round-01/           # 测试脚本（tests/ 不纳入 Git）
 - 程序/配置/模板问题 → 停下来，写 bug 报告并发 `[TEST_ISSUE]`。
 - 不确定 → 发 `question` 级别报告，由实现 session 判断。
 
+### 2.1 执行节奏
+
+- **严格串行**：一次只跑一个标的/run，不并行启动多个标的；并行容易触发 429，且日志/缓存会互相干扰。
+- **发现 bug 就暂停**：写 bug YAML，等待实现侧 `[PROGRAM_FIXED]`，然后 resume/retest 当前标的；bug 关闭后才开始下一个标的。
+- **不要抢跑**：当前标的没有明确结果（passed / blocked / unsupported）前，不启动下一个标的。
+- **超时**：连续 3 次连接超时暂停本轮，等待用户指令。
+
 ## 3. 测试环境记录
 
 每轮开始前填写，并写入本轮 `README.md`：

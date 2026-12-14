@@ -41,6 +41,8 @@
 
 - 严格按矩阵执行，不更换标的、语言或 preset。
 - 不做新功能扩展；只验证前两轮修复和核心流程。
+- **严格串行**：一次只跑一个标的/run，不并行启动多个标的。
+- **发现回归就暂停**：写 bug YAML，等待 `[PROGRAM_FIXED]`，retest 当前标的；关闭后才继续。
 - 不使用 `TRADINGAGENTS_VALIDATION_BLOCKING=0`；不修改 `.env`。
 - run 内数据/引用问题用 `validation`、`adjust`、`resume`。
 - 程序/配置问题停止测试，写 bug YAML，并通过 `session-bridge` 发

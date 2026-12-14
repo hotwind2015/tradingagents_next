@@ -47,6 +47,8 @@
 ## 4. 测试规则
 
 - 严格按矩阵执行，不自行更换标的、语言或 preset。
+- **严格串行**：一次只跑一个标的/run，不并行启动多个标的；并行会触发 429 并互相影响。
+- **发现 bug 就暂停**：写 bug YAML，等待 `[PROGRAM_FIXED]`，resume/retest 当前标的；bug 关闭后才开始下一个标的。
 - 不使用 `TRADINGAGENTS_VALIDATION_BLOCKING=0`；不修改 `.env`。
 - run 内数据/引用问题用 `validation`、`adjust`、`resume`。
 - 程序/配置/模板问题停止测试，写 bug YAML，并通过 `session-bridge` 发

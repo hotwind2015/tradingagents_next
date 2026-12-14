@@ -99,6 +99,11 @@ When using the bridge for a formal test round, follow
 - The test session may write only the current round directory and
   `tests/manual/<round>/`; it must not edit source, config, templates,
   `AGENTS.md`, or other docs.
+- Run exactly one ticker at a time. Parallel ticker runs cause 429 errors and
+  interfere with each other.
+- On a new bug, pause the round, write the bug YAML, wait for
+  `[PROGRAM_FIXED]`, then resume/retest the same ticker. Do not start the next
+  ticker while a bug is open.
 - Test scripts go under `tests/manual/<round>/` or
   `runs/<run_id>/test_scripts/`, never the repository root.
 - Program issues use `[TEST_ISSUE]` plus a bug YAML from

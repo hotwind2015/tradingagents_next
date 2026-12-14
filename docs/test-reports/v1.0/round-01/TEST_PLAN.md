@@ -59,6 +59,8 @@ matrix:
 
 rules:
   - Follow this matrix exactly. Do not change tickers, language, or preset on your own.
+  - Run exactly one ticker at a time. Do not start multiple ticker runs in parallel; parallel runs cause 429 errors and interfere with each other.
+  - On a new bug: pause the round, write the bug YAML, wait for [PROGRAM_FIXED], then resume/retest the same ticker. Do not start the next ticker while a bug is open.
   - Do not edit source, config, templates, AGENTS.md, or docs outside the round directory.
   - Use validation/adjust/resume for run data issues.
   - Stop and report a program/config issue when it is not fixable with adjust/resume.

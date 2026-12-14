@@ -149,6 +149,7 @@ skills/
 2. 附带 `run_id`、`run.log`、报告路径、现象、期望和 `handoff_id`；
 3. 支持 `send` / `wait` / `read` / `issue` / `fixed` 和 `watch-bugs`；`send` 可用 `--text-file` 直接发送测试计划文件；`watch-bugs` 可监控 bug 目录并自动转发新 YAML；
 4. 默认排队后立即返回；需要同步等待时用 `--wait`，两侧不要同时 `--wait`，避免互相等待。
+5. 测试轮次严格串行：一次只跑一个标的；发现 bug 暂停，等待修复反馈后再续跑，不同时跑多个标的。
 
 边界：不发送密钥或完整报告；不直接修改 run 输出；程序修改仍走正常的测试、审核和提交流程。正式测试轮次按 [`test-reports/README.md`](test-reports/README.md) 的目录、环境记录和 bug 格式执行。
 

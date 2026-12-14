@@ -47,6 +47,8 @@ matrix:
 rules:
   - Follow this matrix exactly. Do not add new tickers or change language/preset.
   - This is a regression round: verify prior fixes and core flow, not new coverage.
+  - Run exactly one ticker at a time. Do not start multiple ticker runs in parallel; parallel runs cause 429 errors and interfere with each other.
+  - On a regression: pause the round, write the bug YAML, wait for [PROGRAM_FIXED], then retest the same ticker. Do not continue while a bug is open.
   - Do not edit source, config, templates, AGENTS.md, or docs outside the round directory.
   - Use validation/adjust/resume for run data issues.
   - Stop and report a program/config issue when it is not fixable with adjust/resume.
