@@ -883,6 +883,12 @@ def _threshold_claims(ref: Mapping[str, Any]) -> list[dict[str, Any]]:
         quote_unit = match.group("unit") or ""
         if not prefix and not any(char in number_text for char in "百千万亿"):
             continue
+        if not prefix and not any(
+            char.isdigit() or char in "零〇一二三四五六七八九两"
+            for char in number_text
+        ):
+            # A bare unit label such as "（万元）" is not a threshold claim.
+            continue
         if not quote_unit and any(
             char in number_text for char in "百千万亿"
         ):
