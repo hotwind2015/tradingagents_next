@@ -1,0 +1,29 @@
+# Bug report template for docs/test-reports/v1.0/round-01/bugs/
+# Copy to BUG-R01-001.yaml and fill every field. Keep paths relative to the repo root.
+
+id: BUG-R01-001
+title: ""
+status: open          # open / triaged / fixed / wontfix / retest
+severity: fixable     # blocker / fixable / question
+run_id: ""
+ticker: ""
+lang: ""              # zh-CN / en-US
+preset: default
+phase: ""             # analysts / reporter / review / finalize / completed
+symptom: |
+  What failed. Include the exact error text or a short excerpt.
+expected: |
+  What should have happened.
+reproduction:
+  - ""
+evidence:
+  log: runs/<run_id>/run.log
+  report: runs/<run_id>/report/<file>.md
+  review: runs/<run_id>/report/attempts/<NNN>/review.json
+suspected_area: ""    # report template / validation / data_refs / provider / skills
+impact: text_only     # text_only / analysis
+owner: program        # program / test / user
+resolution: ""
+verification: ""
+created_at: ""        # ISO 8601
+resolved_at: ""

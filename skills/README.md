@@ -10,6 +10,7 @@
 | `validation-triage` | 汇总校验失败、生成修正建议并预览 adjust |
 | `derived-value-audit` | 审计派生值公式/依赖/narrative 不一致，生成候选修正文件并 dry-run |
 | `report-finalize-triage` | 诊断最终报告校验错误，生成文本型 draft 修正文件并 dry-run |
+| `session-bridge` | 在测试 session 与实现 session 之间发送结构化 handoff 消息，无需插件 |
 
 ## 使用方式
 
@@ -21,6 +22,7 @@
 @validation-triage 汇总这个 run 的 rejected data_refs
 @derived-value-audit 检查这个 run 的派生值公式和 narrative 是否一致
 @report-finalize-triage 看一下这个 run 的最终报告校验错误
+@session-bridge 把这个测试问题转给实现 session
 ```
 
 或在 `opencode.json` 中注册本项目目录：

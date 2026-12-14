@@ -26,6 +26,8 @@ skills/
   derived-value-audit/scripts/audit_derived.py
   report-finalize-triage/SKILL.md
   report-finalize-triage/scripts/audit_report_finalize.py
+  session-bridge/SKILL.md
+  session-bridge/scripts/session_bridge.py
 ```
 
 在 `opencode.json` 中注册：
@@ -132,6 +134,23 @@ skills/
 6. `assess_resume.py` 返回 `resume_allowed=true` 后才 resume。
 
 它只处理 `text_only` 问题；缺章节、缺披露、禁用词或 `impact=analysis` 会标记为人工处理/重新分析。
+
+## 5.3 session-bridge
+
+**用途**：在测试 session 和实现 session 之间传递结构化问题与修复结果，不需要插件。
+
+```text
+@session-bridge 把这个测试问题转给实现 session
+```
+
+它会：
+
+1. 用 `opencode api` 向目标 session 发送 `[TEST_ISSUE]` / `[PROGRAM_FIXED]` 消息；
+2. 附带 `run_id`、`run.log`、报告路径、现象、期望和 `handoff_id`；
+3. 支持 `send` / `wait` / `read` 原语；`send` 可用 `--text-file` 直接发送测试计划文件；
+4. 默认排队后立即返回；需要同步等待时用 `--wait`，两侧不要同时 `--wait`，避免互相等待。
+
+边界：不发送密钥或完整报告；不直接修改 run 输出；程序修改仍走正常的测试、审核和提交流程。正式测试轮次按 [`test-reports/README.md`](test-reports/README.md) 的目录、环境记录和 bug 格式执行。
 
 ## 6. 输出约定
 

@@ -1,0 +1,188 @@
+# 测试模式与发版测试报告
+
+> 用于 v1.0 发版前的真实 run 测试。测试 session 和实现 session 通过
+> `session-bridge` 交互；本目录保存可提交的测试结论、bug 记录和发版证据。
+>
+> 当前轮次：[`v1.0/round-01/README.md`](v1.0/round-01/README.md)
+
+## 1. 目录约定
+
+```text
+docs/test-reports/
+  README.md                      # 本文件：测试模式和通用规范
+  v1.0/
+    round-01/
+      README.md                  # 本轮环境、范围、结论
+      matrix.md                  # 每个标的/run 的结果矩阵
+      bugs/
+        BUG-R01-001.yaml
+      evidence/
+        excerpts/                # 少量关键日志/报告摘录
+```
+
+本地测试产物：
+
+```text
+runs/<run_id>/                   # 证据、报告、日志、attempt（本地保留）
+tests/manual/round-01/           # 测试脚本（tests/ 不纳入 Git）
+```
+
+规则：
+
+- 测试 agent 只允许写 `docs/test-reports/v1.0/round-01/` 和
+  `tests/manual/round-01/`。
+- 不允许在仓库根目录创建 `fix_*.py`、`test_*.py`、`*.json` 等临时文件。
+- 不允许手改 `outputs/`、`report/`、`raw/`；数据修正统一走
+  `tradingagents adjust` / `run --resume`。
+- `runs/` 可以读、可以运行 CLI；测试脚本放
+  `runs/<run_id>/test_scripts/` 或 `tests/manual/round-01/`。
+
+## 2. 角色与权限
+
+| 角色 | 可以做什么 | 不可以做什么 |
+|---|---|---|
+| 测试 session | 运行 CLI、skills、selftest；用 `adjust`/`resume` 修正 run 内数据；写本轮 test-reports 和 tests/manual | 修改 `tradingagents/`、`config/`、`templates/`、`plugins/`、`AGENTS.md` 等源码/配置 |
+| 实现 session | 判断 bug、修改代码/配置/模板、运行定向测试、回复 `[PROGRAM_FIXED]` | 直接手改 run 输出；绕过 `adjust`/`resume` |
+| 用户 | 决定是否重新分析、是否提交、是否接受已知限制 | - |
+
+判断标准：
+
+- run 内数据/引用问题 → `validation`、`adjust`、`resume`。
+- 程序/配置/模板问题 → 停下来，写 bug 报告并发 `[TEST_ISSUE]`。
+- 不确定 → 发 `question` 级别报告，由实现 session 判断。
+
+## 3. 测试环境记录
+
+每轮开始前填写，并写入本轮 `README.md`：
+
+| 字段 | 示例 |
+|---|---|
+| 测试日期 | 2026-12-14 |
+| OpenCode client | `opencode --version` |
+| OpenCode server | `opencode api get /api/info` 的 `version` |
+| 测试 session ID | `ses_...` |
+| 测试 agent | `build` |
+| 测试 agent 模型 | `providerID/modelID` |
+| 分析运行模型（quick/deep） | `providerID/modelID`（来自 effective_config / run.log） |
+| 实现 session ID | `ses_...` |
+| 实现模型 | `providerID/modelID` |
+| Python | `python --version` |
+| OS | Windows / macOS / Linux |
+| 仓库 commit | `git rev-parse --short HEAD` |
+| 工作区状态 | clean / 包含未提交修复 |
+| 配置 | `config/default.yaml` / `config/default_cn.yaml` |
+| report preset | `default` / `us-simple` / `us-professional` |
+| 数据源 | yfinance + FRED（美股）/ AKShare（A 股） |
+| 校验模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认阻断） |
+| 备注 | API 限流、网络超时、已知数据缺口 |
+
+## 4. 测试标的矩阵
+
+默认 v1.0 发版矩阵：
+
+| ID | Market | Ticker | Lang | Preset | Config | 目的 |
+|---|---|---|---|---|---|---|
+| US-01 | US | NVDA | en-US | default | `config/default.yaml` | 高波动半导体 + 英文报告 |
+| US-02 | US | AAPL | en-US | default | `config/default.yaml` | 大盘稳定 + 英文报告 |
+| US-03 | US | TSLA | en-US | default | `config/default.yaml` | 额外美股覆盖（可选） |
+| CN-01 | A-share | 600036 | zh-CN | default | `config/default_cn.yaml` | 大盘金融 |
+| CN-02 | A-share | 002011 | zh-CN | default | `config/default_cn.yaml` | 中盘工业 |
+| HK-01 | HK | 0700.HK | en-US | default | `config/default.yaml` | 数据不可用止损（可选，预期不 resume） |
+
+要求：
+
+- 至少 2 个美股 + 2 个 A 股完整跑通，或有明确、可执行的失败/修正路径。
+- 至少 1 个 `--lang en-US` 报告完成，数值、单位、引用和披露项通过校验。
+- HK-01 只用于验证 `stop_data_unavailable` / `stop_empty_evidence`，不计入 2+2。
+
+## 5. Bug 报告
+
+每个需要程序修改的问题写一个 YAML 文件，模板见
+`docs/test-reports/v1.0/round-01/bugs/BUG-TEMPLATE.yaml`。
+
+必填字段：
+
+- `id`、`title`、`status`、`severity`
+- `run_id`、`ticker`、`lang`、`preset`、`phase`
+- `symptom`、`expected`
+- `evidence.log`、`evidence.report`（本地路径）
+- `suspected_area`、`impact`
+- `owner`、`resolution`、`verification`
+
+状态：`open` / `triaged` / `fixed` / `wontfix` / `retest`。
+
+## 6. Handoff 协议
+
+测试 session 发：
+
+```text
+[TEST_ISSUE]
+handoff_id: ho-R01-001
+bug_id: BUG-R01-001
+run_id: ...
+severity: fixable
+log: runs/.../run.log
+symptom: ...
+expected: ...
+```
+
+实现 session 回：
+
+```text
+[PROGRAM_FIXED]
+handoff_id: ho-R01-001
+summary: ...
+changed_files: ...
+verification: ...
+next: ...
+```
+
+测试 session 复跑后回：
+
+```text
+[TEST_PASSED]
+handoff_id: ho-R01-001
+run_id: ...
+final_report: runs/.../report/...
+```
+
+规则：
+
+- 一次消息处理一个主要问题；多个小问题可合并。
+- 发送默认异步，不同时 `--wait`。
+- 测试 agent 不要反复重试已知程序问题；发一次后等实现侧回复。
+- 实现侧修复后更新 bug 的 `resolution` / `verification`。
+
+## 7. 停止条件
+
+测试 agent 遇到以下情况应停止并报告，而不是继续重试：
+
+- 连续 3 次网络超时（可能是访问权限/限流）。
+- `stop_data_unavailable` / `stop_empty_evidence`：关键证据无法获取。
+- `ask_user_reanalysis`：PM review 存在 `impact=analysis`，由用户决定是否重跑。
+- 明确是程序/配置/模板问题，测试侧无法通过 `adjust`/`resume` 解决。
+- `TRADINGAGENTS_VALIDATION_BLOCKING=0` 被意外启用；必须恢复默认阻断。
+
+## 8. 轮次开始
+
+1. 交换测试 session ID 和实现 session ID。
+2. 创建 `docs/test-reports/v1.0/round-XX/`、`bugs/`、`evidence/excerpts/`。
+3. 填写本轮 `README.md` 的环境记录。
+4. 把测试标的、语言、preset、配置、权限边界和停止条件写入 `[TEST_PLAN]`。
+5. 通过 `session-bridge` 发给测试 session。
+6. 测试 session 按矩阵执行，填写 `matrix.md`。
+7. 遇到程序问题写 bug 并 handoff；实现侧修复后回 `[PROGRAM_FIXED]`。
+8. 轮次结束写总结，更新 bug 状态和发版证据。
+
+## 9. 发版证据
+
+本轮 `README.md` 作为发版测试报告主入口，包含：
+
+- 测试环境记录；
+- 标的矩阵和 run ID；
+- bug 列表及状态；
+- 已知限制/未修复项；
+- 与 `docs/release-notes/` 的对应关系；
+- 原始产物路径（`runs/...`，本地保留，不提交大文件）。
+
+Release notes 只引用测试报告和关键结论，不复制完整日志。
