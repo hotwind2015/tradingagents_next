@@ -1,8 +1,9 @@
 # v1.0 Round 01 测试计划
 
-> 状态：计划中。正式开测时替换为当轮实际的测试/实现 session ID，并按
-> `matrix.md` 严格执行。当前 NVDA/AAPL 结果来自 `session-bridge` 的桥接冒烟，
-> 不替代本轮正式矩阵。
+> 状态：**2026-12-14 暂停，等待用户指令后继续**。
+> CN-01 `20261214_071722_ab2918` 已完成全部 7 个分析师，`report_generator`
+> 第二次连接超时（2/3）；下次从 reporter 继续。CN-02 002011 尚未开始，
+> US-03 TSLA 和 HK-01 为可选覆盖。
 
 ## 1. 目标
 
@@ -66,6 +67,7 @@
 | R01-BUG-002 | 600036 news refs flagged by threshold parser and fund-flow scale | retest | `20261214_071722_ab2918` |
 | R01-BUG-003 | 002011 fundamentals refs use wrong period/column and 10x values | retest | `20261214_073727_2ae1c2` |
 | R01-BUG-004 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) | `20261214_075003_506c9e` |
+| R01-BUG-005 | Percentage data refs rejected when evidence stores decimal ratios | fixed | `20261214_063131_5d1bbc` |
 
 模板：[`bugs/BUG-TEMPLATE.yaml`](bugs/BUG-TEMPLATE.yaml)。
 

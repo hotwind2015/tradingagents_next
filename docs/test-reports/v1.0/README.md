@@ -1,13 +1,14 @@
 # v1.0 发版测试轮次
 
-> 状态：Round 01 进行中，Round 02/03 已规划。正式开测时以各轮
-> `TEST_PLAN.md` 和环境记录为准。
+> 状态：Round 01 于 2026-12-14 暂停（CN-01 timeout 2/3），等待用户指令后
+> 从 reporter 继续；Round 02/03 已规划。正式开测时以各轮 `TEST_PLAN.md`
+> 和环境记录为准。
 
 ## 轮次索引
 
 | Round | 目的 | 标的 | 状态 |
 |---|---|---|---|
-| [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 进行中 |
+| [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 暂停（CN-01 timeout 2/3） |
 | [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 计划中 |
 | [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 计划中 |
 
@@ -34,6 +35,7 @@
 | R01-BUG-002 | 01 | 600036 news refs flagged by threshold parser and fund-flow scale | retest |
 | R01-BUG-003 | 01 | 002011 fundamentals refs use wrong period/column and 10x values | retest |
 | R01-BUG-004 | 01 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) |
+| R01-BUG-005 | 01 | Percentage data refs rejected when evidence stores decimal ratios | fixed |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 
