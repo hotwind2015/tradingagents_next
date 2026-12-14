@@ -38,7 +38,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - Research Manager 多轮多空辩论（默认 2 轮，bull/bear 独立 + rebuttal + judge 综合）
 - Risk Manager 三方风险辩论（aggressive/conservative/neutral + judge，固定单轮）
 - 只读 run 流程状态 `tradingagents status` 与离线流程回归 `tradingagents selftest --suite flow`
-- 项目级 Agent skills（`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`、`skills/report-finalize-triage`）
+- 项目级 Agent skills（`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`、`skills/report-finalize-triage`、`skills/session-bridge`）
 - 美股与 A 股配置分离、A 股 AKShare 预置配置
 
 已知延后项：
@@ -453,13 +453,13 @@ evidence_types:
 - 若 Team 未配置 Reporter，可兼容 PM `args.reporters` / `args.reporter` 中的单个内联配置；多份内联配置必须转换为独立的 Team role 配置，避免共用角色缓存和产物路径。
 - Reporter 只生成草稿并做确定性校验，不执行内部 LLM 修订；PM 审核结果先持久化，再进入 finalize。resume 命中 PM 缓存时仍应运行或复用 Analyst 和 Reporter 输出，使报告失败后可以只恢复未完成步骤。
 - PM 审核使用 `templates/review/pm_review_spec.yaml`（YAML + Jinja2），通过有界只读证据工具检查客观性、引用、多空平衡、数据限制、角色覆盖、交易语言是否标注为情景参考以及结构完整性；输出 `verdict`、`issues`、`analytical_bias`、`confidence`、`section_patches`、`literal_replacements`、`data_gaps`、`review_summary`。审核最多一次无工具格式修复。
-- `literal_replacements` 用于精确修正错误数字、证据 ID 或名称，每条包含 `scope`（`section` / `context` / `report`）、`old`、`new`、可选 `expected_occurrences`、`fixes_issues`、`evidence_ids`。`section` 只替换目标章节，`context` 需前后文匹配，`report` 必须声明预期出现次数；平台按顺序应用并验证匹配数、替换数、作用域内是否残留旧值，以及 `occurrence=all` 时全文是否仍有旧值。替换失败或残留不得静默放行。同一 `old` 出现在多个章节时，应使用 `report` scope + 总 `expected_occurrences`，或为每个实际包含它的章节各生成一条；不得把 replacement scope 指向不包含 `old` 的章节。`evidence_ids` 只接受 `ev-*`；`df-*` 等 data-feedback ID 会被过滤并记录 warning，不得因此中止审核。`cited_evidence` 同理，但未知 `ev-*` 仍须显式失败。
+- `literal_replacements` 用于精确修正错误数字、证据 ID 或名称，每条包含 `scope`（`section` / `context` / `report`）、`old`、`new`、可选 `expected_occurrences`、`fixes_issues`、`evidence_ids`。`section` 只替换目标章节，`context` 需前后文匹配，`report` 必须声明预期出现次数；平台按顺序应用并验证匹配数、替换数、作用域内是否残留旧值，以及 `occurrence=all` 时全文是否仍有旧值。替换失败或残留不得静默放行。`new` 不得包含 `old`；否则替换后旧文本仍存在，应在 `normalize_literal_replacements()` 阶段拒绝并触发一次 review 格式修复，而不是拖到 finalize 失败。同一 `old` 出现在多个章节时，应使用 `report` scope + 总 `expected_occurrences`，或为每个实际包含它的章节各生成一条；不得把 replacement scope 指向不包含 `old` 的章节。`evidence_ids` 只接受 `ev-*`；`df-*` 等 data-feedback ID 会被过滤并记录 warning，不得因此中止审核。`cited_evidence` 同理，但未知 `ev-*` 仍须显式失败。
 - PM issue 必须区分 `impact`：`text_only` 表示单纯抄错、引用 ID 或名称错误，不影响任何分析结论；`analysis` 表示错误数据可能改变或已经影响分析师结论、研究结论、价格结构、风险评估或情景设定。`impact=analysis` 的问题默认只失败并提示，由用户决定是否重新分析，不自动重跑；`TRADINGAGENTS_VALIDATION_BLOCKING=0` 时降级为 `validation.suppressed` 并允许定稿。
 - `_issue_addressed()` 同时接受章节补丁和已应用的字面替换：章节匹配优先按章节号（如 `4.1`），再按标题文本；替换可通过 `fixes_issues` 或问题描述中的 `old` 文本关联。高风险问题未被覆盖时，`finalize_report()` 必须失败。
 - 报告审核历史必须保留在 `runs/<run_id>/report/attempts/<NNN>/`（至少 `draft.md` 和 `review.json`，通过时再包含 `final.md`/`final.html`），并在 `report/review_history.json` 维护 attempt 索引和最终报告指针。首次启用 attempt 布局时，旧的 `outputs/report_review.json` 必须迁移到 `report/attempts/000_legacy/`，不得直接覆盖。`outputs/report_review.json` 仅作为兼容入口，写入最新 attempt 摘要、`attempt_path` 和 `history_path`，不得覆盖或替代不可变的 attempt 历史。
 - `outputs/report_review.json` 兼容摘要至少包含 `schema_version`、`review_id`、`attempt`、run/ticker/preset、审核角色与模型档位、草稿路径/`sha256`、审核内容、章节补丁与字面替换的应用明细、校验前后状态、最终报告路径与 `sha256`。校验失败时也必须写入，便于复盘。
 - PM 只输出章节补丁和字面替换，不重写全文；`finalize_report()` 用代码应用补丁与替换，并调用 `tradingagents/report/validation.py` 重新校验引用、必需章节、禁止交易建议词和必需披露项。校验失败时写入 attempt 历史、`outputs/report_review.json`、记录 `run.log` 错误并显式抛错，不得把草稿当作最终报告。
-- Reporter preset 的 `report_spec.yaml` 是该 preset 的配置入口，集中定义 Jinja2 system/user/forced-final 提示词、有界工具轮次及可选的 `required_sections`；未配置固定章节时由模型根据资料组织结构，提示词仍应要求覆盖适用的分析维度并明确披露缺失数据。先用 Jinja2 渲染，再交给 LangChain `ChatPromptTemplate`，不得在 Python 中维护平行的提示词正文。
+- Reporter preset 的 `report_spec.yaml` 是该 preset 的配置入口，集中定义 Jinja2 system/user/forced-final 提示词、有界工具轮次及可选的 `required_sections`；未配置固定章节时由模型根据资料组织结构，提示词仍应要求覆盖适用的分析维度并明确披露缺失数据。默认 preset 的 `required_sections` 使用纯数字（`1`–`7`），`validate_report()` 按标题编号校验，不依赖标题文本语言；提示词要求章节标题使用 `{{ output_language }}` 并保留编号，避免英文报告沿用中文章节标题。先用 Jinja2 渲染，再交给 LangChain `ChatPromptTemplate`，不得在 Python 中维护平行的提示词正文。
 - 最终报告以“分析倾向：偏积极/中性/偏谨慎”为主。如报告包含买卖方向、价格区间、止损/目标价或仓位示例，必须明确标注为情景参考，并在报告开头或结尾保留免责声明（仅供参考、不构成投资建议、风险自担）。禁止保证收益、稳赚不赔、必涨必跌、零风险或内幕消息等表述。
 - Reporter 详细执行日志由 `roles.report_generator.args.verbose` 控制，默认 `false`；启用后记录模型请求、工具调用和耗时。警告与错误不受此开关影响，始终写入 run 日志；不要用全局 LangChain debug 或 `print()` 输出运行诊断。
 - 最终报告默认追加由代码生成的“附：报告修订记录”表格（`roles.report_generator.args.include_adjustment_log` 默认 `true`，不写入默认配置，可用 `--set` 或自定义配置关闭）。表格只列修订方式、角色、对象、原内容、修订后内容和原因；内容来自 PM 章节补丁/字面替换与各角色 `manual_adjustments`，不调用 LLM。附录用 `<!-- adjustment-log:start/end -->` 隔离，`validate_report()` 与 `citation_review_notes()` 先剥离附录，`report_numeric_scale` 只校验正文；同时写 `report/adjustment_log.md`，并在 `report_review.json` 记录 `adjustment_log.included/count/path/body_sha256/full_sha256`。

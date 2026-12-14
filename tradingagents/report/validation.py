@@ -28,6 +28,10 @@ _HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _CLAUSE_SPLIT_PATTERN = re.compile(r"[。！？!?;；\n]")
 _SECTION_NUMBER_PATTERN = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)(?![\d.])")
 _HEADING_NUMBER_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)+)")
+_HEADING_SECTION_NUMBER_PATTERN = re.compile(
+    r"^\s*(\d+(?:\.\d+)*)(?:[.、:：)）\-\s]|$)"
+)
+_REQUIRED_SECTION_NUMBER_PATTERN = re.compile(r"^\d+(?:\.\d+)*$")
 
 _LITERAL_SCOPES = {"section", "context", "report"}
 _LITERAL_OCCURRENCES = {"all", "first"}
@@ -283,6 +287,11 @@ def report_fixes_from_rule_issues(
     return fixes
 
 
+def _heading_section_number_matches(required: str, heading: str) -> bool:
+    match = _HEADING_SECTION_NUMBER_PATTERN.match(heading or "")
+    return bool(match and match.group(1) == required)
+
+
 def validate_report(
     report: str,
     required_sections: Iterable[str],
@@ -296,11 +305,19 @@ def validate_report(
     if not text.strip():
         return ["report is empty"]
 
-    headings = [
-        heading.strip().casefold()
-        for _, heading in _HEADING_PATTERN.findall(text)
+    heading_texts = [
+        heading.strip() for _, heading in _HEADING_PATTERN.findall(text)
     ]
+    headings = [heading.casefold() for heading in heading_texts]
     for title in required_sections:
+        required = str(title).strip()
+        if _REQUIRED_SECTION_NUMBER_PATTERN.fullmatch(required):
+            if not any(
+                _heading_section_number_matches(required, heading)
+                for heading in heading_texts
+            ):
+                errors.append(f"missing required section: {title}")
+            continue
         alternatives = [
             part.strip() for part in str(title).split("|") if part.strip()
         ]
@@ -504,6 +521,11 @@ def normalize_literal_replacements(
         if old == new:
             raise ValueError(
                 f"literal replacement #{index} has identical old and new text"
+            )
+        if old in new:
+            raise ValueError(
+                f"literal replacement #{index} new text contains the old text; "
+                "replace the old line instead of duplicating it"
             )
 
         scope_raw = item.get("scope")

@@ -188,6 +188,7 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 常见原因：
 
 - 字面替换只改了部分出现位置，全文仍有旧值
+- 字面替换的 `new` 包含了 `old`，替换后旧文本仍存在；应替换原行或使用 `section_patches`
 - 引用 ID 无效或不存在
 - 缺少必需章节
 - 报告数字与证据不一致

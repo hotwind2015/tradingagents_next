@@ -16,7 +16,7 @@ forbidden_terms:
     - "insider information"
 
 disclosure_groups:
-  - ["分析倾向", "Analytical Bias"]
+  - ["分析倾向", "Analytical Bias", "Analytical Stance", "Investment Stance", "Overall Stance", "Analytical View", "Analysis Tendency"]
   - ["置信度", "Confidence"]
   - ["数据覆盖", "Data Coverage"]
   - ["报告日期", "Report Date"]
@@ -35,8 +35,8 @@ prompts:
     3. Balance: bullish and bearish evidence, counter-evidence, and uncertainty are represented fairly.
     4. Data limitations: missing or unavailable data is disclosed as a limitation, not silently treated as neutral or risk-free. Use data_feedback to distinguish unread existing evidence from genuinely missing capability; do not describe unread_existing as missing data.
     5. Coverage: every configured analyst's core view is represented, or the draft explicitly states why it is missing.
-    6. Trading references: buy/sell/hold wording, price levels, stop-loss, target prices, and position examples are allowed only as clearly labeled scenario references. They must not promise returns, must not be framed as personalized instructions, and the report must include the required disclaimer (“仅供参考 / 不构成投资建议”).
-    7. Structure: the report has the required sections and the required disclosures.
+    6. Trading references: buy/sell/hold wording, price levels, stop-loss, target prices, and position examples are allowed only as clearly labeled scenario references. They must not promise returns, must not be framed as personalized instructions, and the report must include the required disclaimer (Chinese “仅供参考 / 不构成投资建议”, or the English equivalent “for research reference only / does not constitute investment advice”; do not require a Chinese phrase in an English report).
+    7. Structure: the report has the required sections and the required disclosures. Disclosure checks are language-aware: accept the Chinese or English equivalents listed by the platform, including “分析倾向” / “Analytical Bias” / “Analytical Stance” / “Analysis Tendency” and “报告日期” / “Report Date”. Do not require a specific language variant when an equivalent is present.
 
     Use the deterministic validation errors below as facts. You may inspect local evidence with the supplied read-only tools when you need to verify a specific claim. Do not call a provider or the network. Do not invent evidence IDs or values.
     If deterministic validation errors are present, treat them as authoritative: either include patches that fix every listed error, or set verdict to "needs_revision". Never approve a draft with unresolved validation errors.
@@ -68,6 +68,7 @@ prompts:
 
     Rules for literal_replacements:
     - Each object has: id, scope, old, new, expected_occurrences, fixes_issues, evidence_ids, reason.
+    - The `new` text must not contain the `old` text. To add a missing label, replace the original line with the corrected line or use a section patch; do not duplicate the old line inside the new text.
     - evidence_ids must contain only ev-* IDs from the allowed evidence list. Data-feedback IDs such as df-0013 are not evidence IDs; if you are correcting a feedback ID in the text, put the corrected ID in old/new and leave evidence_ids empty or use the actual supporting evidence IDs.
     - scope is an object: {"mode": "section" | "context" | "report", "section": "...", "context_before": "...", "context_after": "...", "occurrence": "all" | "first"}.
     - Prefer scope.mode = "section" with the exact section number/title. Use "context" when the same literal appears in several places and context_before/context_after disambiguate it. Use "report" only for an unambiguous string that must be corrected everywhere, and then always set expected_occurrences.

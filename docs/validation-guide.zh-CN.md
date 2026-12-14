@@ -323,6 +323,8 @@ total_shares = hold_shares / (hold_ratio / 100)
 
 > **语言覆盖**：引用解析和 `data_refs` 不依赖报告语言；`data_refs` 现在支持美元量级单位（`美元` / `亿美元` / `万亿美元` / `billion` / `trillion` 等）和英文 `billion/million` quote。报告阶段的 `report_numeric_scale` / `narrative_amount_scale` 仍只识别中文 `亿元/亿`；如果英文报告把金额改写成 `billion/million` 或 `亿美元`，这两条报告规则不会复核该数值，属于 v1.0 已知限制。发版前仍需用 `--lang en-US` 真实 run 抽查金额量级和单位。
 
+> **章节标题与语言**：默认 report preset 的 `required_sections` 使用纯数字（`1`–`7`），`validate_report()` 按标题编号校验，不依赖标题文本语言；提示词要求章节标题使用 `{{ output_language }}` 并保留编号。这样中文报告使用中文标题、英文报告使用英文标题，其他输出语言同样适用。需要按标题文本校验时仍可使用 `中文|English` alternatives。报告披露项按 `disclosure_groups` 的等价文本匹配，英文报告可以使用 `Analytical Bias` / `Analytical Stance` / `Analysis Tendency` 等，不要求出现中文短语。
+
 > **引用占位符**：报告“撰写说明”里可能写 `ev-XXXX`、`ev-NNNN`、`ev-000X` 来说明引用格式。这些不是损坏的引用，不会触发 `unrecognized citation format` 硬错误，但会作为 **人工复核项** 写入 `report_review.json` 的 `validation.manual_review`，并由 `tradingagents validation` 的报告段展示；需要人工确认它们只是撰写说明，不是漏写的证据 ID。`ev-abc` 这类既不是数字、也不是模板占位的 token 仍然报 `unrecognized citation format`。
 
 ## 7. 是规则、模型还是数据问题
