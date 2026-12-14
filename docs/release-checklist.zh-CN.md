@@ -23,7 +23,7 @@
 - [ ] 至少 2 个 A 股真实 run 完成，或有明确失败/修正路径
 - [ ] 至少 1 个英文报告真实 run（`--lang en-US`）完成，数值、单位、引用和必需披露项通过校验
 - [ ] 测试环境已记录：OpenCode client/server、测试/实现 session、模型、Python/OS、commit、配置、数据源、`TRADINGAGENTS_VALIDATION_BLOCKING`
-- [ ] `docs/test-reports/v1.0/round-01/` 已汇总矩阵、bug 状态和结论，可被 release notes 引用
+- [ ] `docs/test-reports/v1.0/README.md` 已汇总三轮矩阵、bug 状态和结论，可被 release notes 引用
 - [ ] 英文报告抽查金额量级、单位拼写、`ev-XXXX` 引用格式和章节完整性
 - [ ] 英文报告章节标题使用英文、披露项使用可接受英文表述（如 `Analytical Stance` / `Analysis Tendency`），不出现中英混排标题
 - [ ] 中文报告已覆盖的数值/引用规则，在英文报告上复核一次（英文输出不是免检项）

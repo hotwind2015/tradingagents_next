@@ -3,21 +3,32 @@
 > 用于 v1.0 发版前的真实 run 测试。测试 session 和实现 session 通过
 > `session-bridge` 交互；本目录保存可提交的测试结论、bug 记录和发版证据。
 >
-> 当前轮次：[`v1.0/round-01/README.md`](v1.0/round-01/README.md)
+> 当前轮次：[`v1.0/README.md`](v1.0/README.md)（Round 01 进行中，Round 02/03 已规划）
 
 ## 1. 目录约定
 
 ```text
 docs/test-reports/
   README.md                      # 本文件：测试模式和通用规范
+  BUG-TEMPLATE.yaml              # 共享 bug 模板
   v1.0/
+    README.md                    # 三轮索引、最终验收、已知限制
     round-01/
-      README.md                  # 本轮环境、范围、结论
-      matrix.md                  # 每个标的/run 的结果矩阵
+      README.md
+      matrix.md
+      TEST_PLAN.md
       bugs/
-        BUG-R01-001.yaml
-      evidence/
-        excerpts/                # 少量关键日志/报告摘录
+      evidence/excerpts/
+    round-02/
+      README.md
+      matrix.md
+      TEST_PLAN.md
+      bugs/
+    round-03/
+      README.md
+      matrix.md
+      TEST_PLAN.md
+      bugs/
 ```
 
 本地测试产物：
@@ -98,7 +109,7 @@ tests/manual/round-01/           # 测试脚本（tests/ 不纳入 Git）
 ## 5. Bug 报告
 
 每个需要程序修改的问题写一个 YAML 文件，模板见
-`docs/test-reports/v1.0/round-01/bugs/BUG-TEMPLATE.yaml`。
+`docs/test-reports/BUG-TEMPLATE.yaml`。
 
 必填字段：
 

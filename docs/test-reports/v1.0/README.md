@@ -1,0 +1,40 @@
+# v1.0 发版测试轮次
+
+> 状态：Round 01 进行中，Round 02/03 已规划。正式开测时以各轮
+> `TEST_PLAN.md` 和环境记录为准。
+
+## 轮次索引
+
+| Round | 目的 | 标的 | 状态 |
+|---|---|---|---|
+| [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 进行中 |
+| [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 计划中 |
+| [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 计划中 |
+
+## 最终验收
+
+- [ ] 至少 2 个美股 + 2 个 A 股在默认阻断模式下完成，或有明确、可执行的失败/修正路径
+- [ ] 至少 1 个 `--lang en-US` 报告完成，数值、单位、引用和披露项通过校验
+- [ ] Round 03 回归通过，前两轮修复的问题没有重现
+- [ ] 每轮环境记录完整（session、模型、OpenCode、Python/OS、commit、配置、数据源）
+- [ ] 每轮 bug 状态为 fixed / wontfix / retest，且有结论
+- [ ] 已知限制与 release notes 一致
+
+## Bug 汇总
+
+| Bug | Round | 标题 | 状态 |
+|---|---|---|---|
+| - | - | - | - |
+
+模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
+
+## 已知限制
+
+- `report_numeric_scale` / `narrative_amount_scale` 仍只识别中文 `亿元/亿`；英文 `billion/million` 需要人工抽查。
+- 港股 Yahoo 数据缺口按 `stop_data_unavailable` / `stop_empty_evidence` 处理，不循环 resume。
+- 连续 3 次连接超时暂停本轮，等待用户指令后再继续。
+
+## 发版引用
+
+Release notes 引用本文件、Round 03 的 `README.md` 和 `matrix.md`，不复制完整日志。
+原始 run、报告和 attempt 保留在 `runs/<run_id>/`。
