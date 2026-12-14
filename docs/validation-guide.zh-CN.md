@@ -182,7 +182,7 @@ news_article_date: unsupported_unit
 news_article_date: verified
 ```
 
-> 单位白名单与维度来自 `config/validation/units.yaml`；配置缺失或格式错误时回退内置常量。金额单位同时支持人民币和美元量级：`美元`、`千美元`、`万美元`、`百万美元`、`亿美元`、`十亿美元`、`万亿美元`，以及 `million` / `billion` / `trillion` / `mn` / `bn` / `m` / `b`。当 quote 中出现**同维度**金额时，`data_refs` 会按单位倍率比较；report 值与 quote 金额只在 10x / 0.1x 关系时会判为 `value_scale_mismatch`，并在 suggestion 中给出按 ref 单位换算后的正确值（例如 `8 亿美元` vs `$8 billion` → 建议 `80 亿美元`）。日期/周期写法（`YYYYMMDD`、`年`、`季度`、`年月`）按非数值单位处理：有逐字 `quote` 时 verified，否则 partial 并记录 warning。`年季`、`年份` 等自然写法由 `corrections` 纠偏为 `季度`、`年`；新增单位只需改配置，不需要改 Python。v1.0 中 `units.yaml` 是内置校验配置，不提供用户/插件覆盖；自定义单位扩展放到 v1.x。
+> 单位白名单与维度来自 `config/validation/units.yaml`；配置缺失或格式错误时回退内置常量。金额单位同时支持人民币和美元量级：`美元`、`千美元`、`万美元`、`百万美元`、`亿美元`、`十亿美元`、`万亿美元`，以及 `million` / `billion` / `trillion` / `mn` / `bn` / `m` / `b`。当 quote 中出现**同维度**金额时，`data_refs` 会按单位倍率比较；report 值与 quote 金额只在 10x / 0.1x 关系时会判为 `value_scale_mismatch`，并在 suggestion 中给出按 ref 单位换算后的正确值（例如 `8 亿美元` vs `$8 billion` → 建议 `80 亿美元`）。日期/周期写法（`YYYYMMDD`、`年`、`季度`、`年月`）按非数值单位处理：有逐字 `quote` 时 verified，否则 partial 并记录 warning。`年季`、`年份` 等自然写法由 `corrections` 纠偏为 `季度`、`年`；新增单位只需改配置，不需要改 Python。v1.0 中 `units.yaml` 是内置校验配置，不提供用户/插件覆盖；自定义单位扩展放到 v1.x。百分比与十进制比例视为同一数值：`27.6 %` 可与证据中的 `0.276` 匹配（证据数字乘以 100 后比较），`142.3 %` 也可匹配 `1.423`；报告不需要为了通过校验把百分比改写成 `0.276 ratio`。
 
 ### 4.1 阈值/定性表述（“超千万元”“近千万”）
 

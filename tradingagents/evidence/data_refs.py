@@ -490,6 +490,35 @@ def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
         yield number, multiplier
 
 
+_PERCENT_UNIT_KEYS = {
+    _unit_key(unit) for unit in ("%", "％", "percent", "percentage", "pct")
+}
+
+
+def _is_percent_unit(unit: Any) -> bool:
+    return _unit_key(unit) in _PERCENT_UNIT_KEYS
+
+
+def _percent_ratio_matches(number: float, value: float, unit: str) -> bool:
+    """Match a provider decimal ratio against an analyst percentage value.
+
+    Analysts normally report margins, yields and rates as percentages
+    (``46.7 %``) while providers often store the same figure as a decimal
+    ratio (``0.467``). Both forms describe one value, so the evidence number is
+    scaled by 100 before comparison instead of forcing the analyst to rewrite
+    ``46.7 %`` as ``0.467 ratio``. Scaling the evidence number (rather than
+    dividing the reported value) keeps the tolerance proportional for small
+    percentages such as ``0.78 %``.
+    """
+    if not _is_percent_unit(unit):
+        return False
+    return _numbers_match(
+        number * 100.0,
+        [value],
+        relative_tolerance=1e-2,
+    )
+
+
 def _candidate_values(value: float, unit: str) -> list[float]:
     values = [value]
     multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit))
@@ -563,6 +592,7 @@ def _quote_amounts_for_dimension(quote: str, dimension: str) -> list[float]:
 def _value_in_text(value: float, unit: str, text: str) -> bool:
     multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
     base_value = value * multiplier
+    candidates = _candidate_values(value, unit)
     # Values reported in display units (万/亿) are rounded; allow a looser
     # tolerance when comparing against raw base-unit numbers.
     plain_tolerance = 1e-2 if multiplier != 1.0 else None
@@ -570,13 +600,9 @@ def _value_in_text(value: float, unit: str, text: str) -> bool:
         if text_multiplier is None:
             if _numbers_match(
                 number,
-                [value],
+                candidates,
                 relative_tolerance=plain_tolerance,
-            ) or _numbers_match(
-                number,
-                [base_value],
-                relative_tolerance=plain_tolerance,
-            ):
+            ) or _percent_ratio_matches(number, value, unit):
                 return True
         elif _numbers_match(
             number * text_multiplier,
@@ -1373,7 +1399,10 @@ def _mapping_quote_matches(
         except ValueError:
             return False
         unit = str(ref.get("unit") or "")
-        if not _numbers_match(quote_value, _candidate_values(value, unit)):
+        if not (
+            _numbers_match(quote_value, _candidate_values(value, unit))
+            or _percent_ratio_matches(quote_value, value, unit)
+        ):
             return False
         path = f"{container}.{key}" if container else key
         for evidence_id in evidence_ids:
@@ -1439,7 +1468,7 @@ def _resolved_value_matches(resolved: Any, value: float, unit: str) -> bool | No
         number,
         _candidate_values(value, unit),
         relative_tolerance=relative_tolerance,
-    )
+    ) or _percent_ratio_matches(number, value, unit)
 
 
 def validate_data_refs(
