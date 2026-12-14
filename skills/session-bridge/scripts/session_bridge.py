@@ -199,7 +199,11 @@ def watch_bugs(args: argparse.Namespace) -> int:
     sent_ids = {str(item) for item in state.get("sent_ids") or []}
     files = dict(state.get("files") or {})
 
-    first_scan = True
+    # ``--skip-existing`` is an initial-scan guard. With ``--once`` every
+    # invocation is a new process, so derive "first scan" from the state file
+    # instead of the loop position; otherwise new bug files would be marked as
+    # handled without ever being forwarded.
+    first_scan = not state_path.exists()
     while True:
         for path in _bug_files(directory):
             signature = f"{path.stat().st_mtime_ns}:{path.stat().st_size}"

@@ -62,7 +62,9 @@ python skills/session-bridge/scripts/session_bridge.py watch-bugs \
 
 `--skip-existing` marks current files as already handled and only forwards new
 bug IDs. The watcher ignores `BUG-TEMPLATE.yaml` and closed statuses. Use
-`--once --dry-run` to preview without sending.
+`--once --dry-run` to preview without sending. The state file is persistent, so
+`--skip-existing` only suppresses the first scan of a new state file; later
+`--once` invocations still forward newly created bugs.
 
 For a round that lasts longer than one shell budget, create an automation with
 a one-minute interval and a shell action that runs `watch-bugs --once
