@@ -24,7 +24,12 @@ def add_run_subparser(subparsers: argparse._SubParsersAction, i18n: I18n) -> Non
     )
     parser.add_argument("--ticker", help=i18n.t(n("ticker_help")))
     parser.add_argument("--config", type=Path, help=i18n.t(n("config_help")))
-    parser.add_argument("--lang", help=i18n.t("cli.lang_help"))
+    # 主 parser 已定义全局 --lang；子命令保留兼容入口，默认不覆盖全局值。
+    parser.add_argument(
+        "--lang",
+        default=argparse.SUPPRESS,
+        help=i18n.t("cli.lang_help"),
+    )
     parser.add_argument(
         "--plugin-dir",
         action="append",

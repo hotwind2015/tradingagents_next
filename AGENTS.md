@@ -126,7 +126,7 @@ i18n/
 | 表格表头 | `i18n.t("cli.subcommands.evidence.col_id")` | 硬编码 "ID" |
 
 ### 语言切换
-- 全局 `--lang` 参数放在**主 parser**，不在子命令下
+- 全局 `--lang` 参数放在**主 parser**；`run` 子命令保留兼容的 `--lang`（`default=argparse.SUPPRESS`），两种位置等价，新脚本优先使用全局形式。
 - `_requested_language(argv)` 在创建 parser 前解析，传给 `set_i18n()`
 
 ### 2.4 命名空间前缀变量模式（推荐）
