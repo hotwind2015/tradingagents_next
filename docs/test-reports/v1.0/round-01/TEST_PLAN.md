@@ -1,20 +1,20 @@
 [TEST_PLAN]
 round: v1.0/round-01
-date: <YYYY-MM-DD>
+date: 2026-12-14
 
 environment:
-  opencode_client: <opencode --version>
-  opencode_server: <opencode api get /api/info version>
-  test_session: <test-session-id>
+  opencode_client: 2.4.2
+  opencode_server: 2.5.1
+  test_session: ses_d8cf2166effeIaSih4y9oEE2Lv
   test_agent: build
-  test_agent_model: <providerID/modelID>
-  analysis_model: <providerID/modelID>  # quick/deep runtime model from effective_config / run.log
-  program_session: <program-session-id>
-  program_model: <providerID/modelID>
-  python: <python --version>
-  os: <Windows/macOS/Linux>
-  repo_commit: <git rev-parse --short HEAD>
-  workspace: <clean / pending changes>
+  test_agent_model: nvidia/nemotron-3-ultra-550b-a55b
+  analysis_model: openai/nvidia/nemotron-3-ultra-550b-a55b  # quick/deep runtime model from effective_config / run.log
+  program_session: ses_d9aa6bb86ffeB2jmd791hLvfEc
+  program_model: opencode/deepseek-v4.1-flash
+  python: 3.12.9
+  os: Windows
+  repo_commit: 8174961
+  workspace: clean
   config_us: config/default.yaml
   config_cn: config/default_cn.yaml
   report_preset: default
@@ -66,7 +66,7 @@ rules:
   - Never create scripts or temporary files in the repository root.
   - Do not hand-edit outputs/, report/, or raw/.
   - Do not use TRADINGAGENTS_VALIDATION_BLOCKING=0 or edit .env.
-  - Stop after 3 consecutive network timeouts.
+  - Stop after 3 consecutive connection timeouts: pause the round and wait for explicit user instruction before resuming. Do not auto-retry after the pause.
   - Stop on impact=analysis and ask the user before re-analysis.
   - Do not loop resume when required evidence is unavailable.
 
@@ -81,8 +81,8 @@ reporting:
     - runs/<run_id>/test_scripts/
 
 handoff:
-  program_session: <program-session-id>
-  issue_command: python skills/session-bridge/scripts/session_bridge.py issue --to <program-session-id> --from-session <test-session-id> --run-id <run_id> --log runs/<run_id>/run.log --severity fixable --summary "<symptom>" --expected "<expected>"
+  program_session: ses_d9aa6bb86ffeB2jmd791hLvfEc
+  issue_command: python skills/session-bridge/scripts/session_bridge.py issue --to ses_d9aa6bb86ffeB2jmd791hLvfEc --from-session ses_d8cf2166effeIaSih4y9oEE2Lv --run-id <run_id> --log runs/<run_id>/run.log --severity fixable --summary "<symptom>" --expected "<expected>"
   reply_expected: "[PROGRAM_FIXED] with summary, changed_files, verification, next"
   when_passed: "[TEST_PASSED] with run_id and final_report path"
   when_new_issue: "[TEST_ISSUE] with a new handoff_id"

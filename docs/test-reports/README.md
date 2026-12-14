@@ -157,7 +157,7 @@ final_report: runs/.../report/...
 
 测试 agent 遇到以下情况应停止并报告，而不是继续重试：
 
-- 连续 3 次网络超时（可能是访问权限/限流）。
+- 连续 3 次连接超时（可能是访问权限/限流）：暂停本轮，等待用户明确指令后再继续；不要自动重试。
 - `stop_data_unavailable` / `stop_empty_evidence`：关键证据无法获取。
 - `ask_user_reanalysis`：PM review 存在 `impact=analysis`，由用户决定是否重跑。
 - 明确是程序/配置/模板问题，测试侧无法通过 `adjust`/`resume` 解决。

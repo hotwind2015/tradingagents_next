@@ -18,11 +18,11 @@
 | 测试日期 | 2026-12-14（计划） |
 | OpenCode client | `opencode v2.4.2` |
 | OpenCode server | `2.5.1`（`/api/info`） |
-| 测试 session ID | `<round-test-session-id>`（开测时填写） |
+| 测试 session ID | `ses_d8cf2166effeIaSih4y9oEE2Lv` |
 | 测试 agent | `build` |
-| 测试 agent 模型 | `nvidia/nemotron-3-ultra-550b-a55b`（当前测试 session；如更换请更新） |
+| 测试 agent 模型 | `nvidia/nemotron-3-ultra-550b-a55b` |
 | 分析运行模型（quick/deep） | `openai/nvidia/nemotron-3-ultra-550b-a55b`（以 effective_config / run.log 为准） |
-| 实现 session ID | `<round-program-session-id>`（开测时填写） |
+| 实现 session ID | `ses_d9aa6bb86ffeB2jmd791hLvfEc` |
 | 实现 agent | `build` |
 | 实现模型 | `opencode/deepseek-v4.1-flash` |
 | Python | `3.12.9`（`.venv`） |
@@ -53,7 +53,7 @@
 - 测试脚本放 `tests/manual/round-01/` 或 `runs/<run_id>/test_scripts/`；
   不放在仓库根目录。
 - 不手改 `outputs/`、`report/`、`raw/`。
-- 连续 3 次网络超时就停止并报告。
+- 连续 3 次连接超时就暂停本轮，等待用户明确指令后再继续；不要自动重试。
 - `impact=analysis` 或数据不可用时停止，不循环 resume。
 
 ## 5. Bug 索引
