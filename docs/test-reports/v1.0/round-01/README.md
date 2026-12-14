@@ -60,7 +60,7 @@
 
 | Bug | 标题 | 状态 | Run |
 |---|---|---|---|
-| - | - | - | - |
+| R01-BUG-001 | English report rejected for 'Analysis Bias' disclosure synonym | retest | `20261214_054650_281017` |
 
 模板：[`bugs/BUG-TEMPLATE.yaml`](bugs/BUG-TEMPLATE.yaml)。
 

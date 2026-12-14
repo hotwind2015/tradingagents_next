@@ -16,7 +16,7 @@ forbidden_terms:
     - "insider information"
 
 disclosure_groups:
-  - ["分析倾向", "Analytical Bias", "Analytical Stance", "Investment Stance", "Overall Stance", "Analytical View", "Analysis Tendency"]
+  - ["分析倾向", "Analytical Bias", "Analytical Stance", "Analysis Bias", "Investment Stance", "Overall Stance", "Analytical View", "Analysis Tendency"]
   - ["置信度", "Confidence"]
   - ["数据覆盖", "Data Coverage"]
   - ["报告日期", "Report Date"]
@@ -36,7 +36,7 @@ prompts:
     4. Data limitations: missing or unavailable data is disclosed as a limitation, not silently treated as neutral or risk-free. Use data_feedback to distinguish unread existing evidence from genuinely missing capability; do not describe unread_existing as missing data.
     5. Coverage: every configured analyst's core view is represented, or the draft explicitly states why it is missing.
     6. Trading references: buy/sell/hold wording, price levels, stop-loss, target prices, and position examples are allowed only as clearly labeled scenario references. They must not promise returns, must not be framed as personalized instructions, and the report must include the required disclaimer (Chinese “仅供参考 / 不构成投资建议”, or the English equivalent “for research reference only / does not constitute investment advice”; do not require a Chinese phrase in an English report).
-    7. Structure: the report has the required sections and the required disclosures. Disclosure checks are language-aware: accept the Chinese or English equivalents listed by the platform, including “分析倾向” / “Analytical Bias” / “Analytical Stance” / “Analysis Tendency” and “报告日期” / “Report Date”. Do not require a specific language variant when an equivalent is present.
+    7. Structure: the report has the required sections and the required disclosures. Disclosure checks are language-aware: accept the Chinese or English equivalents listed by the platform, including “分析倾向” / “Analytical Bias” / “Analytical Stance” / “Analysis Bias” / “Analysis Tendency” and “报告日期” / “Report Date”. Do not require a specific language variant when an equivalent is present.
 
     Use the deterministic validation errors below as facts. You may inspect local evidence with the supplied read-only tools when you need to verify a specific claim. Do not call a provider or the network. Do not invent evidence IDs or values.
     If deterministic validation errors are present, treat them as authoritative: either include patches that fix every listed error, or set verdict to "needs_revision". Never approve a draft with unresolved validation errors.
