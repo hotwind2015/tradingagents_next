@@ -190,14 +190,7 @@ class YFinanceFundamentalsProvider:
             # Company fundamentals overview from yfinance
             withheld = _withhold_live_profile(req.params.get("as_of_date") or self.as_of_date, canonical)
             if withheld:
-                results.append(RawEvidence(
-                    evidence_type="fundamentals_raw",
-                    provider=self.provider_id,
-                    method="yf_info",
-                    params=req.params,
-                    summary=withheld,
-                    raw_payload={"withheld": withheld}
-                ))
+                logger.info("Fundamentals withheld for %s: %s", req.ticker, withheld)
                 return results
             
             info = _yf_retry(lambda: yf.Ticker(canonical).info)
@@ -296,42 +289,23 @@ class YFinanceFundamentalsProvider:
                         }
                     ))
                 except Exception as e:
-                    logger.warning(f"Failed to fetch {title}: {e}")
-                    results.append(RawEvidence(
-                        evidence_type="financials_raw",
-                        provider=self.provider_id,
-                        method=f"yf_{title.lower().replace(' ', '_')}",
-                        params={"freq": freq, "as_of_date": as_of_date},
-                        summary=f"{title} fetch failed: {e}",
-                        raw_payload={"error": str(e), "statement_type": title.lower().replace(' ', '_')},
-                    ))
+                    logger.warning(f"Failed to fetch {title}: {e}; skipping this statement")
             
         elif req.evidence_type == "insider_raw":
             # Insider transactions
             as_of_date = req.params.get("as_of_date") or self.as_of_date
             withheld = _withhold_undisclosed_trades(as_of_date, canonical)
             if withheld:
-                results.append(RawEvidence(
-                    evidence_type="insider_raw",
-                    provider=self.provider_id,
-                    method="yf_insider_transactions",
-                    params=req.params,
-                    summary=withheld,
-                    raw_payload={"withheld": withheld}
-                ))
+                logger.info("Insider transactions withheld for %s: %s", req.ticker, withheld)
                 return results
             
             data = _yf_retry(lambda: yf.Ticker(canonical).insider_transactions)
             
             if data is None or data.empty:
-                results.append(RawEvidence(
-                    evidence_type="insider_raw",
-                    provider=self.provider_id,
-                    method="yf_insider_transactions",
-                    params=req.params,
-                    summary=f"No insider transactions reported for symbol '{canonical}'",
-                    raw_payload={"insider_transactions": []}
-                ))
+                logger.info(
+                    "No insider transactions reported for symbol '%s'; skipping evidence",
+                    canonical,
+                )
                 return results
             
             summary = f"Insider Transactions for {canonical}"

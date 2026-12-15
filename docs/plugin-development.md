@@ -45,7 +45,7 @@ Keep evidence type names consistent: `data.required`, `RawEvidence.evidence_type
 
 ## 3. Data Provider Example
 
-A data provider implements the `DataProvider` interface. Declare the evidence types it supports and return a list of `RawEvidence` objects from `fetch()`. If a required evidence type cannot be fetched, the run is aborted.
+A data provider implements the `DataProvider` interface. Declare the evidence types it supports and return a list of `RawEvidence` objects from `fetch()`. When a source is unavailable, returns no records, or has an empty result, return an empty list `[]` instead of a placeholder `RawEvidence` with an empty or `error` / `withheld` payload; `DataRouter` skips such results and writes neither raw evidence files nor `evidence_manifest.json` items. The run is aborted only when every provider for a required evidence type raises an error.
 
 ```python
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence

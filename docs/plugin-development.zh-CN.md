@@ -45,7 +45,7 @@ my_plugins/
 
 ## 3. 数据提供者示例
 
-数据提供者实现 `DataProvider` 接口。每个实现应声明自己能提供的证据类型，并在 `fetch()` 中返回 `RawEvidence` 列表。必需数据获取失败时，运行会中止。
+数据提供者实现 `DataProvider` 接口。每个实现应声明自己能提供的证据类型，并在 `fetch()` 中返回 `RawEvidence` 列表。 Provider 无法提供数据（抓取失败、无记录或空结果）时应返回空列表 `[]`，不要返回空载荷或带 `error` / `withheld` 标记的占位 `RawEvidence`；`DataRouter` 会跳过这些结果，不落盘也不写入 `evidence_manifest.json`。必需数据的所有提供者都抛出异常时，运行才会中止。
 
 ```python
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence

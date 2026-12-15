@@ -283,6 +283,9 @@ run:
   canonical_schema_warning: "{provider_id} payload for {evidence_type} does not match the canonical schema: {errors}"
   canonical_envelope_warning: "{provider_id} payload for {evidence_type} is missing envelope metadata (non-blocking): {errors}"
   provider_failed: "Provider {provider_id} failed to fetch {evidence_type}: {error}. Trying the next provider."
+  provider_unavailable_skipped: "Provider {provider_id} returned an empty or unavailable {evidence_type} payload; skipping persistence."
+  provider_no_evidence: "Provider {provider_id} returned no usable evidence for {evidence_type}; skipping persistence."
+  evidence_type_skipped: "No usable evidence was fetched for {evidence_type}; skipping this type (not written to the manifest)."
 errors:
   data_fetch_failed: "Unable to fetch required evidence type '{evidence_type}'. Check the network, provider configuration, or API rate limits."
   llm_api_key_missing: "No LLM API key is configured. Set TRADINGAGENTS_LLM_API_KEY."

@@ -348,38 +348,24 @@ class RedditSocialProvider:
                 fetched.extend(posts_for_sub)
 
         if failed_subreddits and len(failed_subreddits) == len(subreddits):
-            return [RawEvidence(
-                evidence_type="sentiment_social_reddit",
-                provider=self.provider_id,
-                method="arctic_shift",
-                params=req.params,
-                summary=f"<Reddit unavailable: fetch failed ({label}); this is not an absence of discussion>",
-                raw_payload={"error": "fetch_failed", "subreddits": subreddits}
-            )]
+            logger.warning(
+                "Reddit fetch failed for all subreddits (%s); skipping %s evidence",
+                label,
+                ticker,
+            )
+            return []
         
         window = bool(start_date and end_date)
         posts = _within_window(fetched, start_date, end_date)
         failed_set = {s.lower() for s in failed_subreddits}
         failed_label = ", ".join(f"r/{s}" for s in failed_subreddits)
         if not posts:
-            gap = window and _coverage_gap(
-                _coverage_dates(fetched), start_date, end_date,
-                "Reddit search", f"discussion of {ticker.upper()}",
+            logger.info(
+                "No Reddit posts found mentioning %s across %s; skipping evidence",
+                ticker.upper(),
+                label,
             )
-            period = f"within {start_date}..{end_date}" if window else "in the past 7 days"
-            unavailable = f"; unavailable: {failed_label}" if failed_subreddits else ""
-            return [RawEvidence(
-                evidence_type="sentiment_social_reddit",
-                provider=self.provider_id,
-                method="arctic_shift",
-                params=req.params,
-                summary=gap or f"<no Reddit posts found mentioning {ticker.upper()} across {label} {period}{unavailable}>",
-                raw_payload={
-                    "posts": [],
-                    "subreddits": subreddits,
-                    "failed_subreddits": failed_subreddits,
-                }
-            )]
+            return []
         
         # Apply screening if available
         screen = req.params.get("screen")
@@ -387,6 +373,12 @@ class RedditSocialProvider:
         if screen:
             keep, note = screen([f"{p.get('title') or ''}\n{p.get('selftext') or ''}"[:_SCREEN_CHARS] for p in posts])
             posts = [p for p, kept in zip(posts, keep, strict=True) if kept]
+            if not posts:
+                logger.info(
+                    "No Reddit posts remained after screening for %s; skipping evidence",
+                    ticker.upper(),
+                )
+                return []
         
         # Group by subreddit
         by_sub = {s.lower(): (s, []) for s in subreddits}

@@ -474,15 +474,10 @@ class AKShareFundamentalsProvider:
             logger.warning(f"Shareholder changes fetch failed for {symbol}: {e}")
 
         if not results:
-            # Return empty evidence if all failed
-            return [RawEvidence(
-                evidence_type="insider_raw",
-                provider=self.provider_id,
-                method="akshare_insider",
-                params={},
-                summary=f"No insider data available for {req.ticker}",
-                raw_payload={"insider_transactions": []},
-            )]
+            logger.info(
+                "No insider data available for %s; skipping evidence",
+                req.ticker,
+            )
 
         return results
 

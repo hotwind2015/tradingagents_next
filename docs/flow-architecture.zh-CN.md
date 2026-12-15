@@ -89,6 +89,7 @@ runs/<run_id>/
 - 章节补丁必须是目标章节的完整正文；`apply_section_patches_detailed()` 拒绝把大段正文替换成短摘录或删除多个子标题的补丁，finalize 将其记为 `rejected` 并显式失败。
 - 最终报告末尾由代码追加“附：报告修订记录”表格（`adjustment-log` marker），正文校验先剥离附录；`report/adjustment_log.md` 是最新附录副本，attempt 的 `final.md` 保留当时版本
 - 当前 `outputs/project_manager.json` 保存的是 PM review 输出，不是 finalize 后的最终输出；最终报告元数据在 `report_review.json` / `review_history.json`
+- Provider 返回空列表，或 `DataRouter` 过滤掉空/`error`/`withheld` 占位载荷时，不写 `raw/` 文件、不写 `evidence_manifest.json` 条目，继续后续分析；只有 provider 抛异常且候选链全部失败才抛 `DataFetchError`。
 
 ## 5. 只读状态模型
 

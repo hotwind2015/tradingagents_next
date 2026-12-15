@@ -164,21 +164,11 @@ class FredMacroProvider:
                     }
                 ))
             except Exception as e:
-                logger.warning(f"Failed to fetch macro {ind}: {e}")
-                # Return error as payload instead of failing
-                results.append(RawEvidence(
-                    evidence_type="macro_raw",
-                    provider=self.provider_id,
-                    method="fred_api",
-                    params={"indicator": ind, "as_of_date": as_of_date, "look_back_days": look_back_days},
-                    summary=f"FRED {ind} fetch failed: {e}",
-                    raw_payload={
-                        "indicator": ind,
-                        "error": str(e),
-                        "as_of_date": as_of_date,
-                        "look_back_days": look_back_days,
-                    }
-                ))
+                logger.warning(
+                    "Failed to fetch macro %s: %s; skipping this indicator",
+                    ind,
+                    e,
+                )
         
         return results
 

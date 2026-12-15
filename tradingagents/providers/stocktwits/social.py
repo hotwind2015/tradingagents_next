@@ -104,36 +104,17 @@ class StockTwitsSocialProvider:
                 data = json.loads(resp.read())
         except (OSError, json.JSONDecodeError) as exc:
             logger.warning("StockTwits fetch failed for %s: %s", ticker, exc)
-            return [RawEvidence(
-                evidence_type="sentiment_social_stocktwits",
-                provider=self.provider_id,
-                method="stocktwits_api",
-                params=req.params,
-                summary=f"<stocktwits unavailable: {type(exc).__name__}>",
-                raw_payload={"error": str(exc)}
-            )]
+            return []
         
         fetched = data.get("messages", []) if isinstance(data, dict) else []
         messages = _within_window(fetched, start_date, end_date)
         
         if not messages:
-            if start_date and end_date:
-                return [RawEvidence(
-                    evidence_type="sentiment_social_stocktwits",
-                    provider=self.provider_id,
-                    method="stocktwits_api",
-                    params=req.params,
-                    summary=f"<no StockTwits messages for ${ticker.upper()} within {start_date}..{end_date}>",
-                    raw_payload={"messages": []}
-                )]
-            return [RawEvidence(
-                evidence_type="sentiment_social_stocktwits",
-                provider=self.provider_id,
-                method="stocktwits_api",
-                params=req.params,
-                summary=f"<no StockTwits messages found for ${ticker.upper()}>",
-                raw_payload={"messages": []}
-            )]
+            logger.info(
+                "No StockTwits messages found for %s; skipping evidence",
+                ticker,
+            )
+            return []
         
         # Apply screening if available
         screen = req.params.get("screen")
@@ -141,6 +122,12 @@ class StockTwitsSocialProvider:
         if screen:
             keep, note = screen([_body(m) for m in messages])
             messages = [m for m, kept in zip(messages, keep, strict=True) if kept]
+            if not messages:
+                logger.info(
+                    "No StockTwits messages remained after screening for %s; skipping evidence",
+                    ticker,
+                )
+                return []
         
         lines = []
         bullish = bearish = unlabeled = 0

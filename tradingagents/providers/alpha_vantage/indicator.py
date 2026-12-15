@@ -184,20 +184,11 @@ class AlphaVantageIndicatorProvider:
                 ))
 
             except Exception as e:
-                logger.warning(f"Failed to fetch indicator {ind} from Alpha Vantage: {e}")
-                # Return error evidence instead of failing completely
-                results.append(RawEvidence(
-                    evidence_type="market_indicators",
-                    provider=self.provider_id,
-                    method="alpha_vantage_native",
-                    params={"indicator": ind, "as_of_date": as_of_date},
-                    summary=f"{ind} fetch failed: {e}",
-                    raw_payload={
-                        "indicator": ind,
-                        "error": str(e),
-                        "as_of_date": as_of_date,
-                    }
-                ))
+                logger.warning(
+                    "Failed to fetch indicator %s from Alpha Vantage: %s; skipping it",
+                    ind,
+                    e,
+                )
 
         return results
 

@@ -354,15 +354,12 @@ class AKShareNewsProvider:
         except Exception as e:
             logger.warning(f"财新新闻获取失败 {symbol}: {e}")
 
-        # If all failed, return empty evidence
-        return [RawEvidence(
-            evidence_type="news_raw",
-            provider=self.provider_id,
-            method="akshare_news_failed",
-            params={"symbol": req.ticker},
-            summary=f"No news data available for {req.ticker}",
-            raw_payload={"articles": []},
-        )]
+        # If all failed, skip persistence instead of storing empty evidence
+        logger.info(
+            "No news data available for %s; skipping evidence",
+            req.ticker,
+        )
+        return []
 
     # -------------------------------------------------------------------------
     # global_news_raw: Global/macro news
@@ -474,14 +471,12 @@ class AKShareNewsProvider:
         all_articles = self._serialize_articles(all_articles)
 
         if not all_articles:
-            return [RawEvidence(
-                evidence_type="global_news_raw",
-                provider=self.provider_id,
-                method="akshare_global_news_failed",
-                params={"as_of_date": as_of_date, "topics": topics},
-                summary=f"No global news found between {start_date} and {as_of_date}",
-                raw_payload={"articles": [], "sources_tried": sources_tried},
-            )]
+            logger.info(
+                "No global news found between %s and %s; skipping evidence",
+                start_date,
+                as_of_date,
+            )
+            return []
 
         i18n = get_i18n()
         summary = i18n.t(

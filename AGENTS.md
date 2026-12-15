@@ -383,6 +383,7 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 ### 9.4 Provider 合规要求
 
 - `RawEvidence.raw_payload` 必须是可 JSON 序列化的 dict。
+- Provider 无法提供数据（抓取失败、无记录或空结果）时必须返回空列表 `[]`，不得返回空载荷或只带 `error` / `withheld` 标记的占位 `RawEvidence`；`DataRouter` 会过滤这类占位载荷并跳过落盘，不写入 `runs/<run_id>/raw/` 或 `evidence_manifest.json`。缺少该证据类型时由分析师按数据缺口披露，不得伪造数据。
 - 报告关键类型（`market_raw_kline`、`market_indicators`、`market_verified_snapshot`、`news_raw`、`global_news_raw`、`macro_raw`）必须归一化到 `tradingagents/providers/canonical.py` 约定的 canonical schema；字段统一小写 `snake_case`，数值为 JSON number 或 `null`，时间序列按日期升序。详细合同见 `docs/plugin-development.zh-CN.md` §9.5。
 - Provider payload 必须保存请求窗口内的完整数据，不得只保存 `head(N)` 预览；下游计算（如技术指标）必须读取完整数据，不能复用预览字段。
 - `financials_raw` 应提供最小信封字段 `statement_type` / `freq` / `csv`，并尽量补充 `periods` / `period_format` / `row_count` / `sort` / `latest_data_date`；缺失时只记录 `run.canonical_envelope_warning`，不阻断分析。单位白名单与维度由 `config/validation/units.yaml` 提供，配置缺失或格式错误时回退内置常量。
