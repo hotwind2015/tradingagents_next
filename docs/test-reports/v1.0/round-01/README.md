@@ -1,9 +1,8 @@
 # v1.0 Round 01 测试计划
 
-> 状态：**2026-12-14 暂停，等待用户指令后继续**。
-> CN-01 `20261214_071722_ab2918` 已完成全部 7 个分析师，`report_generator`
-> 第二次连接超时（2/3）；下次从 reporter 继续。CN-02 002011 尚未开始，
-> US-03 TSLA 和 HK-01 为可选覆盖。
+> 状态：**进行中（2026-12-15）**。CN-01 `20261214_071722_ab2918` 已完成
+> reporter/PM review/finalize 并标记 passed；CN-02 `20261214_073727_2ae1c2`
+> 正在串行 retest。US-03 TSLA 和 HK-01 为可选覆盖。
 
 ## 1. 目标
 
@@ -16,7 +15,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 测试日期 | 2026-12-14（计划） |
+| 测试日期 | 2026-12-14 ~ 2026-12-15 |
 | OpenCode client | `opencode v2.4.2` |
 | OpenCode server | `2.5.1`（`/api/info`） |
 | 测试 session ID | `ses_d8cf2166effeIaSih4y9oEE2Lv` |
@@ -50,7 +49,14 @@
 - **严格串行**：一次只跑一个标的/run，不并行启动多个标的；并行会触发 429 并互相影响。
 - **发现 bug 就暂停**：写 bug YAML，等待 `[PROGRAM_FIXED]`，resume/retest 当前标的；bug 关闭后才开始下一个标的。
 - 不使用 `TRADINGAGENTS_VALIDATION_BLOCKING=0`；不修改 `.env`。
-- run 内数据/引用问题用 `validation`、`adjust`、`resume`。
+- run 内数据/引用问题用 `validation`、`adjust`、`resume`。模型侧错误（符号、
+  单位、量级、期间、列）只有在证据值明确且无歧义时才自动修正；同一 ref
+  连续 adjust 2 次仍无法通过校验，或必须用 `--allow-unverified` 才能保存时，
+  停止自动修正，写暂停说明（run ID、role、ref_id、证据值/quote、已尝试的
+  修正），通过 `session-bridge` 发 `[TEST_PAUSED]`，等待用户人工确认。
+- 禁止用 `--allow-unverified` 保存与证据冲突的值；该开关只用于证据不可读/
+  缺失且用户明确确认的场景。不确定时保留证据原值和原单位（例如
+  `-48888.61 万元`），不要为了表述顺畅强行换算成亿元。
 - 程序/配置/模板问题停止测试，写 bug YAML，并通过 `session-bridge` 发
   `[TEST_ISSUE]`。
 - 测试脚本放 `tests/manual/round-01/` 或 `runs/<run_id>/test_scripts/`；
@@ -64,10 +70,11 @@
 | Bug | 标题 | 状态 | Run |
 |---|---|---|---|
 | R01-BUG-001 | English report rejected for 'Analysis Bias' disclosure synonym | fixed | `20261214_054650_281017` |
-| R01-BUG-002 | 600036 news refs flagged by threshold parser and fund-flow scale | retest | `20261214_071722_ab2918` |
+| R01-BUG-002 | 600036 news refs flagged by threshold parser and fund-flow scale | fixed | `20261214_071722_ab2918` |
 | R01-BUG-003 | 002011 fundamentals refs use wrong period/column and 10x values | retest | `20261214_073727_2ae1c2` |
 | R01-BUG-004 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) | `20261214_075003_506c9e` |
 | R01-BUG-005 | Percentage data refs rejected when evidence stores decimal ratios | fixed | `20261214_063131_5d1bbc` |
+| R01-BUG-006 | Revision log shows superseded manual adjustments and wrong intermediate conversion | fixed | `20261214_071722_ab2918` |
 
 模板：[`bugs/BUG-TEMPLATE.yaml`](bugs/BUG-TEMPLATE.yaml)。
 

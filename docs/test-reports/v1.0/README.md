@@ -1,14 +1,13 @@
 # v1.0 发版测试轮次
 
-> 状态：Round 01 于 2026-12-14 暂停（CN-01 timeout 2/3），等待用户指令后
-> 从 reporter 继续；Round 02/03 已规划。正式开测时以各轮 `TEST_PLAN.md`
-> 和环境记录为准。
+> 状态：Round 01 进行中（2026-12-15）：CN-01 已完成，CN-02 正在 retest；
+> Round 02/03 已规划。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
 | Round | 目的 | 标的 | 状态 |
 |---|---|---|---|
-| [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 暂停（CN-01 timeout 2/3） |
+| [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 进行中（CN-02 retest） |
 | [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 计划中 |
 | [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 计划中 |
 
@@ -16,6 +15,7 @@
 
 - 严格串行：一次只跑一个标的/run，不并行启动多个标的；并行会触发 429 并互相影响。
 - 发现 bug 就暂停：写 bug YAML，等待 `[PROGRAM_FIXED]`，resume/retest 当前标的；bug 关闭后才开始下一个标的。
+- 模型侧数据错误只有在证据值明确且无歧义时才自动 adjust；同一字段连续 2 次修正仍失败，或必须使用 `--allow-unverified` 时，暂停并等待用户人工确认，不强行保存与证据冲突的值。
 - 连续 3 次连接超时暂停本轮，等待用户指令。
 
 ## 最终验收
@@ -32,10 +32,11 @@
 | Bug | Round | 标题 | 状态 |
 |---|---|---|---|
 | R01-BUG-001 | 01 | English report rejected for 'Analysis Bias' disclosure synonym | fixed |
-| R01-BUG-002 | 01 | 600036 news refs flagged by threshold parser and fund-flow scale | retest |
+| R01-BUG-002 | 01 | 600036 news refs flagged by threshold parser and fund-flow scale | fixed |
 | R01-BUG-003 | 01 | 002011 fundamentals refs use wrong period/column and 10x values | retest |
 | R01-BUG-004 | 01 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) |
 | R01-BUG-005 | 01 | Percentage data refs rejected when evidence stores decimal ratios | fixed |
+| R01-BUG-006 | 01 | Revision log shows superseded manual adjustments and wrong intermediate conversion | fixed |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 
