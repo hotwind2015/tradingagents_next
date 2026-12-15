@@ -45,6 +45,7 @@ _LABELS = {
         "literal_reason": "PM 审核字面替换",
         "report_text": "报告全文",
         "section_text": "章节 {section}",
+        "merged_steps": "（合并 {count} 次修订）",
         "none": "—",
     },
     "en": {
@@ -72,6 +73,7 @@ _LABELS = {
         "literal_reason": "PM review literal replacement",
         "report_text": "Full report",
         "section_text": "Section {section}",
+        "merged_steps": " ({count} revisions merged)",
         "none": "—",
     },
 }
@@ -204,6 +206,66 @@ def collect_manual_adjustments(prior_outputs: dict[str, Any] | None) -> list[dic
     return rows
 
 
+def _manual_adjustment_rows(
+    adjustments: Iterable[dict[str, Any]], labels: dict[str, str]
+) -> list[dict[str, str]]:
+    """Render manual adjustments as net changes per data_ref field.
+
+    A run may correct the same field several times (for example when a wrong
+    unit is fixed twice). Readers only need the net change, so consecutive
+    corrections whose ``old`` equals the previous ``new`` collapse into one
+    row; the full step history stays in the role output. Entries that leave the
+    displayed value untouched are dropped.
+    """
+    rows: list[dict[str, str]] = []
+    chained: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for adjustment in adjustments:
+        if not isinstance(adjustment, dict):
+            continue
+        role_id = str(adjustment.get("role_id") or adjustment.get("role") or "unknown")
+        field = str(adjustment.get("field") or "")
+        ref_id = str(adjustment.get("ref_id") or "")
+        old = _value_with_unit(adjustment, "old", "old_unit", field) or labels["none"]
+        new = _value_with_unit(adjustment, "new", "new_unit", field) or labels["none"]
+        if old == new:
+            continue
+        kind = (
+            labels["manual"] if _is_manual_adjustment(adjustment) else labels["system"]
+        )
+        reason = str(adjustment.get("reason") or "").strip() or labels["none"]
+        key = (role_id, ref_id, field)
+        row = chained.get(key)
+        if row is not None and row["new"] == old:
+            row["new"] = new
+            row["reason"] = reason
+            row["_steps"] += 1
+            if kind == labels["manual"]:
+                row["kind"] = kind
+            continue
+        row = {
+            "kind": kind,
+            "role": role_id,
+            "object": f"{ref_id} / {field}" if ref_id else field or labels["none"],
+            "old": old,
+            "new": new,
+            "reason": reason,
+            "_steps": 1,
+        }
+        chained[key] = row
+        rows.append(row)
+
+    result: list[dict[str, str]] = []
+    for row in rows:
+        steps = int(row.pop("_steps", 1))
+        if row["old"] == row["new"]:
+            # The chain ends where it started; nothing to disclose.
+            continue
+        if steps > 1:
+            row["reason"] = row["reason"] + labels["merged_steps"].format(count=steps)
+        result.append(row)
+    return result
+
+
 def _build_rows(
     *,
     lang: str,
@@ -262,27 +324,7 @@ def _build_rows(
             }
         )
 
-    for adjustment in manual_adjustments:
-        role_id = str(adjustment.get("role_id") or adjustment.get("role") or "unknown")
-        field = str(adjustment.get("field") or "")
-        ref_id = str(adjustment.get("ref_id") or "")
-        object_label = f"{ref_id} / {field}" if ref_id else field
-        old = _value_with_unit(adjustment, "old", "old_unit", field)
-        new = _value_with_unit(adjustment, "new", "new_unit", field)
-        rows.append(
-            {
-                "kind": (
-                    labels["manual"]
-                    if _is_manual_adjustment(adjustment)
-                    else labels["system"]
-                ),
-                "role": role_id,
-                "object": object_label or labels["none"],
-                "old": old or labels["none"],
-                "new": new or labels["none"],
-                "reason": str(adjustment.get("reason") or "").strip() or labels["none"],
-            }
-        )
+    rows.extend(_manual_adjustment_rows(manual_adjustments, labels))
 
     return rows
 
