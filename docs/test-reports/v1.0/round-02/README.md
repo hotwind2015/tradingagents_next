@@ -1,8 +1,8 @@
 # v1.0 Round 02 测试计划
 
-> 状态：计划中。Round 01 的 bug 关闭后开始；正式开测时替换为当轮实际的
-> 测试/实现 session ID，并按 `matrix.md` 严格执行。标的为建议值，Round 01
-> 结束后可调整。
+> 状态：**进行中（2026-12-15 启动）**。Round 01 已关闭（US 3/3、A 股 2/2 通过，
+> HK-01 `unsupported`）；正式开测时按 `matrix.md` 严格执行。测试 session、
+> 模型、commit 已填入 §2 与 `TEST_PLAN.md`。
 
 ## 1. 目标
 
@@ -14,20 +14,21 @@
 
 | 字段 | 值 |
 |---|---|
-| 测试日期 | 待定 |
-| OpenCode client | 开测时填写 |
-| OpenCode server | 开测时填写 |
-| 测试 session ID | 开测时填写 |
+| 测试日期 | 2026-12-15 起 |
+| OpenCode client | `opencode v2.4.2` |
+| OpenCode server | `2.5.1`（`/api/info`） |
+| 测试 session ID | `ses_d87c15cdbffe5mgQ5KOHWit2jj` |
 | 测试 agent | `build` |
-| 测试 agent 模型 | 待定（预计 `nvidia/nemotron-3-ultra-550b-a55b`） |
-| 分析运行模型（quick/deep） | 开测时从 effective_config / run.log 填写 |
-| 实现 session ID | 开测时填写 |
+| 测试 agent 模型 | `nvidia/nemotron-3-ultra-550b-a55b` |
+| 分析运行模型（quick/deep） | `openai/nvidia/nemotron-3-ultra-550b-a55b`（以 effective_config / run.log 为准） |
+| 实现 session ID | `ses_d9aa6bb86ffeB2jmd791hLvfEc` |
 | 实现 agent | `build` |
 | 实现模型 | `opencode/deepseek-v4.1-flash` |
-| Python / OS | 开测时填写 |
-| 仓库 commit | 开测时填写 |
-| 工作区状态 | 开测时必须 clean，或明确记录待提交修复 |
+| Python / OS | `3.12.9`（`.venv`）/ Windows |
+| 仓库 commit | `69730e3` |
+| 工作区状态 | 开测时 clean（Round 01 修复已提交） |
 | 配置 | `config/default.yaml`（美股）/ `config/default_cn.yaml`（A 股） |
+| 运行参数 | 每个 run 加 `--set models.deep.request_timeout=600`（Round 01 慢速 provider 经验；仅运行时覆盖，不改默认配置） |
 | report preset | `default` |
 | 数据源 | yfinance + FRED（美股）/ AKShare（A 股） |
 | 校验模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=1` |

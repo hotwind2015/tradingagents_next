@@ -2,14 +2,15 @@
 
 > 状态：Round 01 已完成（2026-12-15）：US-01/02/03 与 CN-01/02 均通过，HK-01 为
 > 可选覆盖（`unsupported`）。CN-02 以 `--set models.deep.request_timeout=600` 完成
-> retest。Round 02/03 已规划。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
+> retest。Round 02 已启动（2026-12-15），Round 03 已规划。正式开测时以各轮
+> `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
 | Round | 目的 | 标的 | 状态 |
 |---|---|---|---|
 | [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 已完成（5 passed / HK unsupported） |
-| [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 计划中 |
+| [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 进行中（2026-12-15 启动） |
 | [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 计划中 |
 
 ## 执行规则
