@@ -62,6 +62,14 @@ what to fix before resuming.
   validation-only override to bypass a gate.
 - Never invent a corrected value.
 - Never convert `manual_review` to `confirmed: true` without the user's explicit decision.
+- Only auto-apply a correction when the evidence value is unambiguous. After
+  two failed adjustment attempts on the same ref, or when `adjust` would need
+  `--allow-unverified`, stop and hand that ref to the user (value, unit,
+  evidence quote, attempted corrections, remaining validation error).
+- Never use `--allow-unverified` to save a value that contradicts the evidence;
+  that flag is only for unreadable/missing evidence confirmed by the user.
+- When the correct unit or scale is unclear, keep the evidence value and unit
+  (for example `-48888.61 万元`) instead of converting to 亿元.
 - Do not treat `unread_existing` feedback as missing data.
 - Keep the original evidence IDs in the correction.
 - If required evidence is unavailable, stop instead of resuming; resume cannot

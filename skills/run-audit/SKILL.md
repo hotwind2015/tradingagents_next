@@ -65,6 +65,12 @@ Hard stops:
   missing required evidence as a data-availability problem, not an analysis bug.
 - At most one resume per correction batch. If the same failure recurs, stop and
   report instead of looping.
+- When recommending `adjust_then_resume`, state that the corrected value must be
+  unambiguous. If the evidence supports multiple values/units, recommend a human
+  decision instead of a forced correction.
+- Never recommend `--allow-unverified` for a value that contradicts the
+  evidence; after two failed corrections on the same ref, recommend human
+  intervention.
 
 ## Next-action mapping
 

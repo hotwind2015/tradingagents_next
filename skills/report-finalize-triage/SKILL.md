@@ -111,6 +111,12 @@ review attempt and finalize pass.
 - Do not edit `outputs/` or `report/attempts/*/draft.md` directly; use `adjust`
   on `draft_report` so the audit is preserved.
 - Do not invent evidence IDs or corrected numbers.
+- Only propose a copied-number correction when the evidence value and unit are
+  unambiguous. If the correct scale or unit is unclear, mark it for human
+  review instead of guessing.
+- After two failed correction attempts on the same text or number, or when
+  `adjust` would need `--allow-unverified`, stop and hand the item to the user.
+- Never use `--allow-unverified` to save a value that contradicts the evidence.
 - If `old_text` is missing from the current draft, skip it and explain; do not
   force a replacement.
 - Do not overwrite an existing fix/audit file; create a new timestamped file.

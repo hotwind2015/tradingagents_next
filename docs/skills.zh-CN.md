@@ -153,6 +153,15 @@ skills/
 
 边界：不发送密钥或完整报告；不直接修改 run 输出；程序修改仍走正常的测试、审核和提交流程。正式测试轮次按 [`test-reports/README.md`](test-reports/README.md) 的目录、环境记录和 bug 格式执行。
 
+### 5.4 修正稳定性与人工介入
+
+`validation-triage`、`derived-value-audit`、`report-finalize-triage` 都可能执行 `adjust`，共同遵守：
+
+- 只有证据值明确且无歧义时才允许自动修正；
+- 同一 ref/字段连续 2 次修正仍失败，或必须使用 `--allow-unverified` 时，停止并交由人工确认；
+- 禁止用 `--allow-unverified` 保存与证据冲突的值；
+- 单位/量级不确定时保留证据原值和单位（例如 `-48888.61 万元`），不强行换算成亿元。
+
 ## 6. 输出约定
 
 - flow-verify：Markdown + JSON 报告
@@ -165,7 +174,7 @@ skills/
 
 - skills 只封装现有 CLI/脚本，不复制分析、校验或报告业务逻辑
 - 只读 skill 不得修改 run
-- 修改类 skill 必须先预览，再由用户确认
+- 修改类 skill 必须先预览，再由用户确认；证据不明确、同一对象连续 2 次修正失败或需要 `--allow-unverified` 时，必须停止并请求人工确认，不得强行应用修正
 - `derived-value-audit` 的审计脚本只读 `outputs/`，不写角色输出；修正统一走 `adjust`
 - `report-finalize-triage` 只生成文本型 `draft_report` 修正建议；不改 `draft.md`、不应用 section patch、不绕过 `impact=analysis`
 - 所有 skill 在 `run --resume` 前必须运行 `assess_resume.py`；`resume_allowed=false` 时不得 resume

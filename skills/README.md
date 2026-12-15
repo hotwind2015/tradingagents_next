@@ -36,6 +36,7 @@
 ## 约定
 
 - 先只读，再修改；apply 前必须得到用户确认
+- 只有证据值明确且无歧义时才自动修正；同一对象连续 2 次修正失败或需要 `--allow-unverified` 时停止并请求人工确认，不强行保存与证据冲突的值
 - 任何 `run --resume` 之前必须运行 `run-audit` 的 `assess_resume.py`；`resume_allowed=false` 时不得 resume
 - 禁止设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`、修改 `.env` 或用 validation-only 绕过校验门禁
 - 证据数据无法提供（`stop_data_unavailable` / `stop_empty_evidence`）时停止并报告，不循环 resume

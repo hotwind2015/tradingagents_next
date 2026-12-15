@@ -159,6 +159,13 @@ ticker unsupported.
 
 - Never invent a value; only use formula/inputs/evidence.
 - Never auto-apply; always `--dry-run` and ask the user.
+- Mark a derived value `needs_human` when the formula, inputs or unit cannot be
+  determined unambiguously. Do not guess or force a correction.
+- After two failed adjustment attempts on the same ref, or when `adjust` would
+  need `--allow-unverified`, stop and hand the ref to the user with the evidence
+  values, formula candidates and attempted corrections.
+- Never use `--allow-unverified` to save a value that contradicts the evidence;
+  that flag is only for unreadable/missing evidence confirmed by the user.
 - Do not edit `outputs/` directly; all changes go through `adjust` so the
   `manual_adjustments` audit is preserved.
 - Do not patch only the report when an upstream derived value is wrong.

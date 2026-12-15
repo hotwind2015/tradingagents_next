@@ -115,6 +115,11 @@ When using the bridge for a formal test round, follow
   `runs/<run_id>/test_scripts/`, never the repository root.
 - Program issues use `[TEST_ISSUE]` plus a bug YAML from
   `docs/test-reports/<version>/<round>/bugs/`.
+- Model-side data errors are not program bugs. Auto-adjust only when the evidence
+  value is unambiguous; after two failed attempts on the same ref, or when
+  `--allow-unverified` would be needed, send `[TEST_PAUSED]` with the ref
+  details (role, ref_id, evidence value/quote, attempted corrections) and wait
+  for a human decision.
 - The implementation session replies with `[PROGRAM_FIXED]`, including
   changed files, verification, and the next command.
 - Record the test environment (OpenCode versions, sessions, models, Python/OS,
