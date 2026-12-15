@@ -85,6 +85,8 @@ runs/<run_id>/
 - `adjust` 会追加 `manual_adjustments`，并按 `orchestration_plan.json` 删除下游角色输出
 - 同一 run 目录使用进程锁 `.run.lock`：`run` / `run --resume` 启动时获取，`adjust` 获取失败时拒绝执行并提示先停止运行；锁由操作系统在进程退出时自动释放，诊断信息写入 `.run.lock.info`
 - `report/attempts/` 是不可变审核历史；`outputs/report_review.json` 只是最新摘要指针
+- PM review 缓存记录 `draft_sha256`：草稿变化（Reporter 重跑、`--resume`、手改草稿）即失效并重跑审核；`finalize_report()` 拒绝摘要不匹配的 review，禁止把旧 issues/章节补丁应用到新草稿。
+- 章节补丁必须是目标章节的完整正文；`apply_section_patches_detailed()` 拒绝把大段正文替换成短摘录或删除多个子标题的补丁，finalize 将其记为 `rejected` 并显式失败。
 - 最终报告末尾由代码追加“附：报告修订记录”表格（`adjustment-log` marker），正文校验先剥离附录；`report/adjustment_log.md` 是最新附录副本，attempt 的 `final.md` 保留当时版本
 - 当前 `outputs/project_manager.json` 保存的是 PM review 输出，不是 finalize 后的最终输出；最终报告元数据在 `report_review.json` / `review_history.json`
 
@@ -124,6 +126,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 | 上游被拒绝且阻断开启 | `downstream_allowed=false` | 停止下游，提示 `adjust` |
 | Reporter 草稿缺失 | `report_generator.json` 无 draft | 重跑 Reporter |
 | PM review 缺失/无效 | 无 verdict 或 schema 过旧 | 重跑 PM review |
+| review 与草稿不一致 | `draft_sha256` 与当前草稿摘要不同（含旧 run 无摘要） | 丢弃缓存，重跑 PM review |
 | review 有效、finalize 未成功 | 无最终报告且最新 attempt 失败 | 重新 finalize；若错误不可应用，提示检查/重新审核 |
 | 最终报告已存在 | `review_history.final` + 文件存在 | 已完成为默认；重新定稿需显式操作 |
 
@@ -146,7 +149,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 |---|---|---|---|
 | 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游 |
 | PM 审核 | `ProjectManager.review_report` | `issues` / `impact` | high / analysis 阻断定稿 |
-| 最终定稿 | `ProjectManager.finalize_report` | 章节、引用、禁用词、披露项、字面替换 | 失败则抛 `ReportValidationError` |
+| 最终定稿 | `ProjectManager.finalize_report` | 章节、引用、禁用词、披露项、字面替换、章节补丁破坏性 | 失败则抛 `ReportValidationError` |
 | 仅报告模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=0` | `validation.suppressed` / `suppressed_errors` | 记录 warning，允许继续 |
 
 边界：

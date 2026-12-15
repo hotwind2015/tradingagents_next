@@ -1,0 +1,68 @@
+id: R01-BUG-009
+title: "PM review cache reused across drafts (stale review applied to a newer draft)"
+status: fixed
+severity: blocker
+run_id: "20261215_013345_ba318f"
+ticker: "TSLA"
+lang: en-US
+preset: default
+phase: review
+symptom: |
+  The Project Manager review result was cached in outputs/project_manager.json
+  without any binding to the report draft it reviewed. Later attempts reused that
+  cached review even after the Reporter produced a different draft.
+
+  Evidence from the run:
+  - project_manager.json mtime 11:15:24; drafts for attempts 2-6 were written
+    from 11:34:42 onwards.
+  - Attempts 2-6 each logged "Starting report review attempt N" and then failed
+    ~0.3-0.4s later with byte-identical issue text, i.e. no LLM review ran.
+  - Attempts 2-3 used draft sha256 6d9aa438... (contained "December 20"); attempts
+    4-6 used draft sha256 da0146aa..., which no longer contains "Dec 20" or
+    "December 20" anywhere.
+  - Attempts 4-6 still failed on issue i-0001 "References December 20, 2026
+    volume data...", a claim that does not exist in the reviewed draft.
+  - review_history.json only records attempt-level draft hashes; the cached review
+    itself carried no draft digest, so the mismatch was undetectable.
+expected: |
+  A review may only be reused for the exact draft it reviewed. When the draft
+  changes (Reporter retry, --resume, manual draft edit), the cached review must be
+  discarded and re-run instead of applying its issues/patches to the new draft.
+reproduction:
+  - "Complete a run so PM review is cached in outputs/project_manager.json"
+  - "Force the Reporter to produce a changed draft and re-enter PM review"
+  - "Observe attempts reusing the previous issues/patches with no new LLM call"
+evidence:
+  log: runs/20261215_013345_ba318f/run.log
+  review: runs/20261215_013345_ba318f/report/attempts/006/review.json
+  history: runs/20261215_013345_ba318f/report/review_history.json
+  cache: runs/20261215_013345_ba318f/outputs/project_manager.json
+  errors:
+    - "2026-12-15 11:36:51 Starting report review attempt 4; 0.24s later the same i-0001 December 20 error is raised"
+    - "2026-12-15 11:38:54 Starting report review attempt 5; 0.31s later the same i-0001 December 20 error is raised"
+    - "report/attempts/006/draft.md sha256 da0146aa... contains no December 20 record"
+suspected_area: project_manager review cache / resume
+impact: analysis
+owner: program
+resolution: |
+  - review_report() now stamps every review with fields["draft_sha256"] =
+    digest of the exact reviewed draft.
+  - run_team()/make_pm_review() compares the cached review digest with the current
+    Reporter draft and re-runs the review (logging "Cached PM review is stale
+    (reviewed draft X, current draft Y)") instead of reusing it.
+  - finalize_report() refuses a review whose digest does not match the draft it is
+    about to finalize, so a stale review can never be applied.
+  - A cached review without draft_sha256 (older runs) is treated as stale.
+verification: |
+  Tests added in tests/report/test_literal_replacements.py
+  (_review_matches_draft digest matching, cached review reuse on matching digest,
+  stale cached review triggers re-run) and tests/report/test_langgraph_generator.py.
+
+  `.venv/Scripts/python.exe -m pytest -q tests/report/test_literal_replacements.py
+  tests/report/test_langgraph_generator.py tests/roles/test_pm_orchestration.py`
+  -> 78 passed. py_compile clean on tradingagents/roles/project_manager.py.
+
+  Retest: TSLA finalize re-run against the current draft; the stale
+  December 20 issue no longer reproduces (see R01-BUG-011 for the report outcome).
+created_at: "2026-12-15T12:16:00+08:00"
+resolved_at: "2026-12-15T12:16:00+08:00"

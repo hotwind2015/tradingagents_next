@@ -1,8 +1,9 @@
 # v1.0 Round 01 测试计划
 
-> 状态：**进行中（2026-12-15）**。CN-01 `20261214_071722_ab2918` 已完成
-> reporter/PM review/finalize 并标记 passed；CN-02 `20261214_073727_2ae1c2`
-> 正在串行 retest。US-03 TSLA 和 HK-01 为可选覆盖。
+> 状态：**已完成（2026-12-15）**。US-01/02/03 与 CN-01 通过；CN-02
+> `20261214_073727_2ae1c2` 在连续 3 次 300s 连接超时后按止损暂停，用户批准后以
+> `--set models.deep.request_timeout=600` 重试通过。HK-01 为可选覆盖（数据不可用，
+> `unsupported`）。最低要求 2 美股 + 2 A 股已达成。
 
 ## 1. 目标
 
@@ -27,9 +28,10 @@
 | 实现模型 | `opencode/deepseek-v4.1-flash` |
 | Python | `3.12.9`（`.venv`） |
 | OS | Windows |
-| 仓库 commit | `95830c0`（开测前以实际 HEAD 为准） |
-| 工作区状态 | 开测前必须 clean，或明确记录待提交修复 |
+| 仓库 commit | `9a72e68` + Round-01 修复 `0a0a69d`（PM review 草稿绑定 / 破坏性章节补丁 / 字面替换 stale_target） |
+| 工作区状态 | 开测时 clean；CN-02 retest 使用 `9a72e68` + 未提交的 `0a0a69d` 修复，结束后一并提交 |
 | 配置 | `config/default.yaml`（美股）/ `config/default_cn.yaml`（A 股） |
+| 运行参数 | CN-02 retest 使用 `--set models.deep.request_timeout=600`（默认 300s 对慢速 provider 不足） |
 | report preset | `default` |
 | 数据源 | yfinance + FRED（美股）/ AKShare（A 股） |
 | 校验模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=1` |
@@ -71,21 +73,26 @@
 |---|---|---|---|
 | R01-BUG-001 | English report rejected for 'Analysis Bias' disclosure synonym | fixed | `20261214_054650_281017` |
 | R01-BUG-002 | 600036 news refs flagged by threshold parser and fund-flow scale | fixed | `20261214_071722_ab2918` |
-| R01-BUG-003 | 002011 fundamentals refs use wrong period/column and 10x values | retest | `20261214_073727_2ae1c2` |
+| R01-BUG-003 | 002011 fundamentals refs use wrong period/column and 10x values | fixed (retest passed) | `20261214_073727_2ae1c2` |
 | R01-BUG-004 | 0700.HK data gaps surface as validation rejections | wontfix (known limitation) | `20261214_075003_506c9e` |
 | R01-BUG-005 | Percentage data refs rejected when evidence stores decimal ratios | fixed | `20261214_063131_5d1bbc` |
 | R01-BUG-006 | Revision log shows superseded manual adjustments and wrong intermediate conversion | fixed | `20261214_071722_ab2918` |
+| R01-BUG-007 | 002011 stop rule: 3 consecutive connection timeouts on research_manager judge | fixed (runtime timeout override) | `20261214_073727_2ae1c2` |
+| R01-BUG-008 | TSLA yfinance fundamentals rate limited on first attempt | wontfix (data availability, proxy used) | `20261215_012743_f26cae` |
+| R01-BUG-009 | PM review cache reused across drafts (stale review) | fixed | `20261215_013345_ba318f` |
+| R01-BUG-010 | PM section patch silently replaced a whole section with one subsection | fixed | `20261215_013345_ba318f` |
+| R01-BUG-011 | TSLA finalized with validation-only mode and recorded as passed | wontfix (process rule) | `20261215_013345_ba318f` |
 
 模板：[`bugs/BUG-TEMPLATE.yaml`](bugs/BUG-TEMPLATE.yaml)。
 
 ## 6. 验收标准
 
-- [ ] 2 美股 + 2 A 股均有明确结果
-- [ ] 至少 1 个 en-US 报告完成
-- [ ] 所有 bug 状态为 fixed / wontfix / retest，且有结论
-- [ ] `matrix.md` 完整，run ID 和报告路径可追溯
-- [ ] 测试环境记录完整
-- [ ] 发版测试报告可被 release notes 引用
+- [x] 2 美股 + 2 A 股均有明确结果（US 3/3、A 股 2/2 通过）
+- [x] 至少 1 个 en-US 报告完成（3 个 en-US 报告通过）
+- [x] 所有 bug 状态为 fixed / wontfix / retest，且有结论（0 open / 8 fixed / 3 wontfix）
+- [x] `matrix.md` 完整，run ID 和报告路径可追溯
+- [x] 测试环境记录完整
+- [x] 发版测试报告可被 release notes 引用
 
 ## 7. 启动消息模板
 
@@ -98,3 +105,11 @@ python skills/session-bridge/scripts/session_bridge.py send \
 ```
 
 发送前把 `TEST_PLAN.md` 里的 session、模型、commit 和工作区状态替换为实际值。
+
+## 8. Round 01 结论（2026-12-15）
+
+- 结果：US 3/3、A 股 2/2 在默认阻断模式下通过；HK-01 为可选覆盖，标记 `unsupported`。
+- Bug：11 项全部有结论（8 fixed / 3 wontfix），无 open/retest 遗留。
+- 关键修复：R01-BUG-005（百分比 data_refs 与小数比率等价）、R01-BUG-006（修订记录按净变更合并）、R01-BUG-009（PM review 与草稿摘要绑定）、R01-BUG-010（拒绝破坏性章节补丁）。
+- 运行建议：慢速 provider 下 deep 请求默认 300s 可能不足；CN-02 使用 `--set models.deep.request_timeout=600` 完成，未修改 `config/default_cn.yaml` 默认值。
+- 遗留文字瑕疵：CN-02 最终报告“报告撰写说明”出现字面占位符 `ev-XXXX`，被校验列为人工复核项（非阻断）；后续可在 Reporter 提示词中要求不要输出占位符示例。
