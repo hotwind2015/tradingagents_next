@@ -297,7 +297,7 @@ class ProjectManager(RoleBase):
             **budget,
         )
         try:
-            review = self.parse_review_output(response_text)
+            review = self._parse_and_check_review(response_text, draft_report)
         except ValueError as validation_error:
             if max_output_repairs == 0:
                 raise
@@ -318,7 +318,7 @@ class ProjectManager(RoleBase):
                 max_response_tokens=budget["max_response_tokens"],
                 max_tool_output_tokens=budget["max_tool_output_tokens"],
             )
-            review = self.parse_review_output(repaired)
+            review = self._parse_and_check_review(repaired, draft_report)
 
         valid_ids = set(ctx.evidence.evidence_ids)
         self._filter_cited_evidence(review, valid_ids)
@@ -326,8 +326,36 @@ class ProjectManager(RoleBase):
 
         review.fields["forbidden_terms"] = spec.get("forbidden_terms", {})
         review.fields["disclosure_groups"] = spec.get("disclosure_groups", [])
+        review.fields["draft_sha256"] = self._text_digest(draft_report)
         if budget_audit:
             review.fields["context_budget"] = budget_audit
+        return review
+
+    def _parse_and_check_review(
+        self,
+        raw_response: str,
+        draft_report: str,
+    ) -> RoleOutput:
+        """解析审核结果并拒绝会把整节截断的章节补丁。
+
+        A section patch replaces the whole body under a heading; a model that
+        returns only the subsection it meant to edit would delete the rest.
+        Checking against the draft lets the bounded format repair resend the
+        complete section before finalize ever runs.
+        """
+        review = self.parse_review_output(raw_response)
+        _, results = apply_section_patches_detailed(
+            draft_report,
+            review.fields.get("section_patches", []) or [],
+            strict=False,
+        )
+        rejected = [
+            str(result.get("error") or result.get("section"))
+            for result in results
+            if result.get("status") == "rejected"
+        ]
+        if rejected:
+            raise ValueError("; ".join(rejected))
         return review
 
     def parse_review_output(self, raw_response: str) -> RoleOutput:
@@ -579,6 +607,12 @@ class ProjectManager(RoleBase):
     ) -> RoleOutput:
         """应用 PM 补丁、重新校验并写入最终报告与审核审计记录。"""
         draft_output = self._find_reporter_output(ctx)
+        review_digest = str(review.fields.get("draft_sha256") or "")
+        if review_digest and review_digest != self._text_digest(draft_report):
+            raise RuntimeError(
+                "PM review is stale: it was produced for a different draft. "
+                "Re-run the review instead of applying old section patches."
+            )
         include_adjustment_log = self._include_adjustment_log(ctx, draft_output)
         preserve_legacy_review(ctx.run_dir)
         attempt = next_review_attempt(ctx.run_dir)
@@ -614,8 +648,13 @@ class ProjectManager(RoleBase):
             disclosure_groups=disclosure_groups,
         )
         report_after_patches, patch_results = apply_section_patches_detailed(
-            draft_report, patches
+            draft_report, patches, strict=False
         )
+        patch_errors = [
+            str(result.get("error") or result.get("section"))
+            for result in patch_results
+            if result.get("status") == "rejected"
+        ]
         final_report, replacement_results = apply_literal_replacements(
             report_after_patches, replacements
         )
@@ -643,8 +682,11 @@ class ProjectManager(RoleBase):
             disclosure_groups=disclosure_groups,
         )
         errors.extend(
-            self._literal_replacement_errors(replacement_results, final_report)
+            self._literal_replacement_errors(
+                replacement_results, final_report, draft_report
+            )
         )
+        errors.extend(patch_errors)
         report_fixes = report_fixes_from_rule_issues(
             report_rule_validation, final_report
         )
@@ -804,7 +846,11 @@ class ProjectManager(RoleBase):
             "analytical_bias": review.fields.get("analytical_bias"),
             "confidence": review.fields.get("confidence"),
             "issues": issues,
-            "section_patches_applied": len(patches),
+            "section_patches_applied": sum(
+                1
+                for result in patch_results
+                if result.get("status") in {"applied", "appended"}
+            ),
             "literal_replacements_applied": sum(
                 1
                 for result in replacement_results
@@ -1208,36 +1254,59 @@ class ProjectManager(RoleBase):
             workflow_state: ProjectManagerWorkflowState,
         ) -> dict:
             review = workflow_state.get("review")
-            if review is None:
-                if cached_review is not None:
+            draft_output = self._find_reporter_output(ctx)
+            draft = draft_output.fields.get("draft_report", "")
+            if not draft:
+                raise RuntimeError(
+                    "Reporter produced no draft report for PM review"
+                )
+            current_digest = self._text_digest(draft)
+            stale_from_state = review is not None and not self._review_matches_draft(
+                review, current_digest
+            )
+            if stale_from_state:
+                cached_digest = str(review.fields.get("draft_sha256") or "")
+                logger.warning(
+                    "Cached PM review is stale (reviewed draft %s, current draft "
+                    "%s); re-running review.",
+                    cached_digest[:12] or "unknown",
+                    current_digest[:12],
+                )
+                review = None
+            if review is None and cached_review is not None and not stale_from_state:
+                if self._review_matches_draft(cached_review, current_digest):
                     review = cached_review
                 else:
-                    draft_output = self._find_reporter_output(ctx)
-                    draft = draft_output.fields.get("draft_report", "")
-                    if not draft:
-                        raise RuntimeError(
-                            "Reporter produced no draft report for PM review"
-                        )
-                    try:
-                        review = self.review_report(
-                            ctx,
-                            draft,
-                            self._validation_errors_for_review(
-                                ctx, draft_output, draft
-                            ),
-                            citation_review_notes(draft),
-                        )
-                    except Exception as exc:
-                        self.record_review_failure(
-                            ctx, draft_output, draft, exc
-                        )
-                        mark_error_logged(exc)
-                        raise
-                    persist_output = ctx.shared_state.get(
-                        "role_output_persister"
+                    cached_digest = str(
+                        cached_review.fields.get("draft_sha256") or ""
                     )
-                    if callable(persist_output):
-                        persist_output(self.role_id, review)
+                    logger.warning(
+                        "Cached PM review is stale (reviewed draft %s, current "
+                        "draft %s); re-running review.",
+                        cached_digest[:12] or "unknown",
+                        current_digest[:12],
+                    )
+            if review is None:
+                try:
+                    review = self.review_report(
+                        ctx,
+                        draft,
+                        self._validation_errors_for_review(
+                            ctx, draft_output, draft
+                        ),
+                        citation_review_notes(draft),
+                    )
+                except Exception as exc:
+                    self.record_review_failure(
+                        ctx, draft_output, draft, exc
+                    )
+                    mark_error_logged(exc)
+                    raise
+                persist_output = ctx.shared_state.get(
+                    "role_output_persister"
+                )
+                if callable(persist_output):
+                    persist_output(self.role_id, review)
             ctx.prior_outputs[self.role_id] = review
             return {"review": review}
 
@@ -1709,6 +1778,12 @@ class ProjectManager(RoleBase):
         return json.loads(json.dumps(items, ensure_ascii=False, default=str))
 
     @staticmethod
+    def _review_matches_draft(review: RoleOutput, draft_digest: str) -> bool:
+        """Return True when a cached review was produced for this draft."""
+        cached = str(review.fields.get("draft_sha256") or "")
+        return bool(cached) and cached == draft_digest
+
+    @staticmethod
     def _issue_addressed(
         issue: dict[str, Any],
         patches: list[dict[str, Any]],
@@ -1770,15 +1845,33 @@ class ProjectManager(RoleBase):
     def _literal_replacement_errors(
         replacement_results: list[dict[str, Any]],
         final_report: str = "",
+        draft_report: str = "",
     ) -> list[str]:
+        """Validate applied literal replacements against draft and final text.
+
+        ``old`` disappearing between draft and final is legitimate: a section
+        patch may have already removed the offending text. ``old`` missing from
+        the draft itself means the review targeted text that never existed, so
+        it must not be silently marked "already satisfied"; that would mask a
+        stale or hallucinated review issue.
+        """
         errors: list[str] = []
         for result in replacement_results:
             if result.get("status") != "applied":
                 old = str(result.get("old") or "")
-                if old and old not in final_report:
+                if old and old in draft_report and old not in final_report:
                     result["status"] = "already_satisfied"
                     result["error"] = (
-                        "old text was already absent after section patches"
+                        "old text was already removed by a section patch"
+                    )
+                    continue
+                if old and old not in draft_report:
+                    result["status"] = "stale_target"
+                    errors.append(
+                        f"literal replacement {result.get('id')} targets text "
+                        f"that is absent from the draft; the review issue is "
+                        f"stale or hallucinated and must be re-reviewed: "
+                        f"{old[:120]!r}"
                     )
                     continue
                 errors.append(

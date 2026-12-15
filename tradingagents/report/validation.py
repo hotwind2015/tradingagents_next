@@ -35,6 +35,8 @@ _REQUIRED_SECTION_NUMBER_PATTERN = re.compile(r"^\d+(?:\.\d+)*$")
 
 _LITERAL_SCOPES = {"section", "context", "report"}
 _LITERAL_OCCURRENCES = {"all", "first"}
+_SECTION_PATCH_MIN_BODY_CHARS = 400
+_SECTION_PATCH_MIN_RETENTION = 0.5
 
 _NEGATION_MARKERS = (
     "不",
@@ -419,11 +421,55 @@ def _section_bounds(
     return match.start(), end, match
 
 
+def _section_subheadings(text: str) -> set[str]:
+    """Return normalized heading titles inside a section body."""
+    return {
+        heading.strip().casefold()
+        for _, heading in _HEADING_PATTERN.findall(text or "")
+        if heading.strip()
+    }
+
+
+def _section_patch_destructive_reason(old_body: str, new_body: str) -> str:
+    """Explain why a section replacement would drop too much content.
+
+    A PM section patch replaces the whole body under a heading. Models sometimes
+    return only the subsection they meant to edit, which silently deletes the
+    rest of the section. Reject such patches so finalize cannot publish a
+    truncated report; the review must resend the full section or use a literal
+    replacement for a small edit.
+    """
+    old_text = (old_body or "").strip()
+    new_text = (new_body or "").strip()
+    old_length = len(old_text)
+    new_length = len(new_text)
+    if old_length >= _SECTION_PATCH_MIN_BODY_CHARS and (
+        new_length < old_length * _SECTION_PATCH_MIN_RETENTION
+    ):
+        return (
+            f"replacement keeps {new_length} of {old_length} characters "
+            f"(< {int(_SECTION_PATCH_MIN_RETENTION * 100)}%)"
+        )
+    lost = sorted(_section_subheadings(old_text) - _section_subheadings(new_text))
+    if len(lost) >= 2:
+        return "replacement drops subsections: " + ", ".join(lost[:5])
+    return ""
+
+
 def apply_section_patches_detailed(
     report: str,
     patches: Sequence[Mapping[str, object]],
+    *,
+    strict: bool = True,
 ) -> tuple[str, list[dict[str, object]]]:
-    """Apply section patches and return per-patch audit details."""
+    """Apply section patches and return per-patch audit details.
+
+    In strict mode a destructive patch raises ``ValueError`` so a caller cannot
+    publish a truncated section. With ``strict=False`` the patch is recorded as
+    ``rejected`` and the section is left unchanged, which lets finalize keep the
+    audit trail and fail with a normal validation error instead of aborting
+    before attempt history is written.
+    """
     updated = report or ""
     results: list[dict[str, object]] = []
     for patch in patches:
@@ -460,6 +506,27 @@ def apply_section_patches_detailed(
 
         _, end, match = bounds
         old_body = updated[match.end() : end].strip()
+        destructive = _section_patch_destructive_reason(old_body, replacement)
+        if destructive:
+            message = (
+                f"section patch for {section!r} is too destructive: {destructive}. "
+                "Return the complete corrected section body, or use a literal "
+                "replacement for a small edit."
+            )
+            if strict:
+                raise ValueError(message)
+            results.append(
+                {
+                    "section": section,
+                    "status": "rejected",
+                    "error": message,
+                    "old_excerpt": old_body[:200],
+                    "new_excerpt": replacement.strip()[:200],
+                    "before_sha256": before_digest,
+                    "after_sha256": before_digest,
+                }
+            )
+            continue
         updated = (
             updated[: match.end()]
             + "\n\n"
