@@ -403,11 +403,11 @@ def classify_akshare_error(error: Exception) -> type[AKShareError]:
     """Classify AKShare exception into our custom error types."""
     error_msg = str(error).lower()
 
-    if any(keyword in error_msg for keyword in ["rate limit", "频率限制", "too many requests", "429"]):
+    if any(keyword in error_msg for keyword in ["rate limit", "频率限制", "too many requests", "429", "限流", "请求过多"]):
         return AKShareRateLimitError
     elif any(keyword in error_msg for keyword in ["not found", "不存在", "delisted", "退市", "停牌", "suspended", "no data", "无数据", "empty"]):
         return AKShareDataUnavailableError
-    elif any(keyword in error_msg for keyword in ["timeout", "超时", "connection", "连接", "network", "网络", "dns", "resolve"]):
+    elif any(keyword in error_msg for keyword in ["timeout", "超时", "connection", "连接", "network", "网络", "dns", "resolve", "断开", "无法解析", "expecting value", "doctype"]):
         return AKShareNetworkError
 
     return AKShareError

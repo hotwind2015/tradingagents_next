@@ -1,0 +1,97 @@
+id: R02-BUG-001
+title: "AKShare kline/snapshot providers re-download the full market snapshot several times per run and hammer rate-limited sources"
+status: fixed
+severity: fixable
+run_id: "20261216_013401_04fd21"
+ticker: "300750"
+lang: zh-CN
+preset: default
+phase: evidence
+symptom: |
+  The run aborted at the evidence stage before any analyst started:
+
+    09:34:56 [ERROR] 无法获取必需的数据类型：market_verified_snapshot。
+    09:35:19 [ERROR] 证据数据获取失败，分析已中止
+
+  Timeline from run.log:
+  - 09:34:39 akshare_indicators created its own AKShareKlineProvider, fetched the
+    daily kline and appended today's bar from the Sina spot snapshot (success).
+  - 09:34:55 market_raw_kline fetched the kline again and retried the spot snapshot
+    append: Sina connection aborted, East Money (push2) returned its IP rate-limit
+    error ("当前 IP 被临时限流... 等待期间不要重复调用东方财富的行情接口").
+    The kline still persisted (ev-0026) but ended at 2026-12-15 with no today bar.
+  - 09:35:18 market_verified_snapshot fetched the spot snapshot a third time:
+    Sina returned an anti-bot HTML page (JSON parse error), East Money was still
+    rate-limited, so AKShareDataUnavailableError -> DataFetchError -> run aborted.
+
+  The evidence chain in config/default_cn.yaml is [akshare_kline] for both
+  market_raw_kline and market_verified_snapshot, and akshare_indicators fetches
+  the kline itself, so one run issued 2 kline calls and 3-4 full-market spot
+  downloads (stock_zh_a_spot_sina / stock_zh_a_spot_em, ~5000 rows each) in ~40s.
+  Earlier runs in the same window (600519 at 09:15, 300750 run 4bb35b at 09:16)
+  had already hit the East Money limit; the repeated calls in this run extended
+  it to Sina as well.
+expected: |
+  Within one process/run, the same market-wide spot table and the same daily kline
+  window should be downloaded once and shared by the indicators, kline and
+  verified-snapshot paths. After a source reports rate limiting or a network /
+  anti-bot failure, subsequent calls in the cooldown window should skip that
+  source instead of retrying it, and the run should still obtain the verified
+  snapshot from the cached data fetched earlier in the run.
+reproduction:
+  - "Use config/default_cn.yaml so akshare_kline serves market_raw_kline and market_verified_snapshot"
+  - "Run a CN ticker during trading hours after recent A-share runs"
+  - "Observe akshare_indicators and akshare_kline both fetch kline + spot, then market_verified_snapshot fetches spot again and gets rate-limited"
+evidence:
+  log: runs/20261216_013401_04fd21/run.log
+  manifest: runs/20261216_013401_04fd21/evidence_manifest.json
+  kline_payload: runs/20261216_013401_04fd21/raw/ev-0026.json
+suspected_area: provider (akshare kline / snapshot / indicators rate limiting)
+impact: analysis
+owner: program
+resolution: |
+  - New tradingagents/providers/akshare/_cache.py: process-level TTL cache plus
+    per-source cooldown. SPOT_CACHE_TTL=120s, KLINE_CACHE_TTL=300s,
+    RATE_LIMIT_COOLDOWN=300s, FAILURE_COOLDOWN=60s. Cooldown applies to rate-limit
+    and network/parse errors only (data-unavailable errors do not cool the source).
+  - akshare_kline _fetch_snapshot_from_source now caches the full-market spot table
+    per source (spot:sina / spot:em) and filters by symbol, so indicators' append,
+    kline's append and market_verified_snapshot share one download.
+  - akshare_kline _fetch_kline_from_source caches the historical kline per
+    (source, symbol, period, adjust, window) and returns a copy.
+  - Company info enrichment skips East Money while it is cooling down; valuation
+    enrichment already tolerates the cooldown error.
+  - classify_akshare_error now recognises 限流 / 请求过多 (rate limit) and
+    断开 / 无法解析 / Expecting value / DOCTYPE (network or anti-bot page).
+  - Documented in AGENTS.md, docs/analysis-roadmap.zh-CN.md and
+    docs/flow-architecture.zh-CN.md.
+verification: |
+  Real retest (run 20261216_032342_208508, 300750, zh-CN, fresh run):
+  - 11:24:40 "Appended latest sina snapshot bar for 300750 on 2026-12-16"
+    (akshare_indicators fetched the kline and the sina spot frame once)
+  - 11:24:41 market_raw_kline appended the same bar from the cached spot frame
+    with no extra download and no failure warning
+  - 11:24:42 "AKShare source em cooling down for 300s after failure:
+    Push2RateLimitError" (East Money was still throttled; the run skipped it)
+  - 11:24:42 market_verified_snapshot succeeded (ev-0027) from the cached frame
+  - manifest contains market_verified_snapshot; ev-0026 kline last bar is
+    2026-12-16 (close 207.26); no empty/error/withheld placeholder evidence
+  - the run continued into analyst execution and only stopped later on model-side
+    data_refs / narrative_amount_scale issues, unrelated to this bug
+
+  New tests in tests/providers/test_akshare_cache.py (spot downloaded once across
+  two provider instances and two symbols; kline cached per window; rate-limit error
+  puts the source in cooldown and later calls raise AKShareSourceCooldownError
+  without calling the API; network error cools but missing-data does not; error
+  classification for East Money throttle and Sina HTML page).
+
+  Ad-hoc run simulation (fake akshare returning 2 kline rows and a rate-limited
+  East Money snapshot): sina_spot=1, sina_hist=1, em_spot=1 (failed, then cooled
+  down 300s); kline appended the 2026-12-16 bar and market_verified_snapshot
+  succeeded with price 205.3 from the cached frame.
+
+  `.venv/Scripts/python.exe -m pytest -q tests/providers tests/evidence tests/run
+  tests/roles tests/validation tests/skills tests/llm tests/cli tests/report
+  --ignore=tests/report/test_report_generation.py` -> 314 passed.
+created_at: "2026-12-16T10:20:00+08:00"
+resolved_at: "2026-12-16T11:01:00+08:00"

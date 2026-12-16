@@ -175,6 +175,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 - 角色格式修复：最多 1 次
 - PM review 格式修复：最多 1 次
 - 不对 finalize 做无限自动重试；重复相同输入/错误应停止并提示
+- AKShare 行情请求在 provider 进程内做短期 TTL 缓存（全市场快照、单标的历史 K 线）与数据源冷却（限流 300s、网络/解析失败 60s）；冷却只是跳过该源，不改变证据落盘和 `DataFetchError` 语义
 
 ## 9. 当前流程缺口
 

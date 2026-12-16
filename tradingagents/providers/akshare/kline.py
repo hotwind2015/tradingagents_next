@@ -39,6 +39,7 @@ from tradingagents.providers.akshare._common import (
     validate_kline_data,
 )
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
+from tradingagents.providers.akshare import _cache
 from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
@@ -227,35 +228,45 @@ class AKShareKlineProvider:
 
     def _fetch_kline_from_source(self, source: str, symbol: str, period: str,
                                   start_date: str, end_date: str, adjust: str) -> pd.DataFrame | None:
-        """Fetch kline data from specific source."""
+        """Fetch kline data from specific source, reusing the run-local cache."""
         import akshare as ak
 
         ak_symbol = self._format_symbol_for_source(source, symbol)
+        cache_key = (
+            f"kline:{source}:{ak_symbol}:{period}:{adjust}:{start_date}:{end_date}"
+        )
 
-        if source == "em":
-            return ak.stock_zh_a_hist_em(
-                symbol=ak_symbol,
-                period=period,
-                start_date=to_akshare_date(start_date),
-                end_date=to_akshare_date(end_date),
-                adjust=adjust
-            )
-        elif source == "sina":
-            return ak.stock_zh_a_hist_sina(
-                symbol=ak_symbol,
-                period=period,
-                start_date=to_akshare_date(start_date),
-                end_date=to_akshare_date(end_date),
-                adjust=adjust
-            )
-        elif source == "tx":
-            return ak.stock_zh_a_hist_tx(
-                symbol=ak_symbol,
-                start_date=to_akshare_date(start_date),
-                end_date=to_akshare_date(end_date),
-                adjust=adjust
-            )
-        return None
+        def _load() -> pd.DataFrame | None:
+            if source == "em":
+                return ak.stock_zh_a_hist_em(
+                    symbol=ak_symbol,
+                    period=period,
+                    start_date=to_akshare_date(start_date),
+                    end_date=to_akshare_date(end_date),
+                    adjust=adjust
+                )
+            elif source == "sina":
+                return ak.stock_zh_a_hist_sina(
+                    symbol=ak_symbol,
+                    period=period,
+                    start_date=to_akshare_date(start_date),
+                    end_date=to_akshare_date(end_date),
+                    adjust=adjust
+                )
+            elif source == "tx":
+                return ak.stock_zh_a_hist_tx(
+                    symbol=ak_symbol,
+                    start_date=to_akshare_date(start_date),
+                    end_date=to_akshare_date(end_date),
+                    adjust=adjust
+                )
+            return None
+
+        df = _cache.cached_source_call(
+            source, cache_key, _cache.KLINE_CACHE_TTL, _load
+        )
+        # 缓存持有原始 DataFrame，返回副本避免下游标准化时污染缓存。
+        return df.copy() if isinstance(df, pd.DataFrame) else df
 
     def _format_symbol_for_source(self, source: str, symbol: str) -> str:
         """Format symbol for specific data source."""
@@ -461,20 +472,30 @@ class AKShareKlineProvider:
         raise AKShareDataUnavailableError(f"No snapshot data available for {symbol}")
 
     def _fetch_snapshot_from_source(self, source: str, symbol: str) -> pd.DataFrame | None:
-        """Fetch snapshot from specific source."""
+        """Fetch snapshot from specific source, sharing one market-wide download.
+
+        东方财富 / 新浪的全市场快照接口一次返回约 5000 行，重复调用很容易触发
+        限流。这里按数据源缓存整张快照表，指标、K 线补 bar 和 verified
+        snapshot 复用同一次下载。
+        """
         import akshare as ak
 
+        code = symbol.split(".")[0] if "." in symbol else symbol
         if source == "em":
-            # Get full market snapshot and filter for our symbol
-            df = ak.stock_zh_a_spot_em()
-            code = symbol.split(".")[0] if "." in symbol else symbol
-            return df[df["代码"] == code] if not df.empty else None
+            market_df = _cache.cached_source_call(
+                "em", "spot:em", _cache.SPOT_CACHE_TTL, ak.stock_zh_a_spot_em
+            )
+            if market_df is None or market_df.empty:
+                return None
+            return market_df[market_df["代码"] == code]
         elif source == "sina":
-            df = ak.stock_zh_a_spot_sina()
-            code = symbol.split(".")[0] if "." in symbol else symbol
+            market_df = _cache.cached_source_call(
+                "sina", "spot:sina", _cache.SPOT_CACHE_TTL, ak.stock_zh_a_spot_sina
+            )
+            if market_df is None or market_df.empty:
+                return None
             market = "sh" if symbol.startswith(("6", "688")) else "sz"
-            full_code = f"{market}{symbol.split('.')[0]}"
-            return df[df["代码"] == full_code] if not df.empty else None
+            return market_df[market_df["代码"] == f"{market}{code}"]
         return None
 
     def _enrich_snapshot_valuation(
@@ -516,6 +537,11 @@ class AKShareKlineProvider:
         if not _is_missing(snapshot_data.get("industry")) and not _is_missing(
             snapshot_data.get("total_shares")
         ):
+            return snapshot_data
+        if _cache.cooldown_remaining("em") > 0:
+            logger.debug(
+                "Skip company info enrichment for %s: em is cooling down", symbol
+            )
             return snapshot_data
         try:
             import akshare as ak
