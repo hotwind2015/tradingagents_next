@@ -1,0 +1,85 @@
+id: R02-BUG-002
+title: "narrative_amount_scale false positives blocked 300750 and a blind /10 correction corrupted the accepted 600519 report"
+status: fixed
+severity: blocker
+run_id: "20261216_032342_208508"
+ticker: "300750"
+lang: zh-CN
+preset: default
+phase: analysts
+symptom: |
+  Run 20261216_032342_208508 (300750) stopped after research_manager with 14
+  narrative_amount_scale "10x" errors, for example:
+
+    research_conclusion: 645亿 looks 10x too large; cited evidence supports 64.5 亿
+    bull_case: 645.3亿元 looks 10x too large; cited evidence supports 64.53 亿元
+    bull_case: 616.3亿元 looks 10x too large; cited evidence supports 61.63 亿元
+    bear_case: 1129亿元 looks 10x too large; cited evidence supports 112.9 亿元
+
+  Every flagged value is correct. The cited evidence (AKShare financial
+  statements in ev-0001/ev-0002) stores base-unit amounts as bare numbers:
+
+    645.3 亿元 -> 64530063000.0
+    616.3 亿元 -> 61578271700.0 / 61625487000.0
+    194.6 亿元 -> 19467134327.39
+    1129 亿元  -> 112911650000.0
+    1448 亿元  -> 144769537000.0
+    1529 亿元  -> 152929878000.0
+
+  amount_in_number_index() only compared the base-unit value against
+  unit-bearing numbers (only 129 in the whole run), so the exact match never
+  fired. The 10x probe then compared the /10 face value (64.53) against 16,077
+  bare numbers with 1% tolerance, which matches unrelated ratios by chance.
+
+  The same behaviour had already corrupted the accepted R02-CN-01 report
+  (20261215_072351_0f6c9f): 645亿 -> 64.5亿, 826亿 -> 82.6亿, 614亿 -> 61.4亿
+  were applied as "10x fixes", so the final 600519 report says 归母净利 64.5亿
+  (evidence: 614.1亿), 自由现金流 82.6亿 and 存货 61.4亿.
+expected: |
+  Correct amounts restated from a financial statement must not be reported as
+  scale errors, and a heuristic text-level scale check must never block a run
+  or hand out a replacement value that can be applied without checking the raw
+  evidence.
+reproduction:
+  - "Use config/default_cn.yaml so AKShare financial statements are cited as raw evidence"
+  - "Run a CN ticker and let research_manager restate statement amounts in prose"
+  - "Observe narrative_amount_scale flagging values that exist verbatim in the base-unit CSV"
+evidence:
+  log: runs/20261216_032342_208508/run.log
+  output: runs/20261216_032342_208508/outputs/research_manager.json
+  raw: runs/20261216_032342_208508/raw/ev-0002.json
+  contaminated_report: runs/20261215_072351_0f6c9f/report/600519_default_zh-CN_20261215_072351_0f6c9f.md
+  contaminated_output: runs/20261215_072351_0f6c9f/outputs/research_manager.json
+suspected_area: validation (narrative_amount_scale / data_refs number index)
+impact: analysis
+owner: program
+resolution: |
+  - tradingagents/evidence/data_refs.py: amount_in_number_index() now also
+    compares the base-unit value against bare evidence numbers at 1e-3, so
+    "645.3亿元" matches 64530063000.0 from a financial-statement CSV.
+  - Added amount_scale_probe(): the 10x / 0.1x probe compares base units only,
+    with 1e-6 tolerance on bare numbers (1e-2 on unit-bearing text). Measured
+    collision rate for random magnitudes in these runs: 42.6%-54.1% at 1e-3,
+    0.10%-0.23% at 1e-6.
+  - config/validation_rules/narrative_amount_scale.py: severity warning,
+    blocking false, message only proposes a candidate and details carry
+    requires_confirmation=true.
+  - tradingagents/cli/commands/validation.py: rule issues with
+    requires_confirmation are written to manual_review (confirmed=false)
+    instead of adjustments, so `adjust --file` refuses them until a human
+    confirms.
+  - templates/analysts/research_manager_spec.yaml: derived data_refs (margin,
+    ratio, intensity, free cash flow) must include formula/inputs, matching
+    the validator and the fundamentals analyst prompt.
+verification: |
+  - `pytest tests/providers tests/evidence tests/run tests/roles tests/validation
+    tests/skills tests/llm tests/cli tests/report
+    --ignore=tests/report/test_report_generation.py` -> 315 passed.
+  - Re-ran the updated rule against the stored 300750 and 600519
+    research_manager outputs with the real EvidenceView: 0 warnings each
+    (300750 false positives gone; 600519 no longer proposes a /10 rewrite).
+  - Added tests: bare base-unit evidence is accepted; heuristic issues are
+    warning / non-blocking / requires_confirmation; validation --suggest-corrections
+    emits them as manual_review.
+created_at: "2026-12-16T12:30:00+08:00"
+resolved_at: "2026-12-16T13:00:00+08:00"

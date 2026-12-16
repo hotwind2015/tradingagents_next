@@ -1,9 +1,15 @@
-"""Detect 10x amount-scale errors in downstream analysis text.
+"""Flag suspected 10x amount-scale errors in downstream analysis text.
 
 Risk Manager, Research Manager and the price-structure role restate upstream
 numbers in prose and do not always emit ``data_refs``. This rule compares
-``亿元`` amounts in their text with the evidence they cite and rejects values
+``亿元`` amounts in their text with the evidence they cite and reports values
 that only match at 10x or 0.1x, which is the most common model scaling error.
+
+The comparison is a heuristic over a flat number index: a statement-sized
+evidence index (tens of thousands of numbers) still produces occasional
+coincidental matches, and an automatic ``/10`` rewrite can corrupt a correct
+value. The rule therefore runs as a warning: it surfaces a candidate for human
+verification and never blocks the run.
 """
 
 from __future__ import annotations
@@ -11,18 +17,24 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
-from tradingagents.evidence.data_refs import amount_in_number_index, build_number_index
+from tradingagents.evidence.data_refs import (
+    amount_in_number_index,
+    amount_scale_probe,
+    amount_unit_multiplier,
+    build_number_index,
+)
 from tradingagents.validation.models import RuleContext, ValidationIssue
 
 RULE_ID = "narrative_amount_scale"
 ENABLED = True
 STAGE = "analyst_output"
 ROLES = ["research_manager", "trader", "risk_manager"]
-SEVERITY = "error"
-BLOCKING = True
+SEVERITY = "warning"
+BLOCKING = False
 PRIORITY = 25
 DESCRIPTION = (
-    "Reject downstream narrative amounts that only match cited evidence at 10x scale."
+    "Report downstream narrative amounts that only match cited evidence at "
+    "10x scale for manual verification."
 )
 
 _AMOUNT_PATTERN = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*(亿元|亿)")
@@ -93,44 +105,47 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
             magnitude = abs(value)
             if amount_in_number_index(magnitude, unit, texts):
                 continue
-            for scaled, label in (
-                (magnitude / 10, "10x too large"),
-                (magnitude * 10, "10x too small"),
-            ):
-                if scaled == 0 or not amount_in_number_index(scaled, unit, texts):
-                    continue
-                sign = "-" if value < 0 else ""
-                new_value = f"{sign}{scaled:g}{unit}"
-                if key in emitted:
-                    entry = emitted[key]
-                    entry.details["occurrences"] = (
-                        int(entry.details["occurrences"]) + 1
-                    )
-                    break
-                issue = ValidationIssue(
-                    rule_id=RULE_ID,
-                    severity=SEVERITY,
-                    message=(
-                        f"{location}: {match.group(0)} looks {label}; "
-                        f"cited evidence supports {scaled:g} {unit}"
-                    ),
-                    location=location,
-                    evidence_ids=cited,
-                    blocking=BLOCKING,
-                    details={
-                        "old": match.group(0),
-                        "new": new_value,
-                        "occurrences": 1,
-                        "scale": scaled / magnitude if magnitude else None,
-                        "context_before": text[
-                            max(0, match.start() - 40) : match.start()
-                        ],
-                        "context_after": text[match.end() : match.end() + 40],
-                        "location": location,
-                        "evidence_ids": cited,
-                    },
-                )
-                emitted[key] = issue
-                issues.append(issue)
-                break
+            candidate = amount_scale_probe(magnitude, unit, texts)
+            if candidate is None:
+                continue
+            multiplier = amount_unit_multiplier(unit)
+            label = (
+                "10x too large"
+                if candidate < magnitude * multiplier
+                else "10x too small"
+            )
+            sign = "-" if value < 0 else ""
+            new_value = f"{sign}{candidate / multiplier:g}{unit}"
+            if key in emitted:
+                entry = emitted[key]
+                entry.details["occurrences"] = int(entry.details["occurrences"]) + 1
+                continue
+            issue = ValidationIssue(
+                rule_id=RULE_ID,
+                severity=SEVERITY,
+                message=(
+                    f"{location}: {match.group(0)} may be {label} "
+                    f"(candidate {new_value}); verify against evidence before editing"
+                ),
+                location=location,
+                evidence_ids=cited,
+                blocking=BLOCKING,
+                details={
+                    "old": match.group(0),
+                    "new": new_value,
+                    "occurrences": 1,
+                    "scale": candidate / (magnitude * multiplier)
+                    if magnitude
+                    else None,
+                    "context_before": text[
+                        max(0, match.start() - 40) : match.start()
+                    ],
+                    "context_after": text[match.end() : match.end() + 40],
+                    "location": location,
+                    "evidence_ids": cited,
+                    "requires_confirmation": True,
+                },
+            )
+            emitted[key] = issue
+            issues.append(issue)
     return issues

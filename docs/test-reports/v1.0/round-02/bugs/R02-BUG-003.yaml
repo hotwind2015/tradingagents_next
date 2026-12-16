@@ -1,0 +1,61 @@
+id: R02-BUG-003
+title: "fundamentals_analyst failed the whole run on non-numeric data_refs value (company name, then price range 376-410)"
+status: fixed
+severity: blocker
+run_id: "20261216_055751_8163c0"
+ticker: "300750"
+lang: zh-CN
+preset: default
+phase: analysts
+symptom: |
+  The 300750 retest run stopped at fundamentals_analyst (4/7 roles done;
+  market/sentiment/news had completed). run.log:
+
+    14:11:09 WARNING final response failed validation; attempting one bounded
+      format repair: data_refs value is not numeric: '宁德时代新能源科技股份有限公司'
+    14:14:39 ERROR response remained invalid after the bounded format repair:
+      data_refs value is not numeric: '376-410'
+
+  The model first emitted the company legal name as a data_refs value, then
+  after the format repair replaced it with a valuation range string
+  "376-410". The contract requires numeric value, so the repair retry failed
+  and the role aborted, losing ~17 minutes of analysis.
+expected: |
+  Prompts and the repair prompt must make the data_refs value contract
+  explicit enough that the model writes a single number: split an interval
+  into separate lower/upper refs and keep non-numeric facts (names, dates,
+  ratings) in narrative. The validator error message should carry the same
+  instruction so the bounded repair can act on it.
+reproduction:
+  - "Use config/default_cn.yaml so fundamentals_analyst gets AKShare statements and Sina company overview"
+  - "Run a CN ticker; the model may emit a text value (company name) and on repair a range string as data_refs value"
+evidence:
+  log: runs/20261216_055751_8163c0/run.log
+  manifest: runs/20261216_055751_8163c0/evidence_manifest.json
+suspected_area: validation (data_refs value contract / analyst prompts and output repair)
+impact: analysis
+owner: program
+resolution: |
+  - templates/analysts/{fundamentals,market,news,sentiment,research_manager}_spec.yaml:
+    added a structured-data-reference rule: each data_refs value must be a
+    single number; never put a range ("376-410"), a name, a date or a rating
+    into value; split an interval into separate lower/upper refs; keep
+    non-numeric facts in narrative. The same sentence was added to every
+    output_repair prompt that can emit data_refs.
+  - tradingagents/evidence/data_refs.py: _parse_number() now raises
+    "data_refs value must be a single number, got ...; split an interval into
+    separate lower and upper refs and keep non-numeric facts such as names or
+    dates in narrative" so the bounded repair prompt carries the fix.
+  - Native schema support for ranges (value + value_max) is recorded as a
+    candidate only; it would require touching report_numeric_scale and other
+    consumers, so the current mitigation is prompt + actionable error text.
+verification: |
+  - Added test_normalize_data_refs_rejects_range_and_text_values in
+    tests/evidence/test_data_refs.py.
+  - `pytest tests/providers tests/evidence tests/run tests/roles tests/validation
+    tests/skills tests/llm tests/cli tests/report
+    --ignore=tests/report/test_report_generation.py` -> 316 passed.
+  - Pending: fresh 300750 run to confirm fundamentals_analyst passes (no
+    model-emitted range/name in data_refs).
+created_at: "2026-12-16T14:40:00+08:00"
+resolved_at: "2026-12-16T14:45:00+08:00"

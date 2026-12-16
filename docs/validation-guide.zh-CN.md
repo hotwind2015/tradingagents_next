@@ -321,6 +321,8 @@ total_shares = hold_shares / (hold_ratio / 100)
 
 > `ratio`、`times`、`multiple`、`dimensionless` 现在按无量纲单位处理。quote 以 `Derived:` 开头但没有 `formula` 时，会判为 `derived_unverified`，应补 `formula` 和 `inputs`，而不是只改 `unit`。
 
+> **文本量级提示是 warning**：`narrative_amount_scale` 只做提示，`severity=warning`、`blocking=false`，并且给出的 `new` 只是候选值（`details.requires_confirmation=true`）。它把下游文本里的亿元金额与“引用证据的全部数字”做扁平比较，财报类证据动辄上万个数，±0.1% 容差下约 40%–54% 的随机金额都能撞上证据里的无关数字，因此**不能用来自动除以 10**。看到该提示时先回到 `raw/ev-*.json` 找到对应科目或 data_ref，再决定是否修正；`--suggest-corrections` 只会把这类候选放进 `manual_review`，必须 `confirmed: true` 才会执行。
+
 > **语言覆盖**：引用解析和 `data_refs` 不依赖报告语言；`data_refs` 现在支持美元量级单位（`美元` / `亿美元` / `万亿美元` / `billion` / `trillion` 等）和英文 `billion/million` quote。报告阶段的 `report_numeric_scale` / `narrative_amount_scale` 仍只识别中文 `亿元/亿`；如果英文报告把金额改写成 `billion/million` 或 `亿美元`，这两条报告规则不会复核该数值，属于 v1.0 已知限制。发版前仍需用 `--lang en-US` 真实 run 抽查金额量级和单位。
 
 > **章节标题与语言**：默认 report preset 的 `required_sections` 使用纯数字（`1`–`7`），`validate_report()` 按标题编号校验，不依赖标题文本语言；提示词要求章节标题使用 `{{ output_language }}` 并保留编号。这样中文报告使用中文标题、英文报告使用英文标题，其他输出语言同样适用。需要按标题文本校验时仍可使用 `中文|English` alternatives。报告披露项按 `disclosure_groups` 的等价文本匹配，英文报告可以使用 `Analytical Bias` / `Analytical Stance` / `Analysis Tendency` 等，不要求出现中文短语。

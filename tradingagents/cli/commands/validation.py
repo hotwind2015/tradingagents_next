@@ -357,6 +357,27 @@ def _build_suggestions(summary: dict) -> dict:
             if key in seen_rule_fixes:
                 continue
             seen_rule_fixes.add(key)
+            if details.get("requires_confirmation"):
+                # Heuristic scale checks (for example narrative_amount_scale)
+                # only propose a candidate: the flat evidence index cannot prove
+                # the 10x relation, and applying /10 blindly has corrupted
+                # otherwise correct reports.
+                manual_review.append(
+                    {
+                        "role": role_id,
+                        "field": location,
+                        "required_fields": ["confirmed"],
+                        "confirmed": False,
+                        "old_text": old,
+                        "new_value": new,
+                        "reason": "",
+                        "rule_id": issue.get("rule_id"),
+                        "failure_kind": "rule_text_candidate",
+                        "message": issue.get("message"),
+                        "evidence_ids": list(issue.get("evidence_ids") or []),
+                    }
+                )
+                continue
             adjustments.append(
                 {
                     "role": role_id,

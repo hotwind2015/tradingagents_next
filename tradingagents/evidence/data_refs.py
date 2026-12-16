@@ -307,7 +307,11 @@ def _parse_number(value: Any) -> float:
         try:
             return float(text)
         except ValueError as exc:
-            raise ValueError(f"data_refs value is not numeric: {value!r}") from exc
+            raise ValueError(
+                f"data_refs value must be a single number, got {value!r}; "
+                "split an interval into separate lower and upper refs and keep "
+                "non-numeric facts such as names or dates in narrative"
+            ) from exc
     raise ValueError("data_refs value must be numeric")
 
 
@@ -1298,6 +1302,11 @@ def build_number_index(
     return plain, scaled
 
 
+def amount_unit_multiplier(unit: str) -> float:
+    """Return the base-unit multiplier for a declared amount unit."""
+    return _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+
+
 def amount_in_number_index(
     value: float,
     unit: str,
@@ -1312,18 +1321,63 @@ def amount_in_number_index(
     ``"当月": -5846.0`` for social financing in 亿元). Those bare numbers are
     compared at face value and by absolute magnitude, which deliberately favours
     avoiding false 10x rejections over matching unrelated unitless counts.
+
+    Raw provider tables (for example AKShare financial statements) instead store
+    base-unit amounts as bare numbers (``64530063000.0`` for ``645.3 亿元``), so
+    the base-unit value is also compared against the plain index at a tight
+    tolerance. Accepting such a value only suppresses a false warning; it never
+    turns a matching amount into a reported error.
     """
     plain, scaled = index
-    multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
+    multiplier = amount_unit_multiplier(unit)
     raw_magnitude = abs(value)
     base_value = abs(value * multiplier)
-    return any(
-        _numbers_match(abs(number), [raw_magnitude], relative_tolerance=1e-2)
-        for number in plain
-    ) or any(
-        _numbers_match(abs(number), [base_value], relative_tolerance=1e-2)
-        for number in scaled
+    return (
+        any(
+            _numbers_match(abs(number), [raw_magnitude], relative_tolerance=1e-2)
+            for number in plain
+        )
+        or any(
+            _numbers_match(abs(number), [base_value], relative_tolerance=1e-2)
+            for number in scaled
+        )
+        or any(
+            _numbers_match(abs(number), [base_value], relative_tolerance=1e-3)
+            for number in plain
+        )
     )
+
+
+def amount_scale_probe(
+    value: float,
+    unit: str,
+    index: tuple[list[float], list[float]],
+) -> float | None:
+    """Return a matching base-unit 10x / 0.1x candidate for a reported amount.
+
+    The probe compares base units only and uses a very tight tolerance for the
+    plain index. A statement-sized index contains tens of thousands of numbers,
+    so a 1% window around a 1e10 magnitude matches roughly 40% of random values
+    by coincidence, while 1e-6 is below the rounding noise of reported amounts.
+    Unit-bearing (``scaled``) numbers are few and keep the looser tolerance that
+    text rounding requires.
+    """
+    plain, scaled = index
+    base_value = abs(value * amount_unit_multiplier(unit))
+    for candidate in (base_value / 10, base_value * 10):
+        if candidate == 0:
+            continue
+        if any(
+            _numbers_match(abs(number), [candidate], relative_tolerance=1e-6)
+            for number in plain
+        ):
+            return candidate
+        if any(
+            _numbers_match(abs(number), [candidate], relative_tolerance=1e-2)
+            for number in scaled
+        ):
+            return candidate
+    return None
 
 
 def evidence_numbers(
