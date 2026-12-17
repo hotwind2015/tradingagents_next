@@ -149,7 +149,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 | 阶段 | 执行者 | 结果字段 | 默认行为 |
 |---|---|---|---|
 | 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游 |
-| PM 审核 | `ProjectManager.review_report` | `issues` / `impact` | high / analysis 阻断定稿 |
+| PM 审核 | `ProjectManager.review_report` | `issues` / `impact` | 未解决的 high / analysis 问题阻断定稿 |
 | 最终定稿 | `ProjectManager.finalize_report` | 章节、引用、禁用词、披露项、字面替换、章节补丁破坏性 | 失败则抛 `ReportValidationError` |
 | 仅报告模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=0` | `validation.suppressed` / `suppressed_errors` | 记录 warning，允许继续 |
 

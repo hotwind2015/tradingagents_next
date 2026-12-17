@@ -372,6 +372,27 @@ team:
 - 规则上线策略：新启发式先 warning，连续多轮真实样本无误报后再升级为 blocking；禁止用自动 /10 之类改写直接落盘
 - 每个真实 run 暴露的表达差异都要回到规则或离线用例，避免同类误报重复出现
 
+### 6.7 报告非结构化数值审核（v1.x 专项，v1.0 发版后实施）
+
+自由文本报告中的数字审核难以靠规则穷举；v1.0 只保留按真实样本的小幅迭代（§6.6），发版后作为 v1.x 独立专项，从“堆规则”转向“结构化 claim 对账 + 分层门禁”。
+
+- 现状缺口：`data_refs` 已约束分析师结构化输出，但报告正文数字与 `data_refs` / 证据之间缺少通用对账。发版前已做最小定向修复：`report_numeric_scale` 单位归一支持 `元/万元/亿元/亿` 与英文 `billion/million CNY`，并按同角色、同 metric 的多日 refs 聚合做 10x 检查（600036 的 -59 亿 / 117.5 亿已能拦住）；`amount_in_number_index` 对大型扁平数字索引收紧 plain 容差，避免财报数字池巧合命中静音 `narrative_amount_scale`。仍存缺口：`narrative_amount_scale` 仍是 warning-only、不覆盖 fundamentals_analyst / report_generator / report_final；`news_fund_flow_scale` 声明了 narrative 但只检查 data_refs；派生值写了 `formula` 只标 `partial`、不重算；`quote` 非逐字匹配时退化为“值在证据中出现过”（且未绑定 period/最新行，600036 PPI -2.5 命中旧行被判 verified），`partial` 不阻断；无 `data_refs` 或无 `cited_evidence` 时门禁为空。
+- 目标方向：
+  1. **报告数字抽取器**：抽取 value、unit/scale（含 `$B/$M/$T`、`亿元`）、percent/pp、hedge（约/超/低于）、句子/span 和引用映射；按书写精度生成匹配区间；跳过日期、版本号、指标参数等非 claim 数字。
+  2. **两级对账**：先做“报告数字 ↔ 已校验 `data_refs`”（高精度、优先阻断），再做“`data_refs` ↔ 证据”（补派生公式重算、百分比匹配限定到字段/quote、无 quote/source_path 不再直接放行）；未被任何 `data_refs` 覆盖的报告数字输出未溯源清单。
+  3. **派生值重算**：按 `formula` + `inputs` 独立求值并与 `value` 比对。
+  4. **分级门禁**：确定性算术/单位/量纲/公式/期间错误阻断；启发式候选保持 warning + 人工复核；`partial`、无 `data_refs`、全 partial 有明确策略；禁止自动改写报告数值。
+  5. **可选语义辅助层（非阻断）**：仅对无引用或纯定性结论使用 NLI/事实一致性模型做辅助提示，不进入确定性阻断路径。
+- 可借鉴的库与思路（先评估、再小范围引入，不直接放进阻断路径）：
+  - 数字/单位解析归一：`quantulum3`（英文数量与单位）、`cn2an`（中文数字/单位）、`pint`（量纲换算）、`dateparser`/`dateutil`（期间）、`decimal`（精确金额比较）
+  - 审计规则设计：`numaudit`（按书写精度匹配）、`numcheck`（rounded/hedged、同类型数字匹配）、`helix-grounding`（确定性无 LLM 校验）、`proofline`/`sheetclaim`/`andon-verify`（metric/basis/period 归属、三值判定、错误诊断、honesty block）
+  - 公式重算：`simpleeval` / `sympy`
+  - 语义辅助（非阻断）：`MiniCheck`、`RefChecker`、`FActScore`、`RAGAS` / `DeepEval`
+  - 引入原则：优先吸收设计思路或小范围 vendor；评估 license、离线可运行、依赖体积、维护活跃度以及在本项目样本上的误报/漏报；0.1.x 单人维护包不直接作为核心依赖。
+- 验证方式：用 R01–R03 真实 run + 注入反例（10x 中英文、错季度、派生算错、缺 `data_refs`、全 partial、百分比 100 倍、跨指标同值掩护）建立标注集，度量 precision/recall；新规则先 warning，连续多轮真实样本无误报后再考虑阻断。
+- 非目标：不替换 `data_refs` 契约；不用 LLM 判 LLM 作为阻断门禁；v1.0 发版前不实施。
+- 关联：§6.6、`.planning/plan.md` 中的 metric-aware 金额匹配设计草案（本地工作稿）。
+
 ## 7. 非目标
 
 本阶段暂不做：
@@ -389,6 +410,7 @@ team:
 4. **AKShare 数据补充**：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环
 5. **分析精雕**：提示词、辩论质量、报告结构与数据缺口披露
 6. **估值/行业/政策分析师**：先角色和提示词，再补 provider
+7. **v1.x 报告数值审核专项**（发版后）：先建反例回归集，再评估报告数字抽取、两级对账、派生值重算与解析库引入（见 §6.7）
 
 Risk Manager 三方辩论已作为 `debate.py` 的第二个使用方完成验证；Research Manager 多轮辩论已实现默认 2 轮。后续新增辩论式角色继续复用该模块。
 

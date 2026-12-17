@@ -15,7 +15,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 2. AKShare 核心对齐：已完成快照估值/公司身份补充；限流、缓存、备用源后续专项
 3. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入 flow/skill 专项和 v1.0 稳定化，暂不继续扩大 validation 范围或新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。发版核验除中英文真实 run 外，需补至少一个 `--lang en-US` 报告 run；README、user-guide、FAQ 和 configuration 已加入模型选择建议与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入 flow/skill 专项和 v1.0 稳定化，暂不继续扩大 validation 范围或新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。发版核验除中英文真实 run 外，需补至少一个 `--lang en-US` 报告 run；README、user-guide、FAQ 和 configuration 已加入模型选择建议与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（报告数字抽取、两级对账、派生值重算与反例回归，见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.7），v1.0 发版前不实施。
 
 ## 推荐阅读顺序
 
@@ -339,7 +339,7 @@ plugins/validation_rules/
 1. `priority` 升序
 2. 同一 priority 按 `rule_id` 字母序
 
-规则冲突暂不自动消解，需要按 scope、enabled 或 severity 逐案处理。当前内置的 `data_refs` 规则是规则框架的第一个基础规则；`config/validation_rules/` 预置了 `news_fund_flow_scale`、`profit_attribution`、`period_label`、`narrative_amount_scale` 和 `report_numeric_scale`，其中 `narrative_amount_scale` 检查下游分析文本中的 10x 金额错误，`report_numeric_scale` 在 finalize 阶段检查报告中的 10x 数值错误。
+规则冲突暂不自动消解，需要按 scope、enabled 或 severity 逐案处理。当前内置的 `data_refs` 规则是规则框架的第一个基础规则；`config/validation_rules/` 预置了 `news_fund_flow_scale`、`profit_attribution`、`period_label`、`narrative_amount_scale` 和 `report_numeric_scale`，其中 `narrative_amount_scale` 检查下游分析文本中的 10x 金额错误，`report_numeric_scale` 在 finalize 阶段检查报告中的 10x 数值错误（已支持单位归一与同指标多日聚合 10x 检查）。
 
 本地调试新分析能力时，可以设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`（环境变量或 `.env`）进入"仅校验不拦截"模式：规则照常执行并记录 issues，但不阻断下游。该开关同时影响 PM 审核的 `unresolved high-severity`、`impact=analysis` 门禁，以及 `finalize_report()` 的最终校验错误（引用、章节、禁用词、披露项、字面替换未生效）；被抑制项记录在 `report_review.json` 的 `validation.suppressed` / `validation.suppressed_errors`，详见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) §10.1。
 

@@ -192,16 +192,16 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 - 引用 ID 无效或不存在
 - 缺少必需章节
 - 报告数字与证据不一致
-- PM 审核提出了 `impact=analysis` 的问题
+- PM 审核提出了尚未被已应用修复覆盖的 `impact=analysis` 问题
 
 > 报告“撰写说明”中的 `ev-XXXX`、`ev-NNNN` 等模板占位符不会触发硬失败，但会写入 `validation.manual_review`，并在 `validation` 的报告段显示为“报告人工复核”。确认它只是说明引用格式、不是漏写的证据 ID 即可继续定稿。
 
-文本型 finalize 错误（引用范围、标签、ID/名称、literal replacement scope）可以用 `@report-finalize-triage` 生成候选 `draft_report` 修正文件，先 `adjust --dry-run` 再人工确认；`impact=analysis` 或结构性问题仍需人工决定是否重跑。
+文本型 finalize 错误（引用范围、标签、ID/名称、literal replacement scope）可以用 `@report-finalize-triage` 生成候选 `draft_report` 修正文件，先 `adjust --dry-run` 再人工确认；未被修复覆盖的 `impact=analysis` 或结构性问题仍需人工决定是否重跑。
 
 处理原则：
 
 - `text_only` 问题：优先用 `adjust` 修正上游文本或 Reporter 草稿
-- `analysis` 问题：说明错误已经影响分析结论，通常需要你决定是否重新分析
+- `analysis` 问题：说明错误已经影响分析结论，通常需要你决定是否重新分析；若用户接受 PM 的 `literal_replacements` / `section_patches` 修复，重跑 finalize 时已覆盖的问题不再阻断
 - 当前没有自动重写全文的 revision loop；不要直接手改最终报告来绕过校验
 
 如果问题来自上游数据引用，按第 3 节修正后 resume；如果问题在报告结构或分析结论本身，建议重新运行或明确接受限制后再定稿。
