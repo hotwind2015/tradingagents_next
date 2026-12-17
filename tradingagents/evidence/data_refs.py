@@ -1327,14 +1327,24 @@ def amount_in_number_index(
     the base-unit value is also compared against the plain index at a tight
     tolerance. Accepting such a value only suppresses a false warning; it never
     turns a matching amount into a reported error.
+
+    For large statement-sized indexes the plain-index tolerances are tightened
+    further: with tens of thousands of numbers, a 1% (or even 0.1%) window
+    around a 1e10-magnitude value matches unrelated financial figures by chance
+    and can silence a genuine 10x warning.
     """
     plain, scaled = index
     multiplier = amount_unit_multiplier(unit)
     raw_magnitude = abs(value)
     base_value = abs(value * multiplier)
+    large_index = len(plain) >= 200
+    plain_raw_tolerance = 1e-5 if large_index else 1e-2
+    plain_base_tolerance = 1e-5 if large_index else 1e-3
     return (
         any(
-            _numbers_match(abs(number), [raw_magnitude], relative_tolerance=1e-2)
+            _numbers_match(
+                abs(number), [raw_magnitude], relative_tolerance=plain_raw_tolerance
+            )
             for number in plain
         )
         or any(
@@ -1342,7 +1352,9 @@ def amount_in_number_index(
             for number in scaled
         )
         or any(
-            _numbers_match(abs(number), [base_value], relative_tolerance=1e-3)
+            _numbers_match(
+                abs(number), [base_value], relative_tolerance=plain_base_tolerance
+            )
             for number in plain
         )
     )
