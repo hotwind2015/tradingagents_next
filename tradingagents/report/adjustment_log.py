@@ -144,12 +144,10 @@ def _value_with_unit(
     return value
 
 
-def _cell(value: Any, limit: int = 120) -> str:
+def _cell(value: Any) -> str:
     text = re.sub(r"\s+", " ", _display_value(value)).strip()
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     text = text.replace("`", "'").replace("|", "\\|")
-    if len(text) > limit:
-        text = text[: limit - 1].rstrip() + "…"
     return text or "—"
 
 
