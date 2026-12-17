@@ -4,7 +4,13 @@
 > 可选覆盖（`unsupported`）。CN-02 以 `--set models.deep.request_timeout=600` 完成
 > retest。Round 02 已完成（2026-12-16）：JPM、JNJ、600519、300750 通过
 > （600519/300750 为修复后新 run 复测通过），HK-01 `unsupported`，3 个 bug 全部 fixed。
-> Round 03 已规划。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
+> Round 03 已完成（2026-12-17）：发版候选回归，NVDA、JPM；600036、600519
+> 四个标的全部通过，0 open bug（2 个 bug 均 fixed 并 retest 通过）；数据核查
+> 结论见 [`round-03/data-audit.md`](round-03/data-audit.md)（2 份报告存在未修正
+> 数据问题，已记录为 v1.x 校验盲区）。v1.0 发版前测试门禁通过。Round 04 交叉语言
+> 专项已完成（2026-12-17）：R04-XL-01（NVDA / zh-CN）与 R04-XL-02
+> （600036 / en-US）均通过，3 个 bug 全部 fixed，0 open。正式开测时以各轮
+> `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
@@ -12,7 +18,8 @@
 |---|---|---|---|
 | [round-01](round-01/README.md) | 核心流程 + 英文报告 | NVDA、AAPL、TSLA；600036、002011；0700.HK（可选） | 已完成（5 passed / HK unsupported） |
 | [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 已完成（4 passed / HK unsupported；600519/300750 retest passed） |
-| [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 计划中 |
+| [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 已完成（4 passed / 0 open bug；2 fixed；数据核查见 [data-audit](round-03/data-audit.md)） |
+| [round-04](round-04/README.md) | 交叉语言专项 | NVDA（zh-CN）；600036（en-US） | 已完成（2 passed / 0 open bug；3 fixed） |
 
 ## 执行规则
 
@@ -25,10 +32,13 @@
 
 - [x] 至少 2 个美股 + 2 个 A 股在默认阻断模式下完成，或有明确、可执行的失败/修正路径（Round 01：US 3/3、A 股 2/2）
 - [x] 至少 1 个 `--lang en-US` 报告完成，数值、单位、引用和披露项通过校验（Round 01：3 个）
-- [ ] Round 03 回归通过，前两轮修复的问题没有重现
+- [x] Round 03 回归通过，前两轮修复的问题没有重现（4/4 标的通过，R01/R02 修复点无回归）
+- [x] Round 04 交叉语言专项通过：`--lang zh-CN` 美股报告（NVDA）与 `--lang en-US`
+  A 股报告（600036）均完成，正文/披露/引用/单位按目标语言输出，默认阻断下 finalize
+  通过（2/2 passed，3 bug fixed / 0 open）
 - [x] 每轮环境记录完整（session、模型、OpenCode、Python/OS、commit、配置、数据源）
-- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02 均 0 open）
-- [ ] 已知限制与 release notes 一致
+- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04 均 0 open）
+- [x] 已知限制与 release notes 一致
 
 ## Bug 汇总
 
@@ -48,16 +58,21 @@
 | R02-BUG-001 | 02 | AKShare eastmoney throttling aborts evidence collection (market_verified_snapshot) | fixed (retest passed) |
 | R02-BUG-002 | 02 | narrative_amount_scale flat-index false positives; blind /10 correction corrupted 600519 report | fixed (retest passed) |
 | R02-BUG-003 | 02 | fundamentals_analyst failed on non-numeric data_refs value (company name, range 376-410) | fixed (retest passed) |
+| R03-BUG-001 | 03 | NVDA evidence aborted because Yahoo/yfinance proxy was not enabled | fixed (environment proxy, retest passed) |
+| R03-BUG-002 | 03 | holder_concentration_method false-positived on 永续债前5大票面利率, blocking research_manager | fixed (retest passed) |
+| R04-BUG-001 | 04 | en-US missing i18n keys providers.akshare.news.* -> raw-key evidence summaries | fixed |
+| R04-BUG-002 | 04 | en-US finalize blocked: PM literal_replacements ASCII space vs draft U+202F -> stale_target; 10 impact=analysis 10x errors | fixed |
+| R04-BUG-003 | 04 | en-US finalize still blocked: analysis_issues gate ignores _issue_addressed, 10 fully-fixed analysis issues still fail finalize | fixed |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 
 ## 已知限制
 
-- `report_numeric_scale` / `narrative_amount_scale` 仍只识别中文 `亿元/亿`；英文 `billion/million` 需要人工抽查。
+- `report_numeric_scale` 已支持单位归一（`元/万元/亿元/亿`、`billion/million CNY`）与同指标多日聚合 10x 检查；`narrative_amount_scale` 仍只识别中文 `亿元/亿`，英文 narrative 需人工抽查。
 - 港股 Yahoo 数据缺口可能以 validation rejected 形式出现，而不是运行时提前停止；resume 闸门避免循环续跑。v1.0 将 HK 标记为 unsupported / 已知限制，运行时提前中止留到 v1.x。
 - 连续 3 次连接超时暂停本轮，等待用户指令后再继续。
 - 慢速 provider 下 `models.deep.request_timeout` 默认 300s 可能不足（Round 01 CN-02 需要 600s）；目前通过 CLI `--set` 覆盖，未修改默认配置。
-- `narrative_amount_scale` 为启发式 warning（非阻断、`requires_confirmation=true`）：证据数字池规模大时会偶发误报（±1e-3 下随机金额碰撞率约 40%–55%，已收紧到 1e-6 探测），不能据此自动改写数值；metric-aware 金额匹配因跨数据源字段/口径不统一暂不排期（候选方案见 `docs/analysis-roadmap.zh-CN.md` §6.6）。
+- `narrative_amount_scale` 为启发式 warning（非阻断、`requires_confirmation=true`）：大型财报数字池的扁平匹配已收紧 plain 容差，但随机金额仍可能巧合命中；不得据此自动改写数值。metric-aware 金额匹配因跨数据源字段/口径不统一暂不排期（候选方案见 `docs/analysis-roadmap.zh-CN.md` §6.6）。
 - `data_refs.value` 合同要求单个数字；模型输出区间字符串（如 `376-410`）或文本（如公司全称）时角色会校验失败并中止，提示词与 output_repair 已显式约束，但原生区间 schema（`value_max`）未实现，留作候选。
 
 ## 发版引用
