@@ -43,6 +43,7 @@ from tradingagents.report.validation import (
     apply_section_patches_detailed,
     citation_review_notes,
     extract_citation_ids,
+    literal_text_contains,
     normalize_literal_replacements,
     report_fixes_from_rule_issues,
     sections_overlap,
@@ -708,8 +709,11 @@ class ProjectManager(RoleBase):
             if issue.get("severity") == "high"
             and not self._issue_addressed(issue, patches, replacement_results)
         ]
-        analysis_issues = [
-            issue for issue in issues if issue.get("impact") == "analysis"
+        unresolved_analysis = [
+            issue
+            for issue in issues
+            if issue.get("impact") == "analysis"
+            and not self._issue_addressed(issue, patches, replacement_results)
         ]
         enforce_blocking = blocking_enforced()
         suppressed_review_issues: list[str] = []
@@ -722,7 +726,7 @@ class ProjectManager(RoleBase):
                 errors.append(message)
             else:
                 suppressed_review_issues.append(message)
-        if analysis_issues:
+        if unresolved_analysis:
             details = "; ".join(
                 f"[{issue.get('location') or 'report'}] {issue['problem']}"
                 + (
@@ -730,7 +734,7 @@ class ProjectManager(RoleBase):
                     if issue.get("required_fix")
                     else ""
                 )
-                for issue in analysis_issues
+                for issue in unresolved_analysis
             )
             message = (
                 "analysis-impacting review issues require user-initiated "
@@ -1859,13 +1863,15 @@ class ProjectManager(RoleBase):
         for result in replacement_results:
             if result.get("status") != "applied":
                 old = str(result.get("old") or "")
-                if old and old in draft_report and old not in final_report:
+                in_draft = bool(old) and literal_text_contains(draft_report, old)
+                in_final = bool(old) and literal_text_contains(final_report, old)
+                if in_draft and not in_final:
                     result["status"] = "already_satisfied"
                     result["error"] = (
                         "old text was already removed by a section patch"
                     )
                     continue
-                if old and old not in draft_report:
+                if old and not in_draft:
                     result["status"] = "stale_target"
                     errors.append(
                         f"literal replacement {result.get('id')} targets text "

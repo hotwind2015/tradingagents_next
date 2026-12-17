@@ -37,6 +37,29 @@ _LITERAL_SCOPES = {"section", "context", "report"}
 _LITERAL_OCCURRENCES = {"all", "first"}
 _SECTION_PATCH_MIN_BODY_CHARS = 400
 _SECTION_PATCH_MIN_RETENTION = 0.5
+# Models often emit ASCII spaces or omit Markdown emphasis when quoting the
+# draft. Normalize these presentation-only differences while locating `old`,
+# then map matches back to the original text so replacements preserve the
+# report's actual characters.
+_LITERAL_SPACE_TRANSLATION = str.maketrans(
+    {
+        "\u00a0": " ",  # no-break space
+        "\u2000": " ",
+        "\u2001": " ",
+        "\u2002": " ",
+        "\u2003": " ",
+        "\u2004": " ",
+        "\u2005": " ",
+        "\u2006": " ",
+        "\u2007": " ",
+        "\u2008": " ",
+        "\u2009": " ",
+        "\u200a": " ",
+        "\u202f": " ",  # narrow no-break space
+        "\u205f": " ",
+        "\u3000": " ",
+    }
+)
 
 _NEGATION_MARKERS = (
     "不",
@@ -702,23 +725,121 @@ def _replacement_scope(replacement: Mapping[str, object]) -> dict[str, object]:
     return {"mode": "report", "occurrence": "all"}
 
 
+class _LiteralMatch:
+    """Match span mapped back to the original report text."""
+
+    __slots__ = ("_start", "_end", "norm_start", "norm_end")
+
+    def __init__(
+        self,
+        start: int,
+        end: int,
+        norm_start: int,
+        norm_end: int,
+    ) -> None:
+        self._start = start
+        self._end = end
+        self.norm_start = norm_start
+        self.norm_end = norm_end
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+
+def _is_literal_emphasis_marker(text: str, index: int) -> bool:
+    char = text[index]
+    if char == "*":
+        return True
+    if char != "_":
+        return False
+    previous = text[index - 1] if index > 0 else ""
+    following = text[index + 1] if index + 1 < len(text) else ""
+    if previous == "_" or following == "_":
+        return True
+    # Preserve underscores inside identifiers such as ``foo_bar``.
+    return not (previous.isalnum() and following.isalnum())
+
+
+def _normalize_literal_match_text(
+    text: str,
+) -> tuple[str, list[int], set[int]]:
+    """Normalize presentation-only differences for literal matching.
+
+    Returns the normalized text, a mapping from normalized character index to
+    original character index, and the original indices dropped as Markdown
+    emphasis markers. Spaces are translated one-to-one, so their indices stay
+    aligned.
+    """
+    translated = text.translate(_LITERAL_SPACE_TRANSLATION)
+    chars: list[str] = []
+    positions: list[int] = []
+    dropped: set[int] = set()
+    for index, char in enumerate(translated):
+        if char in {"*", "_"} and _is_literal_emphasis_marker(text, index):
+            dropped.add(index)
+            continue
+        chars.append(char)
+        positions.append(index)
+    return "".join(chars), positions, dropped
+
+
+def _find_literal_matches(text: str, old: str) -> list[_LiteralMatch]:
+    """Find ``old`` in ``text`` ignoring Unicode spaces and Markdown emphasis."""
+    if not text or not old:
+        return []
+    normalized_text, positions, dropped = _normalize_literal_match_text(text)
+    normalized_old, _, _ = _normalize_literal_match_text(old)
+    if not normalized_old:
+        return []
+    matches: list[_LiteralMatch] = []
+    for match in re.finditer(re.escape(normalized_old), normalized_text):
+        norm_start, norm_end = match.start(), match.end()
+        if norm_end <= norm_start:
+            continue
+        start = positions[norm_start]
+        end = positions[norm_end - 1] + 1
+        # Include emphasis markers immediately wrapping the matched span so a
+        # replacement does not leave unbalanced ``**`` markers behind.
+        while start > 0 and (start - 1) in dropped:
+            start -= 1
+        while end < len(text) and end in dropped:
+            end += 1
+        matches.append(_LiteralMatch(start, end, norm_start, norm_end))
+    return matches
+
+
+def literal_text_contains(text: str, old: str) -> bool:
+    """Return whether ``old`` occurs in ``text`` under literal-match rules."""
+    return bool(_find_literal_matches(text or "", old or ""))
+
+
 def _find_scope_matches(
     text: str,
     old: str,
     scope: Mapping[str, object],
-) -> list[re.Match[str]]:
-    matches = list(re.finditer(re.escape(old), text))
+) -> list[_LiteralMatch]:
+    matches = _find_literal_matches(text, old)
     if str(scope.get("mode") or "report") != "context":
         return matches
-    before = str(scope.get("context_before") or "")
-    after = str(scope.get("context_after") or "")
-    filtered: list[re.Match[str]] = []
+    normalized_text, _, _ = _normalize_literal_match_text(text)
+    before = _normalize_literal_match_text(
+        str(scope.get("context_before") or "")
+    )[0]
+    after = _normalize_literal_match_text(
+        str(scope.get("context_after") or "")
+    )[0]
+    filtered: list[_LiteralMatch] = []
     for match in matches:
-        if before and not text[max(0, match.start() - len(before)) : match.start()].endswith(
-            before
-        ):
+        if before and not normalized_text[
+            max(0, match.norm_start - len(before)) : match.norm_start
+        ].endswith(before):
             continue
-        if after and not text[match.end() : match.end() + len(after)].startswith(after):
+        if after and not normalized_text[
+            match.norm_end : match.norm_end + len(after)
+        ].startswith(after):
             continue
         filtered.append(match)
     return filtered
@@ -823,6 +944,7 @@ def _apply_literal_replacement(
     result["status"] = "applied"
     if occurrence == "all":
         result["remaining_outside_scope"] = max(
-            0, updated.count(old) - remaining
+            0,
+            len(_find_literal_matches(updated, old)) - remaining,
         )
     return updated, result
