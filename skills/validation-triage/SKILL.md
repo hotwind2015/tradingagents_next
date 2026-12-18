@@ -24,7 +24,7 @@ what to fix before resuming.
 
 3. Read `suggestions.json` and separate:
    - `adjustments`: safe, verifiable corrections
-   - `manual_review`: items that need a human decision (unit, basis, period, formula, ambiguous 10x)
+   - `manual_review`: items that need a human decision (unit, basis, period, formula, ambiguous 10x); each item defaults to `allow_unverified: false`
 
 4. Preview, do not apply immediately:
 
@@ -67,7 +67,19 @@ what to fix before resuming.
   `--allow-unverified`, stop and hand that ref to the user (value, unit,
   evidence quote, attempted corrections, remaining validation error).
 - Never use `--allow-unverified` to save a value that contradicts the evidence;
-  that flag is only for unreadable/missing evidence confirmed by the user.
+  it is a per-item human exemption only for evidence that is unreadable/missing
+  or parser-limited but confirmed by the user.
+- When the user explicitly confirms such a ref, set `confirmed: true` and
+  `allow_unverified: true` on that one `manual_review` item only, keep the
+  original value/evidence_ids, fill `reason`, preview with `--dry-run`, then
+  apply. Never set `allow_unverified` without `confirmed: true`. CLI
+  `--allow-unverified` is treated as explicit confirmation for that one ref.
+- `unknown_evidence` cannot be exempted; fix `evidence_ids` instead. Exemption
+  only applies to `data_refs`; it does not bypass other validation rules, PM
+  review, or finalize checks.
+- After applying an exemption, confirm `data_ref_validation.status=partial`,
+  the item appears in `exempted`, and no other rejected refs remain before
+  resuming.
 - When the correct unit or scale is unclear, keep the evidence value and unit
   (for example `-48888.61 万元`) instead of converting to 亿元.
 - Do not treat `unread_existing` feedback as missing data.

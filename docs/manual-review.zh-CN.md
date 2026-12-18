@@ -97,6 +97,44 @@ tradingagents validation --run-id <run_id> \
 
 派生字段的 `formula` / `inputs` 正确、但 `value` 是旧值，或下游派生字段引用了错误结果时，需要先修基础派生字段，再修依赖字段和 narrative；完整示例见 [`user-faq.zh-CN.md`](user-faq.zh-CN.md) Q13.1。
 
+### 3.2.2 人工确认豁免（机器无法验证、但人工确认正确）
+
+如果证据原文确实支持分析师的数值，只是解析器识别不了（例如 `$24. 4 billion` 中间有空格、英文数词 `five`），或人工复核后确认该条 `data_refs` 有效、但机器无法验证，可以在修正文件中逐项开启豁免，不要手改 `raw/` 证据，也不要用全局 `TRADINGAGENTS_VALIDATION_BLOCKING=0`。
+
+在 `manual_review` 条目中填写：
+
+- `confirmed: true`
+- `allow_unverified: true`
+- `field` / `new_value`：按原值填写即可（`old == new` 允许）
+- `reason`：人工确认依据（必填）
+- 保留原始 `evidence_ids`
+
+示例：
+
+```json
+{
+  "role": "sentiment_analyst",
+  "ref_id": "r10",
+  "confirmed": true,
+  "allow_unverified": true,
+  "field": "value",
+  "new_value": 24.4,
+  "reason": "证据原文为 $24. 4 billion，空格是排版格式；人工确认原值正确",
+  "evidence_ids": ["ev-0027"]
+}
+```
+
+注意：
+
+- 文件模式下 `confirmed: true` 和 `allow_unverified: true` 必须同时提供，只写 `allow_unverified` 会报错；`adjustments` 条目同理。
+- 单项 CLI `--allow-unverified` 视为对该条 ref 的显式确认，同样必须填写 `--reason`。
+- 豁免只针对这一条 ref；同角色其他错误仍照常 `rejected` 并阻断。
+- 之后如果再次修改该 ref 的任意字段（值、单位、quote、evidence_ids 等），旧豁免自动失效，需要重新确认。
+- `unknown_evidence`（引用不存在的证据 ID）不可豁免，必须修正 `evidence_ids`。
+- 豁免项不会标成 `verified`：角色校验状态为 `partial`，并列入 `data_ref_validation.exempted`；`tradingagents validation` 会显示 `exempted` 明细。
+- 豁免只解除 `data_refs` 阻断，不绕过其他规则、PM 审核或 finalize 校验。
+- 最终报告修订附录会把该条列为“人工确认豁免”（即使值没有变化），并显示原拒绝类型和人工理由。
+
 ### 3.3 预览，不写文件
 
 ```bash
@@ -211,7 +249,8 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 最终报告末尾默认追加“附：报告修订记录”表格，由代码生成，不调用 LLM。内容包括：
 
 - **系统**：PM 审核的章节补丁、字面替换，以及 `source=file` 且未确认的自动建议；
-- **人工**：`confirmed: true`、`source=cli` 或 `status=manual_override` 的修正。
+- **人工**：`confirmed: true`、`source=cli` 或 `status=manual_override` 的修正；
+- **人工确认豁免**：`status=manual_override` 的记录即使 `old == new` 也会列出，显示原拒绝类型（如 `value_not_found`）和人工理由，便于读者区分“机器验证通过”和“人工确认放行”。
 
 表格列为：修订方式、角色、对象、原内容、修订后内容、修订原因。文本修正会截断显示，完整内容仍在 `outputs/<role>.json` 的 `manual_adjustments` 和 `report/attempts/<NNN>/review.json` 中。
 
@@ -246,7 +285,7 @@ tradingagents adjust --run-id <run_id> --role fundamentals_analyst \
 
 - 不要编造修正值；以证据和 `source_path`/`quote` 为准
 - 保留原始 `evidence_ids`，不要用 `df-*` 反馈 ID 代替证据 ID
-- `--allow-unverified` 只在你明确接受未验证值时使用
+- `--allow-unverified` 是逐项人工确认豁免：只在你核对证据原文、明确接受该条未验证值并填写原因时使用；文件模式需同时设置 `confirmed: true` + `allow_unverified: true`；不要用它保存与证据冲突的值，`unknown_evidence` 也不可豁免
 - 修正后会清理下游缓存，`--resume` 会重新运行受影响角色
 - 修改模型、提示词或数据源后，不建议直接 resume；建议新开 run
 - 原始角色输出和审核 attempt 都会保留，便于复盘

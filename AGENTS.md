@@ -125,6 +125,7 @@ i18n/
 |------|----------|---------|
 | 命令注册时 | `help=i18n.t("cli.subcommands.evidence.help")` | 硬编码中文/英文 |
 | 运行时打印 | `print(i18n.t("cli.subcommands.evidence.verify_ok", task_id=...))` | 直接 `print("OK...")` |
+| 异常/日志中的用户可见文案 | 使用 `i18n.t(...)` 并同步 zh-CN/en-US key；CLI 命令显式传入 `i18n`，库层按现有模块模式使用 `get_i18n().t()` | 硬编码中文/英文或只在单语言文件新增 key |
 | 表格表头 | `i18n.t("cli.subcommands.evidence.col_id")` | 硬编码 "ID" |
 
 ### 语言切换
@@ -277,6 +278,7 @@ Closes #123
 - [ ] 运行与改动直接相关的定向测试；确无可运行测试时说明原因
 - [ ] CLI 或用户可见消息变更时，验证 `--lang en-US` 和 `--lang zh-CN`
 - [ ] CLI 帮助、错误和状态消息通过 `i18n.t()`；角色提示词及报告内容放在相应 prompt/config 中，不要求逐句做 CLI i18n
+- [ ] CLI 捕获展示的异常文案和运行日志中的用户可见文案通过 `i18n.t()`（CLI 命令显式传入 `i18n`，库层按现有模式使用 `get_i18n().t()`）；不改变异常类型、错误语义、退出码和校验逻辑
 - [ ] 新增 i18n key 已同步添加到 `zh-CN.yaml` 和 `en-US.yaml`
 - [ ] 新文件有模块级 docstring（中文）
 - [ ] 新命令遵循 `commands/` 目录结构和注册模式
@@ -480,8 +482,9 @@ evidence_types:
 - Analyst 的 YAML/Jinja 模板应同时作为 RoleRunner 校验和持久化的 `role.template`，`analyze()` 使用同一份渲染配置生成实际消息；不得在 Python 中维护另一套提示正文。配置至少拆分 system/user，并对工具轮次等运行边界进行校验。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
 - 分析师输出在 narrative 之外应提供 `data_refs`：每条包含 `ref_id`、`metric`、`value`、`unit`、`period`、`basis`、`evidence_ids`，并尽量提供 `quote` 或 `source_path`；派生指标提供 `formula` 和 `inputs`。`quote` 支持映射条目写法（如 `values["2026-12-08"]: 51.19`），校验器会解析路径并核对键和值，不能只靠文本包含匹配。
-- 数值校验按基础单位比较：`17.3 亿元` 与 `1,730,000,000 RMB` 等价，但 `17.3 RMB` 不等价；合法的单位表达形式应被接受，不能把单位差异误判为篡改。`3007372026年`、`30073711月` 等 ticker+日期拼接串不参与数值扫描和 closest_matches。阈值/近似表述（“超千万元”“近千万”“至少 N 家”）从 quote 解析出边界值；当 `data_ref.value` 等于该边界时标记 `partial` 并写入 `threshold_claims` warning，不阻断；数值与边界不一致才 `rejected`。`RoleRunner` 通过 `tradingagents/evidence/data_refs.py` 做确定性校验，结果写入 `fields["data_ref_validation"]`（`verified` / `partial` / `rejected` / `missing`）。`quote` 不是逐字匹配时降级为 warning/partial，只有数值找不到或 `source_path` 的数值/字段口径不匹配才 `rejected`；负号可以由 `下跌/减少` 等上下文推断，但必须记录 warning。缓存角色输出在 resume 时会重新执行 data_refs 校验。
+- 数值校验按基础单位比较：`17.3 亿元` 与 `1,730,000,000 RMB` 等价，但 `17.3 RMB` 不等价；合法的单位表达形式应被接受，不能把单位差异误判为篡改。`3007372026年`、`30073711月` 等 ticker+日期拼接串不参与数值扫描和 closest_matches。阈值/近似表述（“超千万元”“近千万”“至少 N 家”）从 quote 解析出边界值；当 `data_ref.value` 等于该边界时标记 `partial` 并写入 `threshold_claims` warning，不阻断；数值与边界不一致才 `rejected`。`RoleRunner` 通过 `tradingagents/evidence/data_refs.py` 做确定性校验，结果写入 `fields["data_ref_validation"]`（`verified` / `partial` / `rejected` / `missing`，以及人工确认豁免列表 `exempted`）。`quote` 不是逐字匹配时降级为 warning/partial，只有数值找不到或 `source_path` 的数值/字段口径不匹配才 `rejected`；负号可以由 `下跌/减少` 等上下文推断，但必须记录 warning。缓存角色输出在 resume 时会重新执行 data_refs 校验。
 - 人工修正通过 `tradingagents adjust` 追加 `manual_adjustments`，不覆盖原始输出；修正必须重新通过证据校验，默认拒绝未验证值，只有 `--allow-unverified` 才保存为 `manual_override`。修正后删除下游 `outputs/<role>.json` 缓存，强制后续角色重跑，避免继续使用旧结论。`adjust` 同时支持 `narrative` / `research_conclusion` / `bull_case` / `bear_case` / `risk_assessment` 等文本字段的修正，并重新执行 data_refs 校验；支持 `--file` 批量 JSON 修正，每条记录写入 `source`（`cli` / `file`）、`source_file` 和 `confirmed`。`manual_review` 项只有 `confirmed: true` 且补充具体 `field`/`new_value`/`reason` 后才会被 `adjust --file` 执行；需要同时改数值和单位时可在同一条修正里提供 `new_unit`（例如 `value: 17.3` + `new_unit: 亿元`）。
+- 逐项人工确认豁免（V-005）：`adjust --file` 的 `manual_review` / `adjustments` 条目若要对单条 `data_refs` 拒绝项做人工豁免，必须同时设置 `confirmed: true` 与 `allow_unverified: true`（只写 `allow_unverified` 显式报错）；CLI 单项 `--allow-unverified` 视为对该条 ref 的显式确认。豁免记录保存 `allow_unverified`、规范化完整快照 `ref_after` 和原始拒绝 `original_rejection`；`validate_output_data_refs` 仅对 `status=manual_override`、`allow_unverified` 与 `confirmed` 均为真、且当前 ref 与 `ref_after` 完全一致的记录生效，任何后续字段修改都会使豁免失效、需重新确认；旧的无快照 `manual_override` 记录不自动豁免。`unknown_evidence` 不可豁免（必须修正 `evidence_ids`），其余 `data_refs` 失败类型可人工确认豁免；豁免项从 `rejected` 移入 `exempted`，角色状态为 `partial`（不冒充 `verified`）、`downstream_allowed=true`，仅作用于 `data_refs`，不影响其他 `rule_validation` 规则、PM 审核或 finalize 校验。`--suggest-corrections` 生成的 `manual_review` 默认 `allow_unverified: false`；`validation` 文本/JSON 展示 `exempted` 明细；报告修订附录对 `manual_override` 即使 `old == new` 也列为“人工确认豁免”并带原拒绝类型与人工理由。
 - `data_ref_validation.downstream_allowed=false` 时，`RoleRunner` 在运行非基础分析师角色前必须阻断并明确提示；修复上游事实或叙述后重新校验，才能继续下游。
 - `data_ref_validation.rejected` 必须包含 `failure_kind`、`report`、`closest_matches`、`suggestion`，必要时包含 `suggestion_adjustment`；日志按角色分组，直接显示报告值、证据值、quote 和修正建议。`tradingagents validation --run-id <run_id>` 汇总本次 run 的 data_refs/规则校验，并读取最新（或 `--attempt` 指定）报告审核 attempt，输出报告阶段校验结果与 `report_fixes`；`--suggest-corrections <path>` 生成 `adjustments` + `manual_review` + `report_fixes` 建议文件，供用户判断后交给 `tradingagents adjust --file`。规则级文本错误（如 `narrative_amount_scale`）在 `adjustments` 中以 `field` + `old_text` + `new_value` 出现；启发式规则候选（`details.requires_confirmation=true`，例如 `narrative_amount_scale`）只写入 `manual_review`，必须由用户确认后才可应用；阈值引用若数值等于解析出的边界会被标记 `partial`，不生成删除建议。`report_fixes` 复用 PM `literal_replacements` schema（`scope` / `old` / `new` / `expected_occurrences` / `evidence_ids`），`report_numeric_scale` 等报告规则通过 `details` 提供上述字段。`manual_review` 项必须包含 `required_fields`、`recommended_field`、`alternative_fields` 和空白的 `field`/`new_value`/`reason`；`recommended_field` 只是修正方向提示，不能替代用户填写具体值。排查 raw 证据、failure_kind 和 adjust/resume 的完整流程见 `docs/validation-guide.zh-CN.md`。
 - 校验不通过时当前 run 必须停止，不能带 rejected 数据继续下游；推荐流程是 `validation` 查看原因 -> 用户检查/修改建议 -> `adjust` 修正 -> `--resume` 从受影响角色之后继续。`adjust` 后下游缓存失效，原始角色输出只追加 `manual_adjustments`，不覆盖。
@@ -524,6 +527,7 @@ evidence_types:
 
 ### 实施与交接
 
+- 开发与测试使用独立对话/session（可由主 session 创建子 session 承担其中一侧）；实现 session 负责代码、配置、模板、定向测试和 `[PROGRAM_FIXED]`，测试 session 负责真实 run、验证报告与 bug YAML，并通过 `session-bridge` 交接（协议见 `docs/test-reports/README.md` 与 `skills/session-bridge/SKILL.md`）；主对话保留决策、协调和用户沟通。
 - 修改前阅读本规范及相关代码，检查 `git status`；保留用户已有的工作区改动，不回滚或覆盖无关内容。
 - 采用与请求匹配的最小改动，复用现有架构；运行覆盖改动的定向测试或检查。无法验证时明确说明限制，不得把未验证的工作表述为已通过。
 - **Commit 规范**：提交信息**必须用英文**，遵循 Conventional Commits（`type(scope): subject`），`type` 取值见「Git 提交规范」；不在 build/自动化模式下自动提交，所有提交需经用户确认。

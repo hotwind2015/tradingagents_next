@@ -9,8 +9,10 @@
 > 结论见 [`round-03/data-audit.md`](round-03/data-audit.md)（2 份报告存在未修正
 > 数据问题，已记录为 v1.x 校验盲区）。v1.0 发版前测试门禁通过。Round 04 交叉语言
 > 专项已完成（2026-12-17）：R04-XL-01（NVDA / zh-CN）与 R04-XL-02
-> （600036 / en-US）均通过，3 个 bug 全部 fixed，0 open。正式开测时以各轮
-> `TEST_PLAN.md` 和环境记录为准。
+> （600036 / en-US）均通过，3 个 bug 全部 fixed，0 open。Round 05 V-005 逐项
+> 人工确认豁免专项已完成（2026-12-18）：ORCL run 端到端 + 定向 pytest 均通过，
+> 3 条人工确认豁免（r10/r17/dr51）在报告附录正确披露，0 open bug，既有校验
+> 体系未被破坏。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
@@ -20,6 +22,7 @@
 | [round-02](round-02/README.md) | 扩大行业/板块覆盖 | JPM、JNJ；600519、300750；0700.HK（可选） | 已完成（4 passed / HK unsupported；600519/300750 retest passed） |
 | [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 已完成（4 passed / 0 open bug；2 fixed；数据核查见 [data-audit](round-03/data-audit.md)） |
 | [round-04](round-04/README.md) | 交叉语言专项 | NVDA（zh-CN）；600036（en-US） | 已完成（2 passed / 0 open bug；3 fixed） |
+| [round-05](round-05/README.md) | V-005 逐项人工确认豁免专项 | ORCL（zh-CN，`20261217_143746_6b34b4`） | 已完成（2 passed / 0 open bug；3 条豁免附录披露） |
 
 ## 执行规则
 
@@ -36,8 +39,11 @@
 - [x] Round 04 交叉语言专项通过：`--lang zh-CN` 美股报告（NVDA）与 `--lang en-US`
   A 股报告（600036）均完成，正文/披露/引用/单位按目标语言输出，默认阻断下 finalize
   通过（2/2 passed，3 bug fixed / 0 open）
+- [x] Round 05 V-005 逐项人工确认豁免专项通过：ORCL run 端到端 + 定向 pytest（120 passed）
+  均通过，3 条人工确认豁免（r10/r17/dr51）在报告附录正确披露，既有校验体系与默认
+  阻断未被破坏（2/2 passed / 0 open bug）
 - [x] 每轮环境记录完整（session、模型、OpenCode、Python/OS、commit、配置、数据源）
-- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04 均 0 open）
+- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05 均 0 open）
 - [x] 已知限制与 release notes 一致
 
 ## Bug 汇总

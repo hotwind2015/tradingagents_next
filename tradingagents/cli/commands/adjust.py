@@ -183,6 +183,7 @@ def run_adjust_command(args: argparse.Namespace, i18n: I18n) -> int:
                     author=args.author,
                     allow_unverified=args.allow_unverified,
                     dry_run=args.dry_run,
+                    confirmed=bool(args.allow_unverified),
                     new_unit=args.new_unit,
                 )
                 adjustment = result["adjustment"]

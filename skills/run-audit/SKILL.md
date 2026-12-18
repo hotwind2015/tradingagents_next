@@ -70,7 +70,9 @@ Hard stops:
   decision instead of a forced correction.
 - Never recommend `--allow-unverified` for a value that contradicts the
   evidence; after two failed corrections on the same ref, recommend human
-  intervention.
+  intervention. Per-item human exemptions appear as `data_ref_validation.exempted`
+  (role status `partial`, `downstream_allowed=true`); report them as
+  human-confirmed, not machine-verified, and never exempt `unknown_evidence`.
 
 ## Next-action mapping
 

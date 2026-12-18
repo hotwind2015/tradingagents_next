@@ -229,8 +229,21 @@ def _format_text(summary: dict, i18n: I18n) -> str:
                 verified=len(drift.get("verified", [])),
                 partial=len(drift.get("partial", [])),
                 rejected=len(drift.get("rejected", [])),
+                exempted=len(drift.get("exempted", [])),
             )
         )
+        for item in drift.get("exempted", []):
+            report = item.get("report") or {}
+            lines.append(
+                i18n.t(
+                    n("exempted_item"),
+                    ref_id=item.get("ref_id"),
+                    metric=report.get("metric") or "",
+                    failure_kind=item.get("failure_kind") or "",
+                    adjustment_id=item.get("adjustment_id") or "-",
+                    reason=item.get("exemption_reason") or "-",
+                )
+            )
         for item in drift.get("rejected", []):
             report = item.get("report") or {}
             closest = item.get("closest_matches") or []
@@ -324,6 +337,7 @@ def _build_suggestions(summary: dict) -> dict:
                         "role": role_id,
                         "ref_id": item.get("ref_id"),
                         "confirmed": False,
+                        "allow_unverified": False,
                         "required_fields": ["field", "new_value", "reason"],
                         "recommended_field": recommended_field,
                         "alternative_fields": alternative_fields,

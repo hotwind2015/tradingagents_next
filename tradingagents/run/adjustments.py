@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -195,6 +196,19 @@ def apply_data_ref_adjustment(
             "adjustment rejected by evidence validation: "
             + rejected[0].get("reason", "unknown")
         )
+    if rejected and allow_unverified and any(
+        item.get("failure_kind") == "unknown_evidence" for item in rejected
+    ):
+        raise ValueError(
+            "unknown_evidence cannot be exempted; correct evidence_ids instead"
+        )
+    if rejected and allow_unverified and source != "cli" and not confirmed:
+        raise ValueError(
+            "allow_unverified requires confirmed=true in adjustment files"
+        )
+    effective_confirmed = bool(
+        confirmed or (source == "cli" and allow_unverified and bool(rejected))
+    )
 
     adjustment_id = f"adj-{len(fields.get('manual_adjustments', [])) + 1:04d}"
     adjustment = {
@@ -213,8 +227,11 @@ def apply_data_ref_adjustment(
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "source": source,
         "source_file": source_file,
-        "confirmed": confirmed,
+        "confirmed": effective_confirmed,
+        "allow_unverified": bool(allow_unverified),
+        "ref_after": copy.deepcopy(normalized),
         "status": "applied" if not rejected else "manual_override",
+        "original_rejection": copy.deepcopy(rejected[0]) if rejected else None,
         "validation": {
             "status": validation.get("status"),
             "rejected": rejected,
@@ -222,15 +239,37 @@ def apply_data_ref_adjustment(
     }
 
     if dry_run:
+        preview_output = output.model_copy(deep=True)
+        preview_fields = preview_output.fields
+        preview_refs = list(preview_fields.get("data_refs") or [])
+        preview_refs[ref_index] = copy.deepcopy(normalized)
+        preview_fields["data_refs"] = preview_refs
+        preview_fields.setdefault("manual_adjustments", []).append(
+            copy.deepcopy(adjustment)
+        )
+        preview_validation = validate_output_data_refs(
+            preview_output, evidence_view, role_id, log=False
+        )
+        adjustment["validation"] = {
+            "status": (preview_validation or {}).get("status"),
+            "downstream_allowed": (preview_validation or {}).get(
+                "downstream_allowed"
+            ),
+            "rejected": (preview_validation or {}).get("rejected", []),
+            "exempted": (preview_validation or {}).get("exempted", []),
+        }
         return {
             "adjustment": adjustment,
-            "validation": validation,
+            "validation": preview_validation or validation,
             "removed_outputs": [],
             "dry_run": True,
         }
 
     refs[ref_index] = normalized
     fields["data_refs"] = refs
+    # Append the audit record before revalidation so a per-item manual
+    # exemption is visible to the validation layer during the same adjustment.
+    fields.setdefault("manual_adjustments", []).append(adjustment)
     validation = validate_output_data_refs(output, evidence_view, role_id)
     try:
         run_validation_rules(output, evidence_view, role_id)
@@ -240,8 +279,8 @@ def apply_data_ref_adjustment(
         "status": validation.get("status"),
         "downstream_allowed": validation.get("downstream_allowed"),
         "rejected": validation.get("rejected", []),
+        "exempted": validation.get("exempted", []),
     }
-    fields.setdefault("manual_adjustments", []).append(adjustment)
     output_path.write_text(output.model_dump_json(indent=2), encoding="utf-8")
 
     removed = invalidate_downstream_outputs(run_path, role_id)
@@ -364,7 +403,14 @@ def apply_adjustment_file(
             )
         items = list(adjustments)
         for item in manual_review:
-            if isinstance(item, dict) and item.get("confirmed") is True:
+            if not isinstance(item, dict):
+                continue
+            if item.get("allow_unverified") and item.get("confirmed") is not True:
+                raise ValueError(
+                    "manual_review items with allow_unverified must also set "
+                    "confirmed=true"
+                )
+            if item.get("confirmed") is True:
                 items.append(item)
     else:
         items = data
@@ -383,6 +429,17 @@ def apply_adjustment_file(
             raise ValueError(
                 f"adjustment #{index} requires role, field, new_value, and reason"
             )
+        allow_unverified = bool(item.get("allow_unverified", False))
+        confirmed = bool(item.get("confirmed", False))
+        if allow_unverified and not confirmed:
+            raise ValueError(
+                f"adjustment #{index} sets allow_unverified without confirmed=true"
+            )
+        if allow_unverified and str(field) in _TEXT_FIELDS:
+            raise ValueError(
+                f"adjustment #{index} uses allow_unverified on a text field; "
+                "it only applies to data_refs"
+            )
         try:
             if field in _TEXT_FIELDS:
                 old_text = item.get("old_text", item.get("old"))
@@ -399,7 +456,7 @@ def apply_adjustment_file(
                     dry_run=dry_run,
                     source="file",
                     source_file=str(path),
-                    confirmed=bool(item.get("confirmed", False)),
+                    confirmed=confirmed,
                 )
             else:
                 ref_id = item.get("ref_id")
@@ -421,10 +478,11 @@ def apply_adjustment_file(
                     reason=str(reason),
                     evidence_ids=evidence_ids,
                     author=author,
+                    allow_unverified=allow_unverified,
                     dry_run=dry_run,
                     source="file",
                     source_file=str(path),
-                    confirmed=bool(item.get("confirmed", False)),
+                    confirmed=confirmed,
                     new_unit=item.get("new_unit"),
                 )
         except Exception as exc:

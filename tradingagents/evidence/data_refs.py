@@ -1825,6 +1825,56 @@ def validate_data_refs(
     }
 
 
+def _as_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes", "on"}
+    return bool(value)
+
+
+def _ref_snapshot_key(ref: Mapping[str, Any]) -> str:
+    return json.dumps(dict(ref), ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _manual_exemptions_by_ref(
+    fields: Mapping[str, Any],
+    refs: Sequence[Mapping[str, Any]],
+) -> dict[str, Mapping[str, Any]]:
+    """Return the latest valid manual exemption per ``ref_id``.
+
+    An exemption only applies when it was explicitly confirmed, saved as a
+    ``manual_override``, and the current normalized ref still matches the
+    adjustment's ``ref_after`` snapshot. Any later edit to the ref invalidates
+    the old exemption and requires a fresh human confirmation.
+    """
+    current = {
+        str(ref.get("ref_id") or ""): _ref_snapshot_key(ref) for ref in refs
+    }
+    exemptions: dict[str, Mapping[str, Any]] = {}
+    for adjustment in fields.get("manual_adjustments") or []:
+        if not isinstance(adjustment, Mapping):
+            continue
+        if str(adjustment.get("status") or "") != "manual_override":
+            continue
+        if not _as_bool(adjustment.get("allow_unverified")):
+            continue
+        if not _as_bool(adjustment.get("confirmed")):
+            continue
+        ref_id = str(adjustment.get("ref_id") or "")
+        if not ref_id or ref_id not in current:
+            continue
+        ref_after = adjustment.get("ref_after")
+        if not isinstance(ref_after, Mapping):
+            continue
+        if _ref_snapshot_key(ref_after) != current[ref_id]:
+            continue
+        exemptions[ref_id] = adjustment
+    return exemptions
+
+
 def validate_output_data_refs(
     output: Any,
     evidence_view: Any,
@@ -1845,6 +1895,7 @@ def validate_output_data_refs(
             "verified": [],
             "partial": [],
             "rejected": [],
+            "exempted": [],
             "warnings": ["data_refs is empty"],
             "checked_count": 0,
             "role_id": role_id or getattr(output, "role_id", "role"),
@@ -1856,6 +1907,7 @@ def validate_output_data_refs(
             role_id or getattr(output, "role_id", "role"),
         )
         return validation
+    refs: list[dict[str, Any]] = []
     try:
         refs = normalize_data_refs(raw_refs)
     except ValueError as exc:
@@ -1864,12 +1916,44 @@ def validate_output_data_refs(
             "verified": [],
             "partial": [],
             "rejected": [{"ref_id": "", "reason": str(exc)}],
+            "exempted": [],
             "warnings": [],
             "checked_count": 0,
         }
     else:
         fields["data_refs"] = refs
         validation = validate_data_refs(refs, evidence_view)
+    exemptions = _manual_exemptions_by_ref(fields, refs)
+    remaining_rejected: list[dict[str, Any]] = []
+    exempted: list[dict[str, Any]] = []
+    for item in validation.get("rejected", []):
+        ref_id = str(item.get("ref_id") or "")
+        failure_kind = item.get("failure_kind")
+        adjustment = exemptions.get(ref_id)
+        if adjustment is not None and failure_kind != "unknown_evidence":
+            exempted.append(
+                {
+                    "ref_id": ref_id,
+                    "failure_kind": failure_kind,
+                    "reason": item.get("reason"),
+                    "report": item.get("report"),
+                    "quote": item.get("quote"),
+                    "evidence_ids": item.get("evidence_ids"),
+                    "adjustment_id": adjustment.get("adjustment_id"),
+                    "confirmed": True,
+                    "source": adjustment.get("source"),
+                    "author": adjustment.get("author"),
+                    "exemption_reason": adjustment.get("reason"),
+                    "adjusted_at": adjustment.get("created_at"),
+                }
+            )
+            continue
+        remaining_rejected.append(item)
+    validation["rejected"] = remaining_rejected
+    validation["exempted"] = exempted
+    if exempted and not remaining_rejected and validation.get("status") == "rejected":
+        # Exempted refs were accepted by a human, not verified by the machine.
+        validation["status"] = "partial"
     validation.setdefault("role_id", role_id or getattr(output, "role_id", "role"))
     validation.setdefault("checked_at", datetime.now().isoformat(timespec="seconds"))
     narrative = str(getattr(output, "narrative", "") or "")
@@ -1902,12 +1986,24 @@ def validate_output_data_refs(
     if log:
         if validation["status"] != "verified":
             logger.warning(
-                "%s data_ref validation: status=%s verified=%s partial=%s rejected=%s",
+                "%s data_ref validation: status=%s verified=%s partial=%s rejected=%s exempted=%s",
                 label,
                 validation["status"],
                 len(validation["verified"]),
                 len(validation["partial"]),
                 len(validation["rejected"]),
+                len(validation.get("exempted", [])),
+            )
+        if validation.get("exempted"):
+            logger.warning(
+                "%s data_ref validation exempted %s ref(s) by manual confirmation: %s",
+                label,
+                len(validation["exempted"]),
+                "; ".join(
+                    f"{item.get('ref_id')}: {item.get('failure_kind')} "
+                    f"({item.get('adjustment_id')})"
+                    for item in validation["exempted"]
+                ),
             )
         if validation["status"] == "rejected":
             logger.warning(

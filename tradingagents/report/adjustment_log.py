@@ -39,6 +39,8 @@ _LABELS = {
         "columns": ["修订方式", "角色", "对象", "原内容", "修订后内容", "修订原因"],
         "system": "系统",
         "manual": "人工",
+        "manual_exempt": "人工确认豁免",
+        "exemption_reason": "人工确认豁免（原拒绝 {failure_kind}）：{reason}",
         "section": "章节 {section}",
         "section_appended": "新增章节 {section}",
         "section_reason": "PM 审核章节修订",
@@ -67,6 +69,8 @@ _LABELS = {
         "columns": ["Type", "Role", "Target", "Original", "Revised", "Reason"],
         "system": "System",
         "manual": "Manual",
+        "manual_exempt": "Manual exemption",
+        "exemption_reason": "Manual exemption (original rejection {failure_kind}): {reason}",
         "section": "Section {section}",
         "section_appended": "Appended section {section}",
         "section_reason": "PM review section revision",
@@ -119,6 +123,32 @@ def _is_manual_adjustment(adjustment: dict[str, Any]) -> bool:
     if str(adjustment.get("status") or "").lower() == "manual_override":
         return True
     return False
+
+
+def _is_exemption(adjustment: dict[str, Any]) -> bool:
+    return str(adjustment.get("status") or "").lower() == "manual_override"
+
+
+def _exemption_failure_kind(adjustment: dict[str, Any]) -> str:
+    rejection = adjustment.get("original_rejection")
+    if not isinstance(rejection, dict):
+        rejected = (adjustment.get("validation") or {}).get("rejected")
+        if isinstance(rejected, list):
+            ref_id = str(adjustment.get("ref_id") or "")
+            rejection = next(
+                (
+                    item
+                    for item in rejected
+                    if isinstance(item, dict)
+                    and str(item.get("ref_id") or "") == ref_id
+                ),
+                None,
+            )
+    if isinstance(rejection, dict):
+        kind = rejection.get("failure_kind") or rejection.get("reason")
+        if kind:
+            return str(kind)
+    return ""
 
 
 def _display_value(value: Any) -> str:
@@ -225,6 +255,28 @@ def _manual_adjustment_rows(
         ref_id = str(adjustment.get("ref_id") or "")
         old = _value_with_unit(adjustment, "old", "old_unit", field) or labels["none"]
         new = _value_with_unit(adjustment, "new", "new_unit", field) or labels["none"]
+        if _is_exemption(adjustment):
+            human_reason = str(adjustment.get("reason") or "").strip()
+            failure_kind = _exemption_failure_kind(adjustment) or labels["none"]
+            rows.append(
+                {
+                    "kind": labels["manual_exempt"],
+                    "role": role_id,
+                    "object": (
+                        f"{ref_id} / {field}"
+                        if ref_id
+                        else field or labels["none"]
+                    ),
+                    "old": old,
+                    "new": new,
+                    "reason": labels["exemption_reason"].format(
+                        failure_kind=failure_kind,
+                        reason=human_reason or labels["none"],
+                    ),
+                    "_steps": 1,
+                }
+            )
+            continue
         if old == new:
             continue
         kind = (
@@ -255,7 +307,7 @@ def _manual_adjustment_rows(
     result: list[dict[str, str]] = []
     for row in rows:
         steps = int(row.pop("_steps", 1))
-        if row["old"] == row["new"]:
+        if row["old"] == row["new"] and row.get("kind") != labels["manual_exempt"]:
             # The chain ends where it started; nothing to disclose.
             continue
         if steps > 1:

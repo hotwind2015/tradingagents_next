@@ -119,7 +119,10 @@ When using the bridge for a formal test round, follow
   value is unambiguous; after two failed attempts on the same ref, or when
   `--allow-unverified` would be needed, send `[TEST_PAUSED]` with the ref
   details (role, ref_id, evidence value/quote, attempted corrections) and wait
-  for a human decision.
+  for a human decision. Per-item exemption requires explicit user confirmation
+  (`confirmed: true` + `allow_unverified: true`, or CLI `--allow-unverified`
+  for one ref) and must not be used for `unknown_evidence` or values that
+  contradict the evidence.
 - The implementation session replies with `[PROGRAM_FIXED]`, including
   changed files, verification, and the next command.
 - Record the test environment (OpenCode versions, sessions, models, Python/OS,

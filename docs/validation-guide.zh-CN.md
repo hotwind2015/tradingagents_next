@@ -446,8 +446,9 @@ run
 - `recommended_field` / `alternative_fields`：修正方向提示
 - `required_fields`：必须补齐的字段
 - `confirmed`：人工确认标记
+- `allow_unverified`：逐项人工豁免开关，默认 `false`；仅对单条 `data_refs` 生效
 
-`manual_review` 默认是 `confirmed: false`，不会被 `adjust --file` 自动执行。
+`manual_review` 默认是 `confirmed: false`，不会被 `adjust --file` 自动执行。如果机器无法验证、但人工已确认该条 `data_refs` 原值正确，按 §10.2 开启逐项豁免；不要用 §10.1 的全局开关绕过。
 
 ## 10.1 临时"仅校验不拦截"模式
 
@@ -475,6 +476,59 @@ TRADINGAGENTS_VALIDATION_BLOCKING=0
 - 项目级 skills 不会自动设置或建议该模式；`skills/run-audit/scripts/assess_resume.py` 检测到 `0` 时返回 `stop_validation_override` 并拒绝 resume。不要用它跑发版真实 run 验证，也不要用它绕过 `adjust` 或报告修正。
 - 最终报告默认追加“附：报告修订记录”表格；`validate_report()` 和 `citation_review_notes()` 会先剥离该附录，`report_numeric_scale` 只对正文运行，因此附录中的旧值、证据 ID 和说明文字不会触发报告校验误报。
 
+## 10.2 逐项人工确认豁免（机器无法验证、人工确认正确）
+
+适用于解析器无法识别但证据原文正确的情况（例如 `$24. 4 billion` 中间有空格、`five data-center sites` 使用英文数词），或人工复核后确认该条引用有效、但机器仍无法验证的值。**不要手改 `raw/` 证据，也不要用 `TRADINGAGENTS_VALIDATION_BLOCKING=0` 全局跳过校验。**
+
+### 修正文件方式（推荐）
+
+在 `suggestions.json` 的 `manual_review` 条目中填写：
+
+- `confirmed: true`
+- `allow_unverified: true`
+- `field` / `new_value`：按原值填写即可（`old == new` 允许）
+- `reason`：人工确认依据（必填）
+- 保留原始 `evidence_ids`
+
+```json
+{
+  "role": "sentiment_analyst",
+  "ref_id": "r10",
+  "confirmed": true,
+  "allow_unverified": true,
+  "field": "value",
+  "new_value": 24.4,
+  "reason": "证据原文为 $24. 4 billion，空格是排版格式；人工确认原值正确",
+  "evidence_ids": ["ev-0027"]
+}
+```
+
+`adjustments` 条目也可以逐项豁免，但同样必须同时满足 `confirmed: true` + `allow_unverified: true`；只写 `allow_unverified` 会显式报错。`adjust --file` 逐项处理，未确认的条目不会执行。
+
+### CLI 单条方式
+
+```bash
+tradingagents adjust --run-id <run_id> \
+  --role sentiment_analyst --ref-id r10 --field value --new-value 24.4 \
+  --reason "证据原文为 $24. 4 billion，人工确认原值正确" \
+  --evidence-id ev-0027 --allow-unverified
+```
+
+CLI 的 `--allow-unverified` 本身就是对该条 ref 的显式确认，记录为 `confirmed: true`。无论 CLI 还是文件模式，`reason` 都必须填写。
+
+### 生效范围与失效规则
+
+- 仅作用于 `data_refs` 的 `rejected` 项；不影响其他 `rule_validation` 规则（如 `report_numeric_scale`、`narrative_amount_scale`）、PM 审核或 finalize 确定性校验。
+- 豁免记录保存 `allow_unverified`、调整后规范化完整快照 `ref_after` 和原始拒绝 `original_rejection`。
+- 校验时仅对 `status=manual_override`、`allow_unverified=true`、`confirmed=true` 且当前 ref 与 `ref_after` 完全一致的记录生效；之后该 ref 任何字段（value/unit/quote/evidence_ids/period/basis 等）再变化，豁免立即失效，必须重新确认。
+- 旧 run 中没有 `ref_after` 的历史 `manual_override` 记录不会自动豁免。
+- `unknown_evidence`（引用不存在的证据 ID）不可豁免，必须修正 `evidence_ids`；其余 `data_refs` 失败类型可人工确认豁免。
+- 豁免项从 `rejected` 移入 `exempted`；若没有其他未豁免的 rejected 项，角色状态为 `partial`（不会标记为 `verified`），`downstream_allowed=true`，可继续下游。
+- 同角色其他真实错误仍照常 `rejected` 并阻断；豁免不改变默认阻断策略。
+- `tradingagents validation` 的文本和 JSON 输出会显示 `exempted` 数量与明细（ref、原 failure_kind、adjustment_id、人工理由）；日志也会记录豁免摘要。
+- 最终报告“附：报告修订记录”会把 `manual_override` 即使 `old == new` 也列为“人工确认豁免”，并显示原拒绝类型和人工理由。
+- 豁免是人工判断替代机器判断，存在人工误判/手误风险；确认前应核对证据原文和引用。若某类 `failure_kind` 频繁被豁免，应回流为解析器或规则改进项，而不是长期依赖豁免。
+
 ## 11. 未来 UI 的对应关系
 
 当前 CLI/JSON 已经为未来 UI 提供了稳定的数据契约：
@@ -485,5 +539,6 @@ TRADINGAGENTS_VALIDATION_BLOCKING=0
 - `field` / `new_value` / `reason`：可编辑表单
 - `confirmed`：人工确认状态
 - `manual_adjustments` / `report/attempts`：审计记录
+- `exempted` / `allow_unverified` / `ref_after`：逐项人工确认豁免及其失效快照
 
 UI 只负责展示和触发，不应重新实现校验、修正或恢复逻辑。

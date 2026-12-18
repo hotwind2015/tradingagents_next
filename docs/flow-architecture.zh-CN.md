@@ -82,7 +82,7 @@ runs/<run_id>/
 关键约定：
 
 - 角色输出是 resume 的主要缓存；`--resume` 不会主动让它失效
-- `adjust` 会追加 `manual_adjustments`，并按 `orchestration_plan.json` 删除下游角色输出
+- `adjust` 会追加 `manual_adjustments`，并按 `orchestration_plan.json` 删除下游角色输出；逐项人工确认豁免只把对应 `data_refs` 从 `rejected` 移入 `exempted`（状态 `partial`，`downstream_allowed=true`），不绕过其他规则、PM 审核或 finalize
 - 同一 run 目录使用进程锁 `.run.lock`：`run` / `run --resume` 启动时获取，`adjust` 获取失败时拒绝执行并提示先停止运行；锁由操作系统在进程退出时自动释放，诊断信息写入 `.run.lock.info`
 - `report/attempts/` 是不可变审核历史；`outputs/report_review.json` 只是最新摘要指针
 - PM review 缓存记录 `draft_sha256`：草稿变化（Reporter 重跑、`--resume`、手改草稿）即失效并重跑审核；`finalize_report()` 拒绝摘要不匹配的 review，禁止把旧 issues/章节补丁应用到新草稿。
@@ -148,7 +148,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 
 | 阶段 | 执行者 | 结果字段 | 默认行为 |
 |---|---|---|---|
-| 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游 |
+| 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游；人工确认豁免的 `data_refs` 进入 `exempted`，状态 `partial` |
 | PM 审核 | `ProjectManager.review_report` | `issues` / `impact` | 未解决的 high / analysis 问题阻断定稿 |
 | 最终定稿 | `ProjectManager.finalize_report` | 章节、引用、禁用词、披露项、字面替换、章节补丁破坏性 | 失败则抛 `ReportValidationError` |
 | 仅报告模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=0` | `validation.suppressed` / `suppressed_errors` | 记录 warning，允许继续 |
@@ -165,7 +165,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 |---|---|---|---|
 | 证据采集 | `DataFetchError` | 中止 run；resume 补采 | 保持 |
 | 角色执行 | JSON/格式错误 | 一次有界修复；仍失败则中止 | 保持，错误写入角色状态 |
-| 角色校验 | rejected / blocking | 阻断下游；`adjust` 后 resume | 保持 |
+| 角色校验 | rejected / blocking | 阻断下游；`adjust` 后 resume；逐项人工确认豁免仅解除目标 `data_refs` 阻断 | 保持 |
 | PM review | 格式/审核失败 | 记录 attempt，中止；resume 重跑 review | 明确区分“review 失败”和“finalize 失败” |
 | finalize | 补丁/替换/引用错误 | 记录 attempt，中止；resume 复用 review 重新 finalize | 对不可应用错误给出明确下一步；避免相同 attempt 重复 |
 | 报告已存在 | 再次 resume | 可能重复 finalize | 默认直接返回，重新定稿需显式 flag |

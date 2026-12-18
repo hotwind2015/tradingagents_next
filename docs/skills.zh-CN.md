@@ -159,7 +159,8 @@ skills/
 
 - 只有证据值明确且无歧义时才允许自动修正；
 - 同一 ref/字段连续 2 次修正仍失败，或必须使用 `--allow-unverified` 时，停止并交由人工确认；
-- 禁止用 `--allow-unverified` 保存与证据冲突的值；
+- 禁止用 `--allow-unverified` 保存与证据冲突的值；`unknown_evidence` 不可豁免；
+- 人工确认“机器无法验证但原值正确”的个例时，仅对该条 `manual_review` 设置 `confirmed: true` + `allow_unverified: true`（CLI 单项 `--allow-unverified` 视为确认），保留原值/evidence_ids 并填写理由；豁免后角色状态为 `partial`、项进入 `exempted`，其他 ref 仍照常校验；
 - 单位/量级不确定时保留证据原值和单位（例如 `-48888.61 万元`），不强行换算成亿元。
 
 ## 6. 输出约定

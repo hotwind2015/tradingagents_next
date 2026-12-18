@@ -1,0 +1,31 @@
+{
+  "schema_version": "1",
+  "run_id": "20261217_143746_6b34b4",
+  "adjustments": [],
+  "manual_review": [
+    {
+      "role": "sentiment_analyst",
+      "ref_id": "r10",
+      "confirmed": true,
+      "allow_unverified": true,
+      "field": "value",
+      "new_value": 24.4,
+      "reason": "TIKR 原文为 $24. 4 billion；空格是排版格式，人工确认 24.4 billion USD 正确",
+      "evidence_ids": [
+        "ev-0027"
+      ]
+    },
+    {
+      "role": "sentiment_analyst",
+      "ref_id": "r17",
+      "confirmed": true,
+      "allow_unverified": true,
+      "field": "value",
+      "new_value": 5.0,
+      "reason": "Reddit 原文为 five data-center sites；人工确认 5 个正确",
+      "evidence_ids": [
+        "ev-0028"
+      ]
+    }
+  ]
+}
