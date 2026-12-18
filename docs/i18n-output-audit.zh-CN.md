@@ -225,3 +225,49 @@
 | 离线双语渲染抽查 | `f3_render_check.py`（不联网/不跑 LLM） | zh-CN / en-US 6 个新 key 均正确渲染，`[OUTPUT]` 与 role_id 占位符保留，`{elapsed:.1f}` 正常 |
 
 改动文件：`i18n/zh-CN.yaml`、`i18n/en-US.yaml`、`tradingagents/roles/langchain_base.py`，文档本文件；本地测试 `tests/roles/test_langchain_log_i18n.py`（Git 忽略，不入库）。工作区改动未 commit，待主 session 汇总。
+
+## 10. 补充任务：R08-FU3-OBS-001 + 提示词数值单位规则加固（followup4）
+
+> 基线：`d905c91 fix(i18n): localize role output-format repair and LLM request failure logs`。
+
+### 10.1 部分 A：R08-FU3-OBS-001（3 处 log_exception 框架遗漏）
+
+followup3 复核后测试又发现 `roles/langchain_base.py` 3 处 `log_exception` 用户可见框架仍为硬编码英文，已迁移：
+
+| 原硬编码 | 新 key | en-US（与旧英文逐字一致） |
+|----------|--------|---------------------------|
+| `{role}[OUTPUT] response remained invalid after the bounded format repair`（格式修复失败路径） | `roles.langchain_base.output_repair_still_invalid` | `{role_id}[OUTPUT] response remained invalid after the bounded format repair` |
+| `{role}[TOOL] failed {tool} after {elapsed:.1f}s`（`level=WARNING`） | `roles.langchain_base.tool_execution_failed` | `{role_id}[TOOL] failed {tool} after {elapsed:.1f}s` |
+| `{role}[LLM] output repair request failed after {elapsed:.1f}s` | `roles.langchain_base.output_repair_request_failed` | `{role_id}[LLM] output repair request failed after {elapsed:.1f}s` |
+
+**再次全量复查**（26 个 `logger.` / `log_exception` 调用点）：其余均已 i18n 或属以下两类保留项——
+
+- 12 处 `if verbose:` 门控的 `[LLM]/[TOOLS]/[TOOL]/[DONE]/[WRAP_UP]` 详细执行诊断 INFO（按 §4「verbose 诊断日志」口径保留）；
+- `parse_output` / `ValidationError` / `RuntimeError` 等内部契约异常消息（非展示文案，保持不动）。
+
+新增 **3** 个 key（每 catalog），双 catalog 叶子数 **715 → 718**。
+
+### 10.2 部分 B：提示词数值单位规则加固（1亿 ≠ 1 billion）
+
+按 `.planning/tasks/prerelease-prompt-numeric-rules.md` 执行，**只改提示词模板**，不改校验器 / schema / 数值逻辑 / 默认阻断。
+
+- **5 个 analyst 模板**（fundamentals / news / sentiment / market / research_manager）：把原 `Currency and scale conversion` 行整合/替换为置顶英文规则块——条件触发写明 `When reading Chinese text... treat 1亿 as 100,000,000 = 0.1 billion; do NOT convert to 1 billion`、`1 billion = 1,000,000,000 = 10亿`、`1亿 ≠ 1 billion`、`When reading English evidence... $1 billion = 10 亿美元 (so $638 billion = 6380 亿美元, not 638 亿美元)`；并要求保留源数据原始数值/量级、不归一/四舍五入/移动小数点、data_refs 的 value+unit 与 quote 一致、同一事实 narrative/data_refs 不用两个不同量级；附 `$638 billion` 与 `营收1亿元` 正反例。research_manager 的 5 个 Data access rules 段：judge 段放完整块（产出 data_refs），4 个辩论段放简短量级提醒。
+- **3 个 report 模板**（default / us-professional / us-simple）：在既有「数值原样一致」规则后补一行量级提醒（1亿=0.1 billion、1 billion=10亿；照抄上游 value/unit；6380 亿美元 ≠ 638 亿美元，1亿元 ≠ 1 billion）。
+- **pm_review_spec.yaml**：新增第 8 条审核项——核查中英混合金额的 亿/billion 10x 换算，明确 10x 错误按 high + `impact=analysis` issue 处理并给 `literal_replacement`（沿用既有 schema/字段，不新增审核字段）。
+
+**契约冲突点排查**：data_refs 校验器 `_value_in_text()` 按基础单位比较（`亿美元` ×1e8、`billion` ×1e9 均在 `config/validation/units.yaml` 白名单），`$638 billion` 与 `value=6380, unit=亿美元` 同为基础值 6.38e11，可正确匹配；写成 `638 亿美元`（6.38e10）会被判 10x 拒绝并给出建议。故规则与 data_refs 校验契约**无冲突**，规则本身也是让模型产出可被校验通过的数值。
+
+### 10.3 验证
+
+| 验证项 | 命令 | 结果 |
+|--------|------|------|
+| 语法 | `py_compile tradingagents/roles/langchain_base.py` | exit 0 |
+| i18n parity | `i18n_check.py` | 双 catalog 各 **718** 叶子 key；零缺失、零非字符串叶子、占位符一致、源码引用 key 全部存在 |
+| 离线双语渲染（Part A） | `f4_partA_render.py` | 3 个新 key 双语正确，`[OUTPUT]`/`[TOOL]`/`[LLM]` 与 `{elapsed:.1f}` 保留 |
+| 模板渲染（Part B） | `f4_render_verify.py`：`PromptRenderer` 对 9 模板 × zh-CN/en-US 渲染 + `yaml.safe_load` + system 提示词规则 token 检查 | 全部成功，无 Jinja2/YAML 语法错误；5 analyst + 3 report + pm_review 的 system 提示词均含 `1亿`/`0.1 billion`/`10亿`/`6380 亿美元`/`638 亿美元` |
+| 定向 pytest | `pytest -q tests/roles tests/prompt tests/report tests/run tests/validation tests/evidence tests/llm --ignore=tests/report/test_report_generation.py` | **303 passed** |
+| 其中新增/更新 | `tests/roles/test_langchain_log_i18n.py`（+3 key 双语文案逐字断言）、`tests/prompt/test_numeric_scale_rules.py`（9 模板规则 token 断言） | 合计 23 passed |
+
+> `tests/report/test_report_generation.py` 为本地 Git 忽略文件，存在**既有**缺陷：L149 引用未导入的 `ReportRole`（文件实导 `ReportGenerator`），与本次改动无关，已在该次定向运行中用 `--ignore` 排除；其余 303 项全过。
+
+改动文件：`i18n/{zh-CN,en-US}.yaml`、`tradingagents/roles/langchain_base.py`、9 个 `templates/**/*.yaml`、本文档；本地测试 `tests/roles/test_langchain_log_i18n.py`、`tests/prompt/test_numeric_scale_rules.py`（Git 忽略，不入库）。异常类型、错误语义、退出码、校验逻辑、默认阻断、JSON schema、数值逻辑**均未改变**。工作区改动未 commit，待主 session 汇总。

@@ -23,6 +23,7 @@ debate:
         Evidence types available to this role: {{ allowed_evidence_types | join(", ") }}
 
         Data access rules:
+        - Numeric scale: 1亿 = 0.1 billion (NOT 1 billion); 1 billion = 10亿. Keep the source number and scale; never restate a fact at a different 10x magnitude.
         - Upstream analyst outputs are your primary input. They are provided below as synthesized views, not raw evidence.
         - You may read only the evidence IDs listed in the prompt index for verification. Do not discover new evidence, call providers, recompute indicators or valuation, or redo the upstream analysis.
         - Cite the original evidence IDs. If a cited evidence conflicts with an upstream claim, disclose the conflict explicitly.
@@ -65,6 +66,7 @@ debate:
         Evidence types available to this role: {{ allowed_evidence_types | join(", ") }}
 
         Data access rules:
+        - Numeric scale: 1亿 = 0.1 billion (NOT 1 billion); 1 billion = 10亿. Keep the source number and scale; never restate a fact at a different 10x magnitude.
         - Upstream analyst outputs are provided below as synthesized views, not raw evidence.
         - You may read only the evidence IDs listed in the prompt index for verification. Do not discover new evidence, call providers, recompute indicators or valuation, or redo the upstream analysis.
         - Cite the original evidence IDs. If a cited evidence conflicts with an upstream claim, disclose the conflict explicitly.
@@ -107,6 +109,7 @@ debate:
         Evidence types available to this role: {{ allowed_evidence_types | join(", ") }}
 
         Data access rules:
+        - Numeric scale: 1亿 = 0.1 billion (NOT 1 billion); 1 billion = 10亿. Keep the source number and scale; never restate a fact at a different 10x magnitude.
         - Upstream analyst outputs are the primary input. They are provided below as synthesized views, not raw evidence.
         - You may read only the evidence IDs listed in the prompt index for verification. Do not discover new evidence, call providers, recompute indicators or valuation, or redo the upstream analysis.
         - Cite the original evidence IDs. If a cited evidence conflicts with an upstream claim, disclose the conflict explicitly.
@@ -148,6 +151,7 @@ debate:
         Evidence types available to this role: {{ allowed_evidence_types | join(", ") }}
 
         Data access rules:
+        - Numeric scale: 1亿 = 0.1 billion (NOT 1 billion); 1 billion = 10亿. Keep the source number and scale; never restate a fact at a different 10x magnitude.
         - Upstream analyst outputs are the primary input. They are provided below as synthesized views, not raw evidence.
         - You may read only the evidence IDs listed in the prompt index for verification. Do not discover new evidence, call providers, recompute indicators or valuation, or redo the upstream analysis.
         - Cite the original evidence IDs. If a cited evidence conflicts with an upstream claim, disclose the conflict explicitly.
@@ -190,6 +194,11 @@ debate:
         Evidence types available to this role: {{ allowed_evidence_types | join(", ") }}
 
         Data access rules:
+        - Chinese vs English number scale (read the source language carefully): When reading Chinese text or Chinese evidence, treat 1亿 as 100,000,000 (one hundred million) = 0.1 billion; do NOT convert it to 1 billion. 1 billion = 1,000,000,000 = 10亿. 1亿 ≠ 1 billion. Never mix 亿 and billion or multiply/divide by 10 incorrectly.
+        - When reading English evidence with billion/million and writing in Chinese, $1 billion = 10 亿美元 (so $638 billion = 6380 亿美元, not 638 亿美元); when the source says X亿元 and you report in billion RMB, use X/10 (14.38亿元 = 1.438 billion RMB, not 14.38 billion RMB).
+        - Preserve all original numerical expressions and scales exactly as they appear in the source data; do not normalize, round, or move the decimal point unless an explicit unit conversion is required.
+        - Each data_ref value + unit must be consistent with its quote under the conversions above. Keep one scale per fact: never state the same fact with two different numbers/scales in the narrative or data_refs. If unsure, keep the source unit and the exact source number in both data_refs and narrative.
+        - Examples: "$638 billion backlog" -> value 6380, unit 亿美元 (NOT 638 亿美元); source "营收1亿元" -> value 1, unit 亿元 (NOT 1 billion, NOT 10亿元).
         - Use the upstream analyst outputs and debate transcript below. You may read only the evidence IDs listed in the prompt index for verification.
         - Do not discover new evidence, call providers, recompute upstream indicators or valuation, or expand the analytical scope.
         - Weigh both sides on their merits, independent of speaking order. Do not treat conflict itself as a reason for neutrality.

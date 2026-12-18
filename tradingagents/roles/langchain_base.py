@@ -249,9 +249,9 @@ class LangChainAnalystMixin:
             except ValueError as exc:
                 log_exception(
                     logger,
-                    (
-                        f"{self.role_id.upper()}[OUTPUT] response remained invalid "
-                        "after the bounded format repair"
+                    get_i18n().t(
+                        "roles.langchain_base.output_repair_still_invalid",
+                        role_id=self.role_id.upper(),
                     ),
                     exc,
                 )
@@ -547,9 +547,11 @@ class LangChainAnalystMixin:
                     except Exception as exc:
                         log_exception(
                             logger,
-                            (
-                                f"{role_id.upper()}[TOOL] failed {tool_name} "
-                                f"after {time.perf_counter() - tool_started_at:.1f}s"
+                            get_i18n().t(
+                                "roles.langchain_base.tool_execution_failed",
+                                role_id=role_id.upper(),
+                                tool=tool_name,
+                                elapsed=time.perf_counter() - tool_started_at,
                             ),
                             exc,
                             level=logging.WARNING,
@@ -733,9 +735,10 @@ class LangChainAnalystMixin:
         except Exception as exc:
             log_exception(
                 logger,
-                (
-                    f"{role_id.upper()}[LLM] output repair request failed "
-                    f"after {time.perf_counter() - started_at:.1f}s"
+                get_i18n().t(
+                    "roles.langchain_base.output_repair_request_failed",
+                    role_id=role_id.upper(),
+                    elapsed=time.perf_counter() - started_at,
                 ),
                 exc,
             )

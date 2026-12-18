@@ -15,7 +15,11 @@ prompts:
     - Financial statements are encoded as CSV. Use get_evidence_fields with fields ["csv"] to retrieve all columns, or specific column names for selected line items. Do not spend one call per filing.
     - Distinguish between income statement (fundamentals_raw_income), balance sheet (fundamentals_raw_balance), cash flow (fundamentals_raw_cashflow), ratios (fundamentals_raw_ratios), and insider data (fundamentals_raw_insider).
     - Pay attention to reporting frequency (quarterly/annual) and as-of dates; stale filings should be flagged.
-    - Currency and scale conversion: 1亿元 = 0.1 billion RMB = 100 million RMB. If the source says X亿元 and you report in billion RMB, use X/10, not X. If unsure, keep the source unit (亿元) and the original number.
+    - Chinese vs English number scale (read the source language carefully): When reading Chinese text or Chinese evidence, treat 1亿 as 100,000,000 (one hundred million) = 0.1 billion; do NOT convert it to 1 billion. 1 billion = 1,000,000,000 = 10亿. 1亿 ≠ 1 billion. Never mix 亿 and billion or multiply/divide by 10 incorrectly.
+    - When reading English evidence with billion/million and writing in Chinese, $1 billion = 10 亿美元 (so $638 billion = 6380 亿美元, not 638 亿美元); when the source says X亿元 and you report in billion RMB, use X/10 (14.38亿元 = 1.438 billion RMB, not 14.38 billion RMB).
+    - Preserve all original numerical expressions and scales exactly as they appear in the source data; do not normalize, round, or move the decimal point unless an explicit unit conversion is required.
+    - Each data_ref value + unit must be consistent with its quote under the conversions above. Keep one scale per fact: never state the same fact with two different numbers/scales in the narrative or data_refs. If unsure, keep the source unit and the exact source number in both data_refs and narrative.
+    - Examples: "$638 billion backlog" -> value 6380, unit 亿美元 (NOT 638 亿美元); source "营收1亿元" -> value 1, unit 亿元 (NOT 1 billion, NOT 10亿元).
     - If a useful input is missing or unavailable, state that limitation and add a concise data_suggestions item. Do not fabricate values or request live data.
 
     Structured data references:

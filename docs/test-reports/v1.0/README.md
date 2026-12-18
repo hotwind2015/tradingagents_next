@@ -28,8 +28,11 @@
 > `e9f0038` 上代码 session 修复 R08-ISSUE-001（langchain_base 6 处日志框架迁 i18n，zh/en
 > 各 709→715 key），本 session 独立验证 diff/i18n parity/py_compile+34 passed/双语渲染
 > 全通过 → R08-ISSUE-001=fixed/verified；另发现 3 处 log_exception 框架前缀未迁移（异常
-> 路径、真实 run 未触发、非阻断）记为 R08-FU3-OBS-001 轻量交接。0 程序 bug。正式开测时
-> 以各轮 `TEST_PLAN.md` 和环境记录为准。
+> 路径、真实 run 未触发、非阻断）记为 R08-FU3-OBS-001 轻量交接。Round 08 followup4 离线复核
+> （2026-12-18）：基线 `d905c91` 上恰 13 文件改动（3 处 log_exception 框架 i18n + 9 模板数值
+> 单位规则加固），本 session 独立验证 F1–F4 全通过（parity 718/718、9 模板×zh/en 渲染成功、
+> py_compile+303 passed）→ R08-FU3-OBS-001=fixed/verified，0 观察项遗留 / 0 程序 bug。
+> 未跑真实 LLM run（Round 09 另行）。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
@@ -104,7 +107,7 @@
 | R04-BUG-002 | 04 | en-US finalize blocked: PM literal_replacements ASCII space vs draft U+202F -> stale_target; 10 impact=analysis 10x errors | fixed |
 | R04-BUG-003 | 04 | en-US finalize still blocked: analysis_issues gate ignores _issue_addressed, 10 fully-fixed analysis issues still fail finalize | fixed |
 | R08-ISSUE-001 | 08 | langchain_base output-format-repair log sentence not localized (followup2 same-pattern coverage gap, non-blocking) | fixed / verified (followup3, 2026-12-18) |
-| R08-FU3-OBS-001 | 08 | 3 remaining log_exception frames hardcoded English (exception paths, not triggered in real run, non-blocking) | open (TEST_ISSUE, handed off for triage) |
+| R08-FU3-OBS-001 | 08 | 3 remaining log_exception frames hardcoded English (exception paths, not triggered in real run, non-blocking) | fixed / verified (followup4, 2026-12-18) |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 

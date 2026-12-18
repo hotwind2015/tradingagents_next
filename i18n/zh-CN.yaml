@@ -782,6 +782,9 @@ roles:
     context_window_pruned_no_tools: "{role_id} 请求超出 provider 上下文窗口；缩减预算 {before} -> {after} 并重试（{attempt}/{total}）"
     llm_request_failed: "{role_id}[LLM] 第 {request} 次请求失败，耗时 {elapsed:.1f}s"
     llm_request_failed_no_tools: "{role_id}[LLM] 请求失败，耗时 {elapsed:.1f}s"
+    output_repair_still_invalid: "{role_id}[OUTPUT] 有界格式修复后响应仍然无效"
+    tool_execution_failed: "{role_id}[TOOL] 工具 {tool} 执行失败，耗时 {elapsed:.1f}s"
+    output_repair_request_failed: "{role_id}[LLM] 输出格式修复请求失败，耗时 {elapsed:.1f}s"
   project_manager:
     review_format_repair: "{role} [OUTPUT] 审核结果校验失败；尝试一次有界格式修复：{error}"
     review_attempt_started: "开始第 {attempt} 次报告审核；历史记录保留在 report/attempts。"
