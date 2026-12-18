@@ -49,6 +49,16 @@
 - [ ] 修订记录附录不触发引用/数字/禁用词校验；`report/adjustment_log.md` 与 `report_review.json.adjustment_log` 一致
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
+### 2.2 多语言输出一致性（i18n）
+
+- [ ] CLI 帮助、错误、状态和用户可见提示统一通过 `i18n.t()`；CLI 命令显式传入 `i18n`，不在命令内部调用 `get_i18n()`；库层按现有模块模式使用 `get_i18n().t()` / 注入的 `i18n.t()`
+- [ ] CLI 捕获并展示的异常文案（`ValueError` / `RuntimeError` / `DataFetchError` 等）和运行日志（`logger.info/warning/error`）中的用户可见文案走 i18n key；内部调试异常、第三方库日志不强制
+- [ ] 重点审计 `tradingagents/run/adjustments.py`（含 `apply_adjustment_file` 的 `allow_unverified` / `confirmed` 校验异常）、`tradingagents/cli/commands/*`、`tradingagents/run/*`、`tradingagents/roles/*`、`tradingagents/evidence/*` 的异常与日志文案
+- [ ] `i18n/zh-CN.yaml` 与 `i18n/en-US.yaml` key 一致、叶子均为字符串、格式化占位符一致；无 raw key 泄漏；`Missing translation key` 不出现在正常运行日志中
+- [ ] 只统一文案：不改变异常类型、错误语义、退出码、校验逻辑和默认阻断策略
+- [ ] 分别用 `--lang zh-CN` 与 `--lang en-US` 触发关键错误/警告路径，抽查终端输出和 `run.log` 文案一致
+- [ ] 如已有测试断言异常文案，同步更新；新增或修改 key 的测试通过
+
 ## 3. 文档
 
 - [ ] 用户文档：`user-guide` / `manual-review` / `configuration` / `user-faq`
@@ -90,4 +100,5 @@
 - 本轮 T1 校验/报告代码与 `derived-value-audit` skill 已按批次提交
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
 - 尚未完成：正式版本号、默认阻断真实 run 矩阵（含 `--lang en-US`）、T2 是否进入 v1.0 的评估、双语 v1.0 release notes、tag
+- 待办（2026-12-18 用户补充）：多语言输出一致性专项（i18n）——见 §2.2；不改变程序逻辑，只统一 CLI/异常/日志中的用户可见文案，安排在 Round 05 测试完成后、正式发版准备阶段实施
 - 本地 `.env` 已为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认拦截开启），发版前复核未被改成 `0`

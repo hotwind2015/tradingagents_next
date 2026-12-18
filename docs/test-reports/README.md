@@ -3,7 +3,8 @@
 > 用于 v1.0 发版前的真实 run 测试。测试 session 和实现 session 通过
 > `session-bridge` 交互；本目录保存可提交的测试结论、bug 记录和发版证据。
 >
-> 当前轮次：[`v1.0/README.md`](v1.0/README.md)（Round 01 进行中，Round 02/03 已规划）
+> 当前轮次：[`v1.0/README.md`](v1.0/README.md)（Round 01–05 已完成；Round 05
+> V-005 逐项人工确认豁免专项通过，2/2 passed，0 open bug）
 
 ## 1. 目录约定
 
@@ -55,6 +56,9 @@ tests/manual/round-01/           # 测试脚本（tests/ 不纳入 Git）
 | 测试 session | 运行 CLI、skills、selftest；用 `adjust`/`resume` 修正 run 内数据；写本轮 test-reports 和 tests/manual | 修改 `tradingagents/`、`config/`、`templates/`、`plugins/`、`AGENTS.md` 等源码/配置 |
 | 实现 session | 判断 bug、修改代码/配置/模板、运行定向测试、回复 `[PROGRAM_FIXED]` | 直接手改 run 输出；绕过 `adjust`/`resume` |
 | 用户 | 决定是否重新分析、是否提交、是否接受已知限制 | - |
+
+实现与测试使用独立对话/session（可由主 session 创建子 session 承担其中一侧）；
+主对话保留决策、协调和用户沟通，避免开发与测试上下文相互污染。
 
 判断标准：
 
