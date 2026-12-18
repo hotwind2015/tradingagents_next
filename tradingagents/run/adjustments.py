@@ -18,6 +18,7 @@ from tradingagents.evidence.data_refs import (
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.models.evidence import EvidenceManifest
 from tradingagents.roles.base import RoleOutput
+from tradingagents.utils import get_i18n
 from tradingagents.validation import run_validation_rules
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,9 @@ TEXT_FIELDS = _TEXT_FIELDS
 def _load_evidence_view(run_dir: Path) -> EvidenceView:
     manifest_path = run_dir / "evidence_manifest.json"
     if not manifest_path.exists():
-        raise FileNotFoundError(f"Evidence manifest not found: {manifest_path}")
+        raise FileNotFoundError(
+            get_i18n().t("errors.evidence_manifest_not_found", path=manifest_path)
+        )
     manifest = EvidenceManifest.model_validate_json(
         manifest_path.read_text(encoding="utf-8")
     )
@@ -62,7 +65,9 @@ def _load_evidence_view(run_dir: Path) -> EvidenceView:
 def _load_output(run_dir: Path, role_id: str) -> tuple[RoleOutput, Path]:
     path = run_dir / "outputs" / f"{role_id}.json"
     if not path.exists():
-        raise FileNotFoundError(f"Role output not found: {path}")
+        raise FileNotFoundError(
+            get_i18n().t("errors.adjust.role_output_not_found", path=path)
+        )
     output = RoleOutput.model_validate_json(path.read_text(encoding="utf-8"))
     return output, path
 
@@ -72,7 +77,9 @@ def _coerce_new_value(field: str, new_value: str) -> Any:
         try:
             return float(new_value.replace(",", "").strip())
         except ValueError as exc:
-            raise ValueError(f"new value is not numeric: {new_value!r}") from exc
+            raise ValueError(
+                get_i18n().t("errors.adjust.value_not_numeric", value=new_value)
+            ) from exc
     if field == "evidence_ids":
         values = [
             item
@@ -80,7 +87,9 @@ def _coerce_new_value(field: str, new_value: str) -> Any:
             if item
         ]
         if not values:
-            raise ValueError("new evidence_ids must contain at least one ID")
+            raise ValueError(
+                get_i18n().t("errors.adjust.evidence_ids_empty")
+            )
         return values
     if field == "inputs":
         values = [
@@ -89,7 +98,9 @@ def _coerce_new_value(field: str, new_value: str) -> Any:
             if item
         ]
         if not values:
-            raise ValueError("new inputs must contain at least one ref_id")
+            raise ValueError(
+                get_i18n().t("errors.adjust.inputs_empty")
+            )
         return values
     return new_value
 
@@ -148,16 +159,21 @@ def apply_data_ref_adjustment(
     run_path = Path(run_dir)
     if field not in _ADJUSTABLE_FIELDS:
         raise ValueError(
-            "adjustable fields are: " + ", ".join(sorted(_ADJUSTABLE_FIELDS))
+            get_i18n().t(
+                "errors.adjust.adjustable_fields",
+                fields=", ".join(sorted(_ADJUSTABLE_FIELDS)),
+            )
         )
     if not reason or not reason.strip():
-        raise ValueError("adjustment reason must not be empty")
+        raise ValueError(get_i18n().t("errors.adjust.reason_required"))
 
     output, output_path = _load_output(run_path, role_id)
     fields = output.fields
     refs = fields.get("data_refs")
     if not isinstance(refs, list):
-        raise ValueError(f"Role {role_id} has no data_refs to adjust")
+        raise ValueError(
+            get_i18n().t("errors.adjust.no_data_refs", role_id=role_id)
+        )
     ref_index = next(
         (
             index
@@ -167,7 +183,9 @@ def apply_data_ref_adjustment(
         None,
     )
     if ref_index is None:
-        raise ValueError(f"data_ref {ref_id!r} not found for role {role_id}")
+        raise ValueError(
+            get_i18n().t("errors.adjust.ref_not_found", ref_id=ref_id, role_id=role_id)
+        )
 
     ref = dict(refs[ref_index])
     old_value = ref.get(field)
@@ -193,18 +211,20 @@ def apply_data_ref_adjustment(
     ]
     if rejected and not allow_unverified:
         raise ValueError(
-            "adjustment rejected by evidence validation: "
-            + rejected[0].get("reason", "unknown")
+            get_i18n().t(
+                "errors.adjust.rejected",
+                reason=rejected[0].get("reason", "unknown"),
+            )
         )
     if rejected and allow_unverified and any(
         item.get("failure_kind") == "unknown_evidence" for item in rejected
     ):
         raise ValueError(
-            "unknown_evidence cannot be exempted; correct evidence_ids instead"
+            get_i18n().t("errors.adjust.unknown_evidence_not_exemptable")
         )
     if rejected and allow_unverified and source != "cli" and not confirmed:
         raise ValueError(
-            "allow_unverified requires confirmed=true in adjustment files"
+            get_i18n().t("errors.adjust.file_confirmation_required")
         )
     effective_confirmed = bool(
         confirmed or (source == "cli" and allow_unverified and bool(rejected))
@@ -274,7 +294,7 @@ def apply_data_ref_adjustment(
     try:
         run_validation_rules(output, evidence_view, role_id)
     except Exception:
-        logger.exception("Failed to refresh rule validation after adjustment")
+        logger.exception(get_i18n().t("run.adjust.validation_refresh_failed"))
     adjustment["validation"] = {
         "status": validation.get("status"),
         "downstream_allowed": validation.get("downstream_allowed"),
@@ -309,12 +329,15 @@ def apply_text_adjustment(
     """Apply an audited literal correction to a role narrative or conclusion."""
     if field not in _TEXT_FIELDS:
         raise ValueError(
-            "text-adjustable fields are: " + ", ".join(sorted(_TEXT_FIELDS))
+            get_i18n().t(
+                "errors.adjust.text_fields",
+                fields=", ".join(sorted(_TEXT_FIELDS)),
+            )
         )
     if not old_text:
-        raise ValueError("old text must not be empty")
+        raise ValueError(get_i18n().t("errors.adjust.old_text_empty"))
     if not reason or not reason.strip():
-        raise ValueError("adjustment reason must not be empty")
+        raise ValueError(get_i18n().t("errors.adjust.reason_required"))
 
     run_path = Path(run_dir)
     output, output_path = _load_output(run_path, role_id)
@@ -323,11 +346,19 @@ def apply_text_adjustment(
     else:
         current = output.fields.get(field)
     if not isinstance(current, str):
-        raise ValueError(f"Role {role_id} has no text field {field!r}")
+        raise ValueError(
+            get_i18n().t("errors.adjust.no_text_field", role_id=role_id, field=field)
+        )
 
     occurrences = current.count(old_text)
     if occurrences == 0:
-        raise ValueError(f"old text was not found in {role_id}.{field}")
+        raise ValueError(
+            get_i18n().t(
+                "errors.adjust.old_text_not_found",
+                role_id=role_id,
+                field=field,
+            )
+        )
     updated = current.replace(old_text, new_text)
 
     adjustment_id = f"adj-{len(output.fields.get('manual_adjustments', [])) + 1:04d}"
@@ -366,7 +397,7 @@ def apply_text_adjustment(
     try:
         run_validation_rules(output, evidence_view, role_id)
     except Exception:
-        logger.exception("Failed to refresh rule validation after adjustment")
+        logger.exception(get_i18n().t("run.adjust.validation_refresh_failed"))
     adjustment["validation"] = {
         "status": (validation or {}).get("status"),
         "downstream_allowed": (validation or {}).get("downstream_allowed"),
@@ -399,7 +430,7 @@ def apply_adjustment_file(
         manual_review = data.get("manual_review") or []
         if not isinstance(adjustments, list) or not isinstance(manual_review, list):
             raise ValueError(
-                "adjustment file adjustments/manual_review must be lists"
+                get_i18n().t("errors.adjust.file_lists_required")
             )
         items = list(adjustments)
         for item in manual_review:
@@ -407,44 +438,52 @@ def apply_adjustment_file(
                 continue
             if item.get("allow_unverified") and item.get("confirmed") is not True:
                 raise ValueError(
-                    "manual_review items with allow_unverified must also set "
-                    "confirmed=true"
+                    get_i18n().t("errors.adjust.file_manual_review_confirmation")
                 )
             if item.get("confirmed") is True:
                 items.append(item)
     else:
         items = data
     if not isinstance(items, list):
-        raise ValueError("adjustment file must contain a list or an adjustments list")
+        raise ValueError(
+            get_i18n().t("errors.adjust.file_list_required")
+        )
 
     results = []
     for index, item in enumerate(items, start=1):
         if not isinstance(item, dict):
-            raise ValueError(f"adjustment #{index} must be an object")
+            raise ValueError(
+                get_i18n().t("errors.adjust.item_not_object", index=index)
+            )
         role_id = item.get("role") or item.get("role_id")
         field = item.get("field")
         reason = item.get("reason")
         new_value = item.get("new_value", item.get("new"))
         if not role_id or not field or not reason or new_value is None:
             raise ValueError(
-                f"adjustment #{index} requires role, field, new_value, and reason"
+                get_i18n().t("errors.adjust.item_fields_required", index=index)
             )
         allow_unverified = bool(item.get("allow_unverified", False))
         confirmed = bool(item.get("confirmed", False))
         if allow_unverified and not confirmed:
             raise ValueError(
-                f"adjustment #{index} sets allow_unverified without confirmed=true"
+                get_i18n().t(
+                    "errors.adjust.item_confirmation_required", index=index
+                )
             )
         if allow_unverified and str(field) in _TEXT_FIELDS:
             raise ValueError(
-                f"adjustment #{index} uses allow_unverified on a text field; "
-                "it only applies to data_refs"
+                get_i18n().t(
+                    "errors.adjust.item_text_field_unverified", index=index
+                )
             )
         try:
             if field in _TEXT_FIELDS:
                 old_text = item.get("old_text", item.get("old"))
                 if not old_text:
-                    raise ValueError("text adjustment requires old_text")
+                    raise ValueError(
+                        get_i18n().t("errors.adjust.text_requires_old_text")
+                    )
                 result = apply_text_adjustment(
                     run_dir=run_dir,
                     role_id=str(role_id),
@@ -461,7 +500,9 @@ def apply_adjustment_file(
             else:
                 ref_id = item.get("ref_id")
                 if not ref_id:
-                    raise ValueError("data_ref adjustment requires ref_id")
+                    raise ValueError(
+                        get_i18n().t("errors.adjust.dataref_requires_ref_id")
+                    )
                 evidence_ids = item.get("evidence_ids")
                 if isinstance(evidence_ids, str):
                     evidence_ids = [
@@ -487,7 +528,13 @@ def apply_adjustment_file(
                 )
         except Exception as exc:
             raise ValueError(
-                f"adjustment #{index} ({role_id}.{field}) failed: {exc}"
+                get_i18n().t(
+                    "errors.adjust.item_failed",
+                    index=index,
+                    role_id=role_id,
+                    field=field,
+                    error=exc,
+                )
             ) from exc
         results.append(result)
     return {"results": results, "source_file": str(path), "dry_run": dry_run}

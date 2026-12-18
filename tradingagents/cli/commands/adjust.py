@@ -138,12 +138,10 @@ def run_adjust_command(args: argparse.Namespace, i18n: I18n) -> int:
                 return 0
 
             if not args.role or not args.field or not args.new_value or not args.reason:
-                raise ValueError(
-                    "--role, --field, --new-value and --reason are required"
-                )
+                raise ValueError(i18n.t(n("args_required")))
             if args.field in TEXT_FIELDS:
                 if not args.old_text:
-                    raise ValueError("--old-text is required for text fields")
+                    raise ValueError(i18n.t(n("old_text_required")))
                 result = apply_text_adjustment(
                     run_dir=run_dir,
                     role_id=args.role,
@@ -171,7 +169,7 @@ def run_adjust_command(args: argparse.Namespace, i18n: I18n) -> int:
                 )
             else:
                 if not args.ref_id:
-                    raise ValueError("--ref-id is required for data_ref fields")
+                    raise ValueError(i18n.t(n("ref_id_required")))
                 result = apply_data_ref_adjustment(
                     run_dir=run_dir,
                     role_id=args.role,

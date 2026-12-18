@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import IO, Any
 
+from tradingagents.utils import get_i18n
+
 LOCK_FILENAME = ".run.lock"
 LOCK_INFO_FILENAME = ".run.lock.info"
 
@@ -32,10 +34,11 @@ class RunLockedError(RuntimeError):
         self.run_dir = Path(run_dir)
         self.run_id = self.run_dir.name
         self.holder = holder or {}
-        super().__init__(
-            f"run {self.run_id} is locked by another process"
-            + (f" ({self.describe_holder()})" if self.holder else "")
-        )
+        i18n = get_i18n()
+        message = i18n.t("errors.run_locked", run_id=self.run_id)
+        if self.holder:
+            message += f" ({self.describe_holder()})"
+        super().__init__(message)
 
     def describe_holder(self) -> str:
         """返回锁持有者的简短诊断信息。"""
@@ -149,7 +152,9 @@ class RunLock:
         if self._create:
             self.run_dir.mkdir(parents=True, exist_ok=True)
         if not self.run_dir.exists():
-            raise FileNotFoundError(f"Run directory not found: {self.run_dir}")
+            raise FileNotFoundError(
+                get_i18n().t("errors.run_dir_not_found", path=self.run_dir)
+            )
 
         file_obj = self.path.open("a+", encoding="utf-8")
         try:

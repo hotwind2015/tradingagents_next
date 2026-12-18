@@ -13,6 +13,7 @@ from tradingagents.evidence.context.tools import (
     load_evidence_type_definitions,
 )
 from tradingagents.evidence.indexer import EvidenceIndexer
+from tradingagents.utils import get_i18n
 
 
 def audit_evidence_type_config(
@@ -22,7 +23,9 @@ def audit_evidence_type_config(
     """Compare observed source schemas with configured shared type semantics."""
     if not config_dir.is_dir():
         raise FileNotFoundError(
-            f"Evidence-type config directory not found: {config_dir}"
+            get_i18n().t(
+                "errors.evidence_type_config_dir_missing", path=config_dir
+            )
         )
     definitions = load_evidence_type_definitions(config_dir)
     definitions_by_type = {item.canonical_type: item for item in definitions}

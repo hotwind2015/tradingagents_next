@@ -16,10 +16,14 @@ from tradingagents.llm.rate_limiter import (
 try:  # pragma: no cover - 依赖缺失时由 registry 给出安装提示
     from langchain_anthropic import ChatAnthropic
 except ImportError as exc:  # pragma: no cover
+    from tradingagents.utils import get_i18n
+
     raise ImportError(
-        "Provider 'anthropic' requires the optional dependency "
-        "'langchain-anthropic'. Install it with: "
-        "pip install tradingagents[anthropic]"
+        get_i18n().t(
+            "errors.llm_provider_dependency_missing",
+            provider="anthropic",
+            package="langchain-anthropic",
+        )
     ) from exc
 
 

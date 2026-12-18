@@ -41,6 +41,7 @@ _LABELS = {
         "manual": "人工",
         "manual_exempt": "人工确认豁免",
         "exemption_reason": "人工确认豁免（原拒绝 {failure_kind}）：{reason}",
+        "unchanged": "未修改（保留原值）",
         "section": "章节 {section}",
         "section_appended": "新增章节 {section}",
         "section_reason": "PM 审核章节修订",
@@ -71,6 +72,7 @@ _LABELS = {
         "manual": "Manual",
         "manual_exempt": "Manual exemption",
         "exemption_reason": "Manual exemption (original rejection {failure_kind}): {reason}",
+        "unchanged": "Unchanged (original kept)",
         "section": "Section {section}",
         "section_appended": "Appended section {section}",
         "section_reason": "PM review section revision",
@@ -268,7 +270,7 @@ def _manual_adjustment_rows(
                         else field or labels["none"]
                     ),
                     "old": old,
-                    "new": new,
+                    "new": labels["unchanged"],
                     "reason": labels["exemption_reason"].format(
                         failure_kind=failure_kind,
                         reason=human_reason or labels["none"],

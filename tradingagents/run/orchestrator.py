@@ -452,7 +452,7 @@ class Orchestrator:
         report = final_state["final_report"]
         citation_candidates = report.fields.get("citations", [])
         if not isinstance(citation_candidates, list):
-            raise TypeError("PM citations must be a list")
+            raise TypeError(get_i18n().t("errors.pm_citations_not_list"))
 
         existing_citations = {
             (citation.evidence_id, citation.section)

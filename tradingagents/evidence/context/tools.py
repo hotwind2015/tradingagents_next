@@ -16,6 +16,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
 from tradingagents.evidence.indexer import EvidenceIndexer, create_indexer
+from tradingagents.utils import get_i18n
 from tradingagents.models.evidence import EvidenceManifest
 
 
@@ -62,12 +63,12 @@ class GetEvidenceFieldsInput(BaseModel):
     def check_target(self):
         if not self.evidence_id and not self.evidence_ids and not self.evidence_type:
             raise ValueError(
-                "必须提供 evidence_id、evidence_ids 或 evidence_type 之一"
+                get_i18n().t("evidence.tools.target_required")
             )
         if self.evidence_ids and any(
             not item.strip() for item in self.evidence_ids
         ):
-            raise ValueError("evidence_ids 不能包含空字符串")
+            raise ValueError(get_i18n().t("evidence.tools.evidence_ids_empty"))
         return self
 
 
@@ -83,7 +84,7 @@ class GetAnalystOutputInput(BaseModel):
     @model_validator(mode="after")
     def check_role(self):
         if not self.role and not self.role_id:
-            raise ValueError("必须提供 role 或 role_id 参数")
+            raise ValueError(get_i18n().t("evidence.tools.role_required"))
         return self
 
 
@@ -185,8 +186,13 @@ class EvidenceToolContext:
             if len(matching_definitions) > 1:
                 canonical_types = ", ".join(sorted(matching_definitions))
                 raise ValueError(
-                    f"Ambiguous evidence-type aliases for {entry.evidence_type} "
-                    f"from {entry.provider}/{entry.method}: {canonical_types}"
+                    get_i18n().t(
+                        "evidence.tools.ambiguous_aliases",
+                        evidence_type=entry.evidence_type,
+                        provider=entry.provider,
+                        method=entry.method,
+                        canonical_types=canonical_types,
+                    )
                 )
             return list(matching_definitions.values())
         direct_matches = [
@@ -906,7 +912,11 @@ def create_evidence_tool_context(
     run_path = Path(run_dir)
     manifest_path = run_path / "evidence_manifest.json"
     if not manifest_path.is_file():
-        raise FileNotFoundError(f"Evidence manifest not found: {manifest_path}")
+        raise FileNotFoundError(
+            get_i18n().t(
+                "errors.evidence_manifest_not_found", path=manifest_path
+            )
+        )
     manifest = EvidenceManifest.model_validate_json(
         manifest_path.read_text(encoding="utf-8")
     )
@@ -1073,27 +1083,50 @@ def load_evidence_type_definitions(
         try:
             data = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
         except yaml.YAMLError as exc:
-            raise ValueError(f"Invalid evidence-type YAML {config_file}: {exc}") from exc
+            raise ValueError(
+                get_i18n().t(
+                    "evidence.tools.invalid_yaml", path=config_file, error=exc
+                )
+            ) from exc
         if not isinstance(data, dict):
-            raise ValueError(f"Evidence-type config must be a mapping: {config_file}")
+            raise ValueError(
+                get_i18n().t(
+                    "evidence.tools.config_mapping", path=config_file
+                )
+            )
         type_data = data.get("evidence_types", {})
         if not isinstance(type_data, dict):
-            raise ValueError(f"evidence_types must be a mapping: {config_file}")
+            raise ValueError(
+                get_i18n().t(
+                    "evidence.tools.types_mapping", path=config_file
+                )
+            )
 
         for canonical_type, item in type_data.items():
             if canonical_type in seen_types:
                 raise ValueError(
-                    f"Duplicate canonical evidence type {canonical_type!r} in {config_file}"
+                    get_i18n().t(
+                        "evidence.tools.duplicate_type",
+                        canonical_type=canonical_type,
+                        path=config_file,
+                    )
                 )
             if not isinstance(item, dict):
                 raise ValueError(
-                    f"evidence_types.{canonical_type} must be a mapping: {config_file}"
+                    get_i18n().t(
+                        "evidence.tools.type_mapping",
+                        canonical_type=canonical_type,
+                        path=config_file,
+                    )
                 )
             fields = item.get("fields", {})
             if not isinstance(fields, dict):
                 raise ValueError(
-                    f"evidence_types.{canonical_type}.fields must be a mapping: "
-                    f"{config_file}"
+                    get_i18n().t(
+                        "evidence.tools.fields_mapping",
+                        canonical_type=canonical_type,
+                        path=config_file,
+                    )
                 )
             aliases = _parse_evidence_aliases(
                 canonical_type,
@@ -1121,7 +1154,11 @@ def _parse_evidence_aliases(
         return []
     if not isinstance(value, list):
         raise ValueError(
-            f"evidence_types.{canonical_type}.aliases must be a list: {config_file}"
+            get_i18n().t(
+                "evidence.tools.aliases_list",
+                canonical_type=canonical_type,
+                path=config_file,
+            )
         )
 
     aliases = []
@@ -1136,13 +1173,20 @@ def _parse_evidence_aliases(
             continue
         if not isinstance(selector, dict):
             raise ValueError(
-                f"Invalid alias for {canonical_type!r} in {config_file}; "
-                "expected evidence_type or selector mapping"
+                get_i18n().t(
+                    "evidence.tools.invalid_alias",
+                    canonical_type=canonical_type,
+                    path=config_file,
+                )
             )
         source_type = selector.get("evidence_type")
         if not source_type:
             raise ValueError(
-                f"Alias for {canonical_type!r} must include evidence_type: {config_file}"
+                get_i18n().t(
+                    "evidence.tools.alias_missing_evidence_type",
+                    canonical_type=canonical_type,
+                    path=config_file,
+                )
             )
         aliases.append(
             EvidenceAlias(

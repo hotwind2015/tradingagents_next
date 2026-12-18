@@ -133,7 +133,7 @@ tradingagents validation --run-id <run_id> \
 - `unknown_evidence`（引用不存在的证据 ID）不可豁免，必须修正 `evidence_ids`。
 - 豁免项不会标成 `verified`：角色校验状态为 `partial`，并列入 `data_ref_validation.exempted`；`tradingagents validation` 会显示 `exempted` 明细。
 - 豁免只解除 `data_refs` 阻断，不绕过其他规则、PM 审核或 finalize 校验。
-- 最终报告修订附录会把该条列为“人工确认豁免”（即使值没有变化），并显示原拒绝类型和人工理由。
+- 最终报告修订附录会把该条列为“人工确认豁免”（即使值没有变化），并显示原拒绝类型和人工理由；表格“原内容”列显示原值，“修订后内容”列显示“未修改（保留原值）”（英文报告为 `Unchanged (original kept)`），不重复原值。
 
 ### 3.3 预览，不写文件
 
@@ -250,7 +250,7 @@ runs/<run_id>/report/attempts/<NNN>/review.json
 
 - **系统**：PM 审核的章节补丁、字面替换，以及 `source=file` 且未确认的自动建议；
 - **人工**：`confirmed: true`、`source=cli` 或 `status=manual_override` 的修正；
-- **人工确认豁免**：`status=manual_override` 的记录即使 `old == new` 也会列出，显示原拒绝类型（如 `value_not_found`）和人工理由，便于读者区分“机器验证通过”和“人工确认放行”。
+- **人工确认豁免**：`status=manual_override` 的记录即使 `old == new` 也会列出，显示原拒绝类型（如 `value_not_found`）和人工理由，便于读者区分“机器验证通过”和“人工确认放行”。豁免行的“原内容”列显示原值，“修订后内容”列显示“未修改（保留原值）”（英文报告为 `Unchanged (original kept)`），不再重复原值。
 
 表格列为：修订方式、角色、对象、原内容、修订后内容、修订原因。文本修正会截断显示，完整内容仍在 `outputs/<role>.json` 的 `manual_adjustments` 和 `report/attempts/<NNN>/review.json` 中。
 

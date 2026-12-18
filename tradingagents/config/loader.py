@@ -6,6 +6,7 @@ from typing import Any
 import yaml
 
 from tradingagents.models.config import EffectiveConfig, ProvenanceField
+from tradingagents.utils import get_i18n
 
 
 def flatten(data: dict[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -24,7 +25,9 @@ def _load_yaml(path: Path | None) -> dict[str, Any]:
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
-        raise ValueError(f"config file must contain a mapping: {path}")
+        raise ValueError(
+            get_i18n().t("errors.config_mapping_required", path=path)
+        )
     return flatten(data)
 
 

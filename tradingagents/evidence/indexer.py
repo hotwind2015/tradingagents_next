@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from tradingagents.utils import get_i18n
 from tradingagents.models.evidence import EvidenceItem, EvidenceManifest
 
 logger = logging.getLogger("tradingagents.evidence.indexer")
@@ -248,16 +249,22 @@ class EvidenceIndexer:
         raw_description = ""
 
         if not raw_file.is_file():
-            load_error = f"raw evidence file not found: {raw_ref}"
+            load_error = get_i18n().t(
+                    "evidence.indexer.raw_file_not_found", path=raw_ref
+                )
         else:
             try:
                 loaded = json.loads(raw_file.read_text(encoding="utf-8"))
                 if not isinstance(loaded, dict):
-                    raise ValueError("raw evidence file must contain a JSON object")
+                    raise ValueError(
+                        get_i18n().t("evidence.indexer.raw_object_required")
+                    )
                 raw_data = loaded
                 raw_payload = raw_data.get("raw_payload", raw_data)
                 if not isinstance(raw_payload, dict):
-                    raise ValueError("raw_payload must be a JSON object")
+                    raise ValueError(
+                        get_i18n().t("evidence.indexer.payload_object_required")
+                    )
                 payload = raw_payload
                 available_fields = list(payload)
                 csv_value = payload.get("csv")
@@ -276,8 +283,16 @@ class EvidenceIndexer:
                 if isinstance(description, str):
                     raw_description = description
             except (OSError, json.JSONDecodeError, ValueError) as exc:
-                load_error = f"failed to load {raw_ref}: {exc}"
-                logger.warning("Evidence %s could not be indexed: %s", item.evidence_id, exc)
+                load_error = get_i18n().t(
+                    "evidence.indexer.load_failed", path=raw_ref, error=exc
+                )
+                logger.warning(
+                    get_i18n().t(
+                        "evidence.indexer.index_failed",
+                        evidence_id=item.evidence_id,
+                        error=exc,
+                    )
+                )
 
         params = dict(item.params)
         coverage = _coverage(payload, params, csv_value=payload.get("csv"))

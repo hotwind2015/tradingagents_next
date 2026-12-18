@@ -41,7 +41,11 @@ class DataRouter:
                 provided_types = getattr(provider, "provides", None)
                 if not provided_types or ev_type not in provided_types:
                     raise ValueError(
-                        f"Provider {provider_id} does not declare support for {ev_type}"
+                        i18n.t(
+                            "errors.provider_type_unsupported",
+                            provider_id=provider_id,
+                            evidence_type=ev_type,
+                        )
                     )
                 
                 req = DataRequest(evidence_type=ev_type, ticker=ticker, as_of=datetime.now().date())
@@ -50,13 +54,20 @@ class DataRouter:
                 for raw_ev in raw_evs:
                     if raw_ev.evidence_type != ev_type:
                         raise ValueError(
-                            f"Provider {provider_id} returned {raw_ev.evidence_type} "
-                            f"for requested evidence type {ev_type}"
+                            i18n.t(
+                                "errors.provider_type_mismatch",
+                                provider_id=provider_id,
+                                actual=raw_ev.evidence_type,
+                                expected=ev_type,
+                            )
                         )
                     if raw_ev.evidence_type not in provided_types:
                         raise ValueError(
-                            f"Provider {provider_id} returned undeclared evidence type "
-                            f"{raw_ev.evidence_type}"
+                            i18n.t(
+                                "errors.provider_type_undeclared",
+                                provider_id=provider_id,
+                                actual=raw_ev.evidence_type,
+                            )
                         )
 
                 usable_evs = []

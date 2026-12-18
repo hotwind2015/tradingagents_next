@@ -15,6 +15,7 @@ from langchain_core.messages import (
 )
 
 from tradingagents.llm.rate_limiter import message_tokens
+from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +225,11 @@ def prepare_messages_for_request(
             start_on="human",
         )
     except Exception as exc:
-        logger.warning("%s failed to trim messages: %s", role_id, exc)
+        logger.warning(
+            get_i18n().t(
+                "llm.trim_failed", role_id=role_id, error=exc
+            )
+        )
         trimmed = []
 
     if not trimmed or trimmed[-1] is not adjusted[-1]:
@@ -239,12 +244,13 @@ def prepare_messages_for_request(
             max_tokens=budget,
         )
         logger.warning(
-            "%s context trimmed to fit the model window: %s -> %s messages "
-            "(max_tokens=%s)",
-            role_id,
-            len(adjusted),
-            len(trimmed),
-            budget,
+            get_i18n().t(
+                "llm.context_trimmed",
+                role_id=role_id,
+                before=len(adjusted),
+                after=len(trimmed),
+                max_tokens=budget,
+            )
         )
     return trimmed
 

@@ -526,7 +526,7 @@ CLI 的 `--allow-unverified` 本身就是对该条 ref 的显式确认，记录�
 - 豁免项从 `rejected` 移入 `exempted`；若没有其他未豁免的 rejected 项，角色状态为 `partial`（不会标记为 `verified`），`downstream_allowed=true`，可继续下游。
 - 同角色其他真实错误仍照常 `rejected` 并阻断；豁免不改变默认阻断策略。
 - `tradingagents validation` 的文本和 JSON 输出会显示 `exempted` 数量与明细（ref、原 failure_kind、adjustment_id、人工理由）；日志也会记录豁免摘要。
-- 最终报告“附：报告修订记录”会把 `manual_override` 即使 `old == new` 也列为“人工确认豁免”，并显示原拒绝类型和人工理由。
+- 最终报告“附：报告修订记录”会把 `manual_override` 即使 `old == new` 也列为“人工确认豁免”，并显示原拒绝类型和人工理由；表格“原内容”列显示原值，“修订后内容”列显示“未修改（保留原值）”（英文报告为 `Unchanged (original kept)`），不重复原值。
 - 豁免是人工判断替代机器判断，存在人工误判/手误风险；确认前应核对证据原文和引用。若某类 `failure_kind` 频繁被豁免，应回流为解析器或规则改进项，而不是长期依赖豁免。
 
 ## 11. 未来 UI 的对应关系

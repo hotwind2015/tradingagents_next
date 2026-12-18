@@ -52,11 +52,16 @@ def add_validation_subparser(
     )
 
 
-def _load_role_outputs(run_dir: Path, role_filter: str | None) -> dict[str, RoleOutput]:
+def _load_role_outputs(run_dir: Path, role_filter: str | None, i18n: I18n) -> dict[str, RoleOutput]:
     outputs: dict[str, RoleOutput] = {}
     outputs_dir = run_dir / "outputs"
     if not outputs_dir.exists():
-        raise FileNotFoundError(f"Outputs directory not found: {outputs_dir}")
+        raise FileNotFoundError(
+            i18n.t(
+                "cli.subcommands.validation.outputs_dir_missing",
+                path=outputs_dir,
+            )
+        )
     for path in sorted(outputs_dir.glob("*.json")):
         if path.stem in _SKIP_OUTPUTS:
             continue
@@ -254,25 +259,42 @@ def _format_text(summary: dict, i18n: I18n) -> str:
             ]
             if report:
                 parts.append(
-                    f"| report {report.get('value')} {report.get('unit') or ''} "
-                    f"({report.get('period') or ''})"
+                    i18n.t(
+                        n("report_part"),
+                        value=report.get("value"),
+                        unit=report.get("unit") or "",
+                        period=report.get("period") or "",
+                    )
                 )
             if item.get("threshold_bound") is not None:
                 parts.append(
-                    f"| threshold bound {item.get('threshold_bound')} "
-                    f"{report.get('unit') or ''}"
+                    i18n.t(
+                        n("threshold_bound_part"),
+                        value=item.get("threshold_bound"),
+                        unit=report.get("unit") or "",
+                    )
                 )
             if nearest:
                 parts.append(
-                    f"| evidence {nearest.get('value')} "
-                    f"{report.get('unit') or ''}"
+                    i18n.t(
+                        n("evidence_part"),
+                        value=nearest.get("value"),
+                        unit=report.get("unit") or "",
+                    )
                 )
                 if nearest.get("context"):
-                    parts.append(f"| context: {str(nearest['context'])[:100]}")
+                    parts.append(
+                        i18n.t(
+                            n("context_part"),
+                            context=str(nearest["context"])[:100],
+                        )
+                    )
             if item.get("suggestion"):
                 parts.append(f"| {item.get('suggestion')}")
             if item.get("quote"):
-                parts.append(f"| quote: {str(item['quote'])[:120]}")
+                parts.append(
+                i18n.t(n("quote_part"), quote=str(item["quote"])[:120])
+            )
             lines.append(" ".join(parts))
         if rules:
             lines.append(
@@ -419,7 +441,7 @@ def run_validation_command(args: argparse.Namespace, i18n: I18n) -> int:
     try:
         runs_dir = Path(args.runs_dir) if args.runs_dir else get_env_settings().runs_dir
         run_dir = runs_dir / args.run_id
-        outputs = _load_role_outputs(run_dir, args.role)
+        outputs = _load_role_outputs(run_dir, args.role, i18n)
         _refresh_outputs(outputs, _load_evidence_view(run_dir))
         summary = _build_summary(args.run_id, outputs)
         review, review_path = _load_report_review(run_dir, getattr(args, "attempt", None))

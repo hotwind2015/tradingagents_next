@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable
 
 import yaml
 
+from tradingagents.utils import get_i18n
 from tradingagents.validation.models import RuleContext, RuleDefinition, ValidationIssue
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,10 @@ def _required_fields_checker(options: dict[str, Any]) -> Callable:
                     ValidationIssue(
                         rule_id="",
                         severity="warning",
-                        message=f"required field is empty: {field_name}",
+                        message=get_i18n().t(
+                            "validation.loader.required_field_empty",
+                            field=field_name,
+                        ),
                         location=field_name,
                     )
                 )
@@ -78,7 +82,9 @@ def _forbidden_terms_checker(options: dict[str, Any]) -> Callable:
             ValidationIssue(
                 rule_id="",
                 severity="error",
-                message=f"forbidden term found: {term}",
+                message=get_i18n().t(
+                    "validation.loader.forbidden_term_found", term=term
+                ),
                 location=target,
             )
             for term in hits
@@ -99,7 +105,9 @@ def _data_ref_status_checker(options: dict[str, Any]) -> Callable:
                 ValidationIssue(
                     rule_id="",
                     severity=str(options.get("severity") or "error"),
-                    message=f"data_ref_validation status is {status}",
+                    message=get_i18n().t(
+                        "validation.loader.data_ref_status", status=status
+                    ),
                     location="data_ref_validation",
                     blocking=bool(options.get("blocking", False)),
                 )
@@ -112,7 +120,9 @@ def _data_ref_status_checker(options: dict[str, Any]) -> Callable:
 def _narrative_regex_checker(options: dict[str, Any]) -> Callable:
     pattern = str(options.get("pattern") or "")
     if not pattern:
-        raise ValueError("narrative_regex rule requires options.pattern")
+        raise ValueError(
+            get_i18n().t("validation.loader.pattern_required")
+        )
 
     def check(ctx: RuleContext) -> list[ValidationIssue]:
         value = _get_field(ctx.output, "narrative")
@@ -122,7 +132,9 @@ def _narrative_regex_checker(options: dict[str, Any]) -> Callable:
                 ValidationIssue(
                     rule_id="",
                     severity="warning",
-                    message=f"narrative matched pattern: {pattern}",
+                    message=get_i18n().t(
+                        "validation.loader.narrative_pattern", pattern=pattern
+                    ),
                     location="narrative",
                 )
             ]
@@ -142,17 +154,29 @@ _YAML_CHECKERS: dict[str, Callable[[dict[str, Any]], Callable]] = {
 def _load_yaml_rule(path: Path) -> RuleDefinition | None:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"validation rule YAML must be a mapping: {path}")
+        raise ValueError(
+            get_i18n().t("validation.loader.yaml_mapping", path=path)
+        )
     rule_id = str(data.get("id") or "").strip()
     if not rule_id:
-        raise ValueError(f"validation rule YAML is missing id: {path}")
+        raise ValueError(
+            get_i18n().t("validation.loader.yaml_missing_id", path=path)
+        )
     rule_type = str(data.get("type") or "").strip()
     factory = _YAML_CHECKERS.get(rule_type)
     if factory is None:
-        raise ValueError(f"unknown validation rule type {rule_type!r}: {path}")
+        raise ValueError(
+            get_i18n().t(
+                "validation.loader.unknown_rule_type",
+                rule_type=rule_type,
+                path=path,
+            )
+        )
     options = data.get("options") or {}
     if not isinstance(options, dict):
-        raise ValueError(f"validation rule options must be a mapping: {path}")
+        raise ValueError(
+            get_i18n().t("validation.loader.options_mapping", path=path)
+        )
     check = factory(options)
     rule = RuleDefinition(
         rule_id=rule_id,
@@ -175,7 +199,9 @@ def _load_python_rule(path: Path) -> RuleDefinition | None:
     module_name = f"tradingagents_dynamic_rule_{path.stem}_{abs(hash(path))}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
-        raise ValueError(f"cannot load validation rule: {path}")
+        raise ValueError(
+            get_i18n().t("validation.loader.cannot_load", path=path)
+        )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
@@ -183,7 +209,7 @@ def _load_python_rule(path: Path) -> RuleDefinition | None:
     check = getattr(module, "check", None)
     if not rule_id or not callable(check):
         raise ValueError(
-            f"python validation rule must define RULE_ID and check(): {path}"
+            get_i18n().t("validation.loader.python_rule_contract", path=path)
         )
     return RuleDefinition(
         rule_id=rule_id,
@@ -239,7 +265,11 @@ def _load_directory(
             else:
                 continue
         except Exception as exc:
-            logger.error("Failed to load validation rule %s: %s", path, exc)
+            logger.error(
+                get_i18n().t(
+                    "validation.loader.load_failed", path=path, error=exc
+                )
+            )
             continue
         if rule is not None:
             loaded[rule.rule_id] = rule

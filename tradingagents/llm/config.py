@@ -195,7 +195,7 @@ def resolve_llm_config(
     优先级：tier 配置 > provider_args > models 级默认 > 环境变量 > provider 默认。
     """
     if tier not in {"quick", "deep"}:
-        raise ValueError(f"Unknown model tier: {tier}")
+        raise _error("errors.unknown_model_tier", tier=tier)
 
     tier_config: ModelTierConfig = getattr(models, tier)
     tier_values = _tier_values(tier_config)

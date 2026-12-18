@@ -10,6 +10,8 @@ from typing import Any
 from langchain_openai import ChatOpenAI
 from pydantic import Field
 
+from tradingagents.utils import get_i18n
+
 from tradingagents.llm.rate_limiter import (
     message_tokens,
     get_limiter,
@@ -66,12 +68,13 @@ class RateLimitedChatOpenAI(ChatOpenAI):
                     raise
                 wait_time = self.rate_limit_retry_delay * (2**attempt)
                 logger.warning(
-                    "LangChain LLM request rate-limited; retrying in %.0fs "
-                    "(attempt %d/%d): %s",
-                    wait_time,
-                    attempt + 1,
-                    self.rate_limit_retries,
-                    exc,
+                    get_i18n().t(
+                        "llm.langchain_rate_limited_retry",
+                        wait=wait_time,
+                        attempt=attempt + 1,
+                        total=self.rate_limit_retries,
+                        error=exc,
+                    )
                 )
                 time.sleep(wait_time)
 
@@ -111,12 +114,13 @@ class RateLimitedChatOpenAI(ChatOpenAI):
                     raise
                 wait_time = self.rate_limit_retry_delay * (2**attempt)
                 logger.warning(
-                    "Async LangChain LLM request rate-limited; retrying in %.0fs "
-                    "(attempt %d/%d): %s",
-                    wait_time,
-                    attempt + 1,
-                    self.rate_limit_retries,
-                    exc,
+                    get_i18n().t(
+                        "llm.async_langchain_rate_limited_retry",
+                        wait=wait_time,
+                        attempt=attempt + 1,
+                        total=self.rate_limit_retries,
+                        error=exc,
+                    )
                 )
                 await asyncio.sleep(wait_time)
 

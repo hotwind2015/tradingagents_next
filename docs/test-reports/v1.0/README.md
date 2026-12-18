@@ -12,7 +12,12 @@
 > （600036 / en-US）均通过，3 个 bug 全部 fixed，0 open。Round 05 V-005 逐项
 > 人工确认豁免专项已完成（2026-12-18）：ORCL run 端到端 + 定向 pytest 均通过，
 > 3 条人工确认豁免（r10/r17/dr51）在报告附录正确披露，0 open bug，既有校验
-> 体系未被破坏。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
+> 体系未被破坏。Round 06 发版前代码检查 + 重新跑 ORCL 已完成（2026-12-18）：31 文件
+> i18n/豁免行改动 diff 审阅确认仅文案来源迁移；i18n 669/669 key 一致、CLI 8 例双语、
+> py_compile 27 文件 + pytest 254 passed、豁免行展示 12 passed；新建 ORCL run
+> `20261218_025451_bd7d07` 经用户确认的 3 项修正/豁免后端到端通过，attempt 2 approved，
+> 豁免行新展示与产物一致性符合预期，旧 run `20261217_143746_6b34b4` 未修改，0 open bug。
+> 正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
@@ -23,6 +28,7 @@
 | [round-03](round-03/README.md) | 发版候选回归 | NVDA、JPM；600036、600519 | 已完成（4 passed / 0 open bug；2 fixed；数据核查见 [data-audit](round-03/data-audit.md)） |
 | [round-04](round-04/README.md) | 交叉语言专项 | NVDA（zh-CN）；600036（en-US） | 已完成（2 passed / 0 open bug；3 fixed） |
 | [round-05](round-05/README.md) | V-005 逐项人工确认豁免专项 | ORCL（zh-CN，`20261217_143746_6b34b4`） | 已完成（2 passed / 0 open bug；3 条豁免附录披露） |
+| [round-06](round-06/README.md) | 发版前代码检查 + 重新跑 ORCL | 31 文件 diff + ORCL（zh-CN，`20261218_025451_bd7d07`） | 已完成（6 passed / 0 open bug；豁免行新展示 + 端到端复验） |
 
 ## 执行规则
 
@@ -42,8 +48,13 @@
 - [x] Round 05 V-005 逐项人工确认豁免专项通过：ORCL run 端到端 + 定向 pytest（120 passed）
   均通过，3 条人工确认豁免（r10/r17/dr51）在报告附录正确披露，既有校验体系与默认
   阻断未被破坏（2/2 passed / 0 open bug）
+- [x] Round 06 发版前代码检查 + 重新跑 ORCL 通过：31 文件 diff 审阅仅文案来源迁移、i18n
+  669/669 key 一致、CLI 8 例双语、py_compile 27 文件 + pytest 254 passed、豁免行展示
+  12 passed；新建 ORCL run `20261218_025451_bd7d07` 经用户确认修正后端到端通过，attempt 2
+  approved，豁免行新展示与 full/body_sha256 一致性符合预期，旧 run 未修改（6/6 passed /
+  0 open bug）
 - [x] 每轮环境记录完整（session、模型、OpenCode、Python/OS、commit、配置、数据源）
-- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05 均 0 open）
+- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05/06 均 0 open）
 - [x] 已知限制与 release notes 一致
 
 ## Bug 汇总

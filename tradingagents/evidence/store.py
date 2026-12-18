@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from tradingagents.models.evidence import EvidenceItem, EvidenceManifest, sha256_payload
+from tradingagents.utils import get_i18n
 
 _TICKER_SUMMARY_PATTERN = re.compile(
     r"\bfor\s+([A-Za-z0-9][A-Za-z0-9._\-]*)\s*$"
@@ -74,7 +75,7 @@ class EvidenceStore:
 
     def append(self, item: EvidenceItem, raw_payload: dict[str, Any] | None = None) -> None:
         if item.self_hash:
-            raise ValueError("item is already sealed")
+            raise ValueError(get_i18n().t("evidence.store.sealed"))
         
         prev_hash = self.manifest.last_hash()
         item.seal(prev_hash)
@@ -142,8 +143,16 @@ class EvidenceStore:
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError as e:
-                raise IntegrityError(f"invalid JSON at line {line_num}: {e}")
+                raise IntegrityError(
+                    get_i18n().t(
+                        "evidence.store.invalid_json", line=line_num, error=e
+                    )
+                )
             if rec["prev_hash"] != prev:
-                raise IntegrityError(f"hash chain broken at {rec['ref']}")
+                raise IntegrityError(
+                    get_i18n().t(
+                        "evidence.store.hash_chain_broken", ref=rec["ref"]
+                    )
+                )
             prev = rec["self_hash"]
         return True

@@ -17,6 +17,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
+from tradingagents.utils import get_i18n
+
 logger = logging.getLogger(__name__)
 
 _NUMBER_PATTERN = re.compile(
@@ -145,10 +147,20 @@ def _load_units_config(path: Path | None = None) -> None:
     try:
         data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     except Exception as exc:  # noqa: BLE001 - config problems must not break runs
-        logger.warning("Failed to load units config %s: %s", config_path, exc)
+        logger.warning(
+            get_i18n().t(
+                "evidence.logs.units_config_load_failed",
+                path=config_path,
+                error=exc,
+            )
+        )
         return
     if not isinstance(data, dict):
-        logger.warning("Units config must be a mapping: %s", config_path)
+        logger.warning(
+            get_i18n().t(
+                "evidence.logs.units_config_mapping", path=config_path
+            )
+        )
         return
 
     corrections = data.get("corrections") or {}
@@ -293,13 +305,15 @@ _UNITLESS_KEYS = {_unit_key(key) for key in _UNITLESS_UNITS}
 def _require_text(item: Mapping[str, Any], key: str) -> str:
     value = item.get(key)
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"data_refs entry is missing non-empty {key}")
+        raise ValueError(
+            get_i18n().t("evidence.errors.missing_text", field=key)
+        )
     return value.strip()
 
 
 def _parse_number(value: Any) -> float:
     if isinstance(value, bool) or value is None:
-        raise ValueError("data_refs value must be numeric")
+        raise ValueError(get_i18n().t("evidence.errors.value_not_numeric"))
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
@@ -308,11 +322,11 @@ def _parse_number(value: Any) -> float:
             return float(text)
         except ValueError as exc:
             raise ValueError(
-                f"data_refs value must be a single number, got {value!r}; "
-                "split an interval into separate lower and upper refs and keep "
-                "non-numeric facts such as names or dates in narrative"
+                get_i18n().t(
+                    "evidence.errors.value_single_number", value=value
+                )
             ) from exc
-    raise ValueError("data_refs value must be numeric")
+    raise ValueError(get_i18n().t("evidence.errors.value_not_numeric"))
 
 
 def _coerce_optional_text(value: Any) -> str:
@@ -353,19 +367,21 @@ def normalize_data_refs(
     if raw_refs is None:
         return []
     if not isinstance(raw_refs, (list, tuple)):
-        raise ValueError("data_refs must be a list")
+        raise ValueError(get_i18n().t("evidence.errors.must_be_list"))
 
     normalized: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, item in enumerate(raw_refs, start=1):
         if not isinstance(item, Mapping):
-            raise ValueError("data_refs entries must be objects")
+            raise ValueError(get_i18n().t("evidence.errors.entries_objects"))
 
         ref_id = str(item.get("ref_id") or f"dr-{index:04d}").strip()
         if not ref_id:
-            raise ValueError("data_refs ref_id must not be empty")
+            raise ValueError(get_i18n().t("evidence.errors.ref_id_empty"))
         if ref_id in seen_ids:
-            raise ValueError(f"duplicate data_refs ref_id: {ref_id}")
+            raise ValueError(
+                get_i18n().t("evidence.errors.duplicate_ref_id", ref_id=ref_id)
+            )
         seen_ids.add(ref_id)
 
         metric = _require_text(item, "metric")
@@ -380,7 +396,9 @@ def normalize_data_refs(
             for evidence_id in evidence_ids
         ):
             raise ValueError(
-                f"data_refs entry {ref_id} requires a non-empty evidence_ids list"
+                get_i18n().t(
+                    "evidence.errors.evidence_ids_required", ref_id=ref_id
+                )
             )
 
         quote = item.get("quote")
@@ -1903,8 +1921,10 @@ def validate_output_data_refs(
         }
         fields["data_ref_validation"] = validation
         logger.warning(
-            "%s produced no data_refs; numeric traceability is missing",
-            role_id or getattr(output, "role_id", "role"),
+            get_i18n().t(
+                "evidence.logs.no_data_refs",
+                role_id=role_id or getattr(output, "role_id", "role"),
+            )
         )
         return validation
     refs: list[dict[str, Any]] = []
@@ -1986,45 +2006,55 @@ def validate_output_data_refs(
     if log:
         if validation["status"] != "verified":
             logger.warning(
-                "%s data_ref validation: status=%s verified=%s partial=%s rejected=%s exempted=%s",
-                label,
-                validation["status"],
-                len(validation["verified"]),
-                len(validation["partial"]),
-                len(validation["rejected"]),
-                len(validation.get("exempted", [])),
+                get_i18n().t(
+                    "evidence.logs.validation_summary",
+                    role_id=label,
+                    status=validation["status"],
+                    verified=len(validation["verified"]),
+                    partial=len(validation["partial"]),
+                    rejected=len(validation["rejected"]),
+                    exempted=len(validation.get("exempted", [])),
+                )
             )
         if validation.get("exempted"):
             logger.warning(
-                "%s data_ref validation exempted %s ref(s) by manual confirmation: %s",
-                label,
-                len(validation["exempted"]),
-                "; ".join(
-                    f"{item.get('ref_id')}: {item.get('failure_kind')} "
-                    f"({item.get('adjustment_id')})"
-                    for item in validation["exempted"]
-                ),
+                get_i18n().t(
+                    "evidence.logs.validation_exempted",
+                    role_id=label,
+                    count=len(validation["exempted"]),
+                    items="; ".join(
+                        f"{item.get('ref_id')}: {item.get('failure_kind')} "
+                        f"({item.get('adjustment_id')})"
+                        for item in validation["exempted"]
+                    ),
+                )
             )
         if validation["status"] == "rejected":
             logger.warning(
-                "%s data_ref validation rejected %s ref(s): %s",
-                label,
-                len(validation["rejected"]),
-                "; ".join(
-                    f"{item.get('ref_id')}: {item.get('reason')}"
-                    for item in validation["rejected"]
-                ),
+                get_i18n().t(
+                    "evidence.logs.validation_rejected",
+                    role_id=label,
+                    count=len(validation["rejected"]),
+                    items="; ".join(
+                        f"{item.get('ref_id')}: {item.get('reason')}"
+                        for item in validation["rejected"]
+                    ),
+                )
             )
         if narrative_conflicts:
             logger.warning(
-                "%s narrative still contains rejected data values: %s",
-                label,
-                ", ".join(narrative_conflicts),
+                get_i18n().t(
+                    "evidence.logs.narrative_conflicts",
+                    role_id=label,
+                    values=", ".join(narrative_conflicts),
+                )
             )
         elif validation["warnings"]:
             logger.warning(
-                "%s data_ref validation warnings: %s",
-                label,
-                "; ".join(validation["warnings"]),
+                get_i18n().t(
+                    "evidence.logs.validation_warnings",
+                    role_id=label,
+                    warnings="; ".join(validation["warnings"]),
+                )
             )
     return validation
