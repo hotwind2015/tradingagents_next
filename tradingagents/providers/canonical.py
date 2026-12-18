@@ -20,6 +20,8 @@ import re
 from datetime import datetime
 from typing import Any, Mapping
 
+from tradingagents.utils import get_i18n
+
 SCHEMA_VERSION = "1"
 
 _KLINE_FIELD_ALIASES = {
@@ -163,12 +165,17 @@ def envelope_warnings(
     for field in required:
         value = payload.get(field)
         if value is None or (isinstance(value, (str, list, dict)) and not value):
-            warnings.append(f"missing envelope field: {field}")
+            warnings.append(
+                get_i18n().t("providers.canonical.envelope_missing_field", field=field)
+            )
     if evidence_type == "financials_raw" and payload.get("csv"):
         for field in _ENVELOPE_PERIOD_METADATA:
             if field not in payload:
                 warnings.append(
-                    f"financials_raw payload is missing period metadata: {field}"
+                    get_i18n().t(
+                        "providers.canonical.envelope_missing_period_metadata",
+                        field=field,
+                    )
                 )
     return warnings
 
@@ -186,32 +193,39 @@ def canonical_schema_errors(
     errors: list[str] = []
     for field in _CANONICAL_REQUIRED[evidence_type]:
         if field not in payload:
-            errors.append(f"missing canonical field: {field}")
+            errors.append(
+                get_i18n().t("providers.canonical.schema_missing_field", field=field)
+            )
 
     if evidence_type == "market_raw_kline":
         rows = payload.get("data")
         if not isinstance(rows, list) or not rows:
-            errors.append("market_raw_kline.data must be a non-empty list")
+            errors.append(get_i18n().t("providers.canonical.schema_kline_nonempty"))
         elif not any(row.get("close") is not None for row in rows):
-            errors.append("market_raw_kline.data has no numeric close values")
+            errors.append(get_i18n().t("providers.canonical.schema_kline_no_close"))
     elif evidence_type == "market_indicators":
         values = payload.get("values")
         if not isinstance(values, Mapping) or not values:
-            errors.append("market_indicators.values must be a non-empty mapping")
+            errors.append(get_i18n().t("providers.canonical.schema_indicators_nonempty"))
     elif evidence_type == "market_verified_snapshot":
         if payload.get("price") is None and payload.get("close") is None:
-            errors.append("market_verified_snapshot requires price or close")
+            errors.append(get_i18n().t("providers.canonical.schema_snapshot_price"))
         if not payload.get("latest_date"):
-            errors.append("market_verified_snapshot requires latest_date")
+            errors.append(get_i18n().t("providers.canonical.schema_snapshot_date"))
     elif evidence_type in {"news_raw", "global_news_raw"}:
         articles = payload.get("articles")
         if not isinstance(articles, list):
-            errors.append(f"{evidence_type}.articles must be a list")
+            errors.append(
+                get_i18n().t(
+                    "providers.canonical.schema_articles_list",
+                    evidence_type=evidence_type,
+                )
+            )
     elif evidence_type == "macro_raw":
         data = payload.get("data")
         report = payload.get("report")
         if (not isinstance(data, list) or not data) and not isinstance(report, str):
-            errors.append("macro_raw requires data list or report text")
+            errors.append(get_i18n().t("providers.canonical.schema_macro"))
     return errors
 
 

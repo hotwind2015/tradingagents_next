@@ -17,7 +17,14 @@
 > py_compile 27 文件 + pytest 254 passed、豁免行展示 12 passed；新建 ORCL run
 > `20261218_025451_bd7d07` 经用户确认的 3 项修正/豁免后端到端通过，attempt 2 approved，
 > 豁免行新展示与产物一致性符合预期，旧 run `20261217_143746_6b34b4` 未修改，0 open bug。
-> 正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
+> Round 07 run.log warning/日志文案 i18n 复查（followup2）已完成（2026-12-18）：基线
+> `2302cf3` 上 9 文件 diff 审阅仅文案来源迁移、i18n 669→709 只增 key、py_compile + pytest
+> 254 passed、双语离线日志/CLI 抽查 en-US 与原英文逐字一致且 zh-CN 无硬编码英文、Round 06
+> 无回退，V1–V5 全 passed，0 open bug。Round 08 XOM（Exxon Mobil，美股能源）新标的端到端
+> 真实测试已完成（2026-12-18）：run `20261218_041222_f59982` 经 22 项证据确定的 adjust
+> 修订（无 allow_unverified）后端到端通过、报告定稿、校验门禁按设计工作；run.log 本地化
+> 发现 1 处 langchain_base 格式修复框架句未本地化（followup2 覆盖遗漏，轻量 [TEST_ISSUE]
+> 交接、非阻断）。0 程序 bug / 0 open bug。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
 
 ## 轮次索引
 
@@ -29,6 +36,8 @@
 | [round-04](round-04/README.md) | 交叉语言专项 | NVDA（zh-CN）；600036（en-US） | 已完成（2 passed / 0 open bug；3 fixed） |
 | [round-05](round-05/README.md) | V-005 逐项人工确认豁免专项 | ORCL（zh-CN，`20261217_143746_6b34b4`） | 已完成（2 passed / 0 open bug；3 条豁免附录披露） |
 | [round-06](round-06/README.md) | 发版前代码检查 + 重新跑 ORCL | 31 文件 diff + ORCL（zh-CN，`20261218_025451_bd7d07`） | 已完成（6 passed / 0 open bug；豁免行新展示 + 端到端复验） |
+| [round-07](round-07/README.md) | run.log warning/日志文案 i18n 复查 | 9 文件 diff（基线 `2302cf3`） | 已完成（V1–V5 全 passed / 0 open bug；双语离线抽查 + Round 06 不回退） |
+| [round-08](round-08/README.md) | XOM 新标的端到端真实测试（美股能源） | XOM（zh-CN，`20261218_041222_f59982`） | 已完成（端到端 passed / 22 项证据修订 / 1 轻量 i18n 覆盖遗漏交接 / 0 open bug） |
 
 ## 执行规则
 
@@ -53,8 +62,17 @@
   12 passed；新建 ORCL run `20261218_025451_bd7d07` 经用户确认修正后端到端通过，attempt 2
   approved，豁免行新展示与 full/body_sha256 一致性符合预期，旧 run 未修改（6/6 passed /
   0 open bug）
+- [x] Round 07 run.log warning/日志文案 i18n 复查通过：基线 `2302cf3` 上 9 文件 diff 仅
+  文案来源迁移、机器契约/逻辑/门禁/格式不变；i18n 669→709 只增 key；py_compile + pytest
+  254 passed；双语离线日志/CLI 抽查 en-US 与原英文逐字一致、zh-CN 无硬编码英文、无 raw
+  key、退出码一致；Round 06 豁免行/产物无回退（V1–V5 全 passed / 0 open bug）
+- [x] Round 08 XOM 新标的端到端真实测试通过：`20261218_041222_f59982` 经 22 项证据确定
+  修订（3 10x + 8 派生 + research_manager 10 抄录 + 1 narrative，无 allow_unverified）后
+  端到端成功、报告定稿；默认阻断/PM section_patch 覆盖 high/analysis issue 按设计放行；
+  final.md sha=full_sha256、adjustment_log.count=22 一致；run.log 28 条 27 条本地化、
+  1 处 langchain_base 格式修复框架句英文未本地化（轻量 TEST_ISSUE 交接、非阻断）
 - [x] 每轮环境记录完整（session、模型、OpenCode、Python/OS、commit、配置、数据源）
-- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05/06 均 0 open）
+- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05/06/07/08 均 0 open）
 - [x] 已知限制与 release notes 一致
 
 ## Bug 汇总
@@ -80,6 +98,7 @@
 | R04-BUG-001 | 04 | en-US missing i18n keys providers.akshare.news.* -> raw-key evidence summaries | fixed |
 | R04-BUG-002 | 04 | en-US finalize blocked: PM literal_replacements ASCII space vs draft U+202F -> stale_target; 10 impact=analysis 10x errors | fixed |
 | R04-BUG-003 | 04 | en-US finalize still blocked: analysis_issues gate ignores _issue_addressed, 10 fully-fixed analysis issues still fail finalize | fixed |
+| R08-ISSUE-001 | 08 | langchain_base output-format-repair log sentence not localized (followup2 same-pattern coverage gap, non-blocking) | open (TEST_ISSUE, handed off) |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 

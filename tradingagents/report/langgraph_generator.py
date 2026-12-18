@@ -38,7 +38,7 @@ from tradingagents.report.validation import (
     validate_report,
 )
 from tradingagents.prompt.renderer import PromptRenderer
-from tradingagents.utils import set_i18n
+from tradingagents.utils import get_i18n, set_i18n
 from tradingagents.utils.debug import log_exception
 
 
@@ -129,9 +129,11 @@ class SafeToolNode(ToolNode):
                 tokens_after=count_tokens(str(result.content)),
             )
             logger.warning(
-                "[REPORTER][TOOL] %s output truncated from %s tokens",
-                tool_name,
-                before,
+                get_i18n().t(
+                    "report.langgraph.tool_output_truncated",
+                    tool=tool_name,
+                    tokens=before,
+                )
             )
         return result
 

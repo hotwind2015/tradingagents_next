@@ -414,6 +414,8 @@ evidence:
     invalid_alias: "Invalid alias for {canonical_type} in {path}; expected evidence_type or selector mapping"
     alias_missing_evidence_type: "Alias for {canonical_type} must include evidence_type: {path}"
 report:
+  langgraph:
+    tool_output_truncated: "[REPORTER][TOOL] {tool} output truncated from {tokens} tokens"
   title: "AI Investment Analysis Report"
   generated_at: "Generated"
   run_id: "Run ID"
@@ -646,6 +648,18 @@ providers:
   stocktwits:
     social:
       stocktwits_summary: "StockTwits sentiment: {bullish} bullish, {bearish} bearish, {unlabeled} neutral"
+      fetch_failed: "StockTwits fetch failed for {ticker}: {error}"
+  canonical:
+    envelope_missing_field: "missing envelope field: {field}"
+    envelope_missing_period_metadata: "financials_raw payload is missing period metadata: {field}"
+    schema_missing_field: "missing canonical field: {field}"
+    schema_kline_nonempty: "market_raw_kline.data must be a non-empty list"
+    schema_kline_no_close: "market_raw_kline.data has no numeric close values"
+    schema_indicators_nonempty: "market_indicators.values must be a non-empty mapping"
+    schema_snapshot_price: "market_verified_snapshot requires price or close"
+    schema_snapshot_date: "market_verified_snapshot requires latest_date"
+    schema_articles_list: "{evidence_type}.articles must be a list"
+    schema_macro: "macro_raw requires data list or report text"
   reddit:
     social:
       reddit_summary: "Reddit discussions..."
@@ -703,6 +717,31 @@ validation:
     dimension_flag: "Flag"
     dimension_unknown: "This metric"
     threshold_claim: "The quote only gives a threshold or approximate amount (over/at least/near/under), not an exact figure. Using that bound as value (for example 超千万元 -> 1000 万元) will be marked partial with a warning; alternatively use an exact value from the evidence."
+    reason_unknown_evidence: "unknown evidence IDs: {ids}"
+    reason_evidence_unavailable: "cited evidence {evidence_id} is unavailable: {error}"
+    reason_derived_no_formula: "derived value has no formula/inputs"
+    reason_source_path_mismatch: "source_path value does not match data_ref value"
+    reason_basis_mismatch: "source_path field label does not match metric/basis: {label}"
+    reason_threshold_mismatch: "value does not match the threshold bound in the quote"
+    reason_value_unit_mismatch: "reported value/unit does not match the amount in the quote"
+    reason_value_not_found: "value was not found in the cited evidence"
+    suggestion_10x_quote: "report {value:g} {unit} looks like a 10x scale error; the quote explicitly contains {quoted:g} {unit}"
+    suggestion_10x_evidence: "report {value:g} {unit} looks like a 10x scale error; closest evidence value is {closest:g} {unit}"
+    suggestion_10x_ambiguous: "report {value:g} {unit} has multiple possible 10x matches in the evidence: {candidates}; inspect the quote/context and choose the correct value"
+    suggestion_10x_uncertain: "report {value:g} {unit} has a possible 10x match but it is not unambiguous; inspect the quote, period, and context before adjusting"
+    suggestion_value_not_found: "value was not found in the cited evidence; check the evidence or provide a verbatim quote/source_path"
+    suggestion_evidence_unavailable: "the cited evidence is an error or unavailable payload; use another evidence record or report this as a data gap"
+    suggestion_unknown_evidence: "use an evidence ID that exists in this run; see the evidence manifest for allowed IDs"
+    suggestion_source_path_mismatch: "source_path resolved to a different value; check the field/path or remove source_path and provide a verbatim quote"
+    suggestion_basis_mismatch: "source_path field label does not match metric/basis; use the matching consolidated or attributable field"
+    suggestion_derived_unverified: "derived value has no formula/inputs; add formula and inputs or provide a source_path to a verified field"
+    warn_derived_not_recomputed: "{ref_id}: derived fact was not independently recomputed"
+    warn_nondate_not_verified: "{ref_id}: non-numeric date/period fact was not independently verified with a verbatim quote"
+    warn_quote_not_verbatim: "{ref_id}: quote was not found verbatim; falling back to value/source_path verification"
+    warn_threshold_bound: "{ref_id}: quote states a {semantics} bound ({expression}); value {value:g} {unit} is treated as the stated bound, not an exact verified figure"
+    warn_negative_sign: "{ref_id}: negative sign was not found as a literal; value matched by absolute amount and direction context"
+    warn_negative_magnitude: "{ref_id}: evidence contains the negative of the reported magnitude; value matched by absolute amount"
+    warn_period_basis: "{ref_id}: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
 
   engine:
     rule_failed: "Validation rule {rule_id} failed for {role_id}: {error}"
@@ -736,3 +775,9 @@ llm:
   owner_async_rate_limited_retry: "{owner} async LLM request rate-limited; retrying in {wait}s (attempt {attempt}/{total}): {error}"
   trim_failed: "{role_id} failed to trim messages: {error}"
   context_trimmed: "{role_id} context trimmed to fit the model window: {before} -> {after} messages (max_tokens={max_tokens})"
+roles:
+  langchain_base:
+    tool_output_truncated: "{role_id} tool output {tool} truncated from {tokens} tokens to fit the model context window"
+  project_manager:
+    review_format_repair: "{role} [OUTPUT] review failed validation; attempting one bounded format repair: {error}"
+    review_attempt_started: "Starting report review attempt {attempt}; previous attempts remain under report/attempts."

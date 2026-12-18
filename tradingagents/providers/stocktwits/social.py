@@ -103,7 +103,13 @@ class StockTwitsSocialProvider:
             with urlopen(req_obj, timeout=self.timeout) as resp:
                 data = json.loads(resp.read())
         except (OSError, json.JSONDecodeError) as exc:
-            logger.warning("StockTwits fetch failed for %s: %s", ticker, exc)
+            logger.warning(
+                get_i18n().t(
+                    "providers.stocktwits.social.fetch_failed",
+                    ticker=ticker,
+                    error=exc,
+                )
+            )
             return []
         
         fetched = data.get("messages", []) if isinstance(data, dict) else []

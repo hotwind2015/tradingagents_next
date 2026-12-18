@@ -137,3 +137,50 @@
 3. **默认 locale 为 `zh-CN`**：未显式 `set_i18n()` 的测试会得到中文文案，写断言时优先使用与语言无关的数值/字段名 token。
 4. **本地忽略的测试**：`tests/` 断言调整仅用于本次本地验证，不入主仓库；主 session 汇总时无需处理。
 5. **行为语义**：本专项**未改**任何异常类型、错误语义、退出码、校验逻辑、默认阻断策略或数据格式；仅替换用户可见文案来源。`adjustment_log` 豁免行仅改变附录展示文案，未改写入 `manual_adjustments` 的数据。
+
+## 8. 补充任务：Run 06 新 ORCL run.log 用户可见 WARNING/ERROR 复查（followup2）
+
+> 基线：`2302cf3 feat(i18n): localize user-visible CLI, log, and error messages`（Round 06 测试已通过，工作区干净）。
+> 触发：`runs/20261218_025451_bd7d07/run.log`（含 resume）暴露首批迁移后仍残留的硬编码展示文案。
+> 任务书：`.planning/tasks/prerelease-i18n-code-followup2.md`。
+
+### 8.1 复查结论与分类
+
+对 run.log 全部 42 条 WARNING/ERROR 逐条溯源，结论如下：
+
+- **已 i18n、无需改动**：`validation.engine` 的 `{role} 校验：{status}（{count} 条问题）；详情见角色输出` 与 `{role} 校验未通过：`（key `validation.engine.validation_summary` / `validation_rejected`；其中 `warning`/`failed` 为机器 status token，保留）；`roles.debate` 的论点引用超限告警（`run.debate_evidence_per_claim_limit` 等）；`run.data_router` 的「数据提供者…未返回可用证据」「证据类型…已跳过」；上游阻断 `[ERROR]`。用户列出的这几类在本基线上**已完成本地化**，本次未重复改。
+- **本次迁移（user-visible 展示文案）**：见 §8.2。
+- **继续保持跳过（机器契约/审计契约）**：`report/validation.py` 的 `literal replacement #N is missing non-empty new text` 等错误串——它们是 `report_review.json` 的审计契约并被测试按稳定 token 断言，仍以英文原文写入；本次只本地化其外层展示框架（`PROJECT_MANAGER[OUTPUT] review failed validation; ...`、`PM 审核失败：...` 的框架已 i18n）。其余 `providers/*`（reddit / alpha_vantage / akshare 等）本轮 run.log 未出现，仍按 §4「第三方适配器诊断日志」跳过；本次仅将用户点名的 `stocktwits` 提升为可本地化。
+
+### 8.2 迁移清单（8 个源文件，双 catalog 各 +40 叶子 key，669 → 709）
+
+| 文件 | 迁移内容 | 新增 key |
+|------|----------|----------|
+| `providers/canonical.py` | `envelope_warnings()` / `canonical_schema_errors()` 的全部英文串（run.log `tradingagents.data` 信封/_schema 告警的来源） | `providers.canonical.envelope_missing_field / envelope_missing_period_metadata / schema_*`（10 keys） |
+| `providers/stocktwits/social.py` | `StockTwits fetch failed for {ticker}: {error}`（用户点名） | `providers.stocktwits.social.fetch_failed` |
+| `roles/langchain_base.py` | `{role} tool output {tool} truncated from {tokens} tokens ...` | `roles.langchain_base.tool_output_truncated` |
+| `roles/project_manager.py` | `[OUTPUT] review failed validation; attempting one bounded format repair` / `Starting report review attempt N ...` | `roles.project_manager.review_format_repair / review_attempt_started` |
+| `report/langgraph_generator.py` | `[REPORTER][TOOL] {tool} output truncated ...` | `report.langgraph.tool_output_truncated` |
+| `evidence/data_refs.py` | 全部 `rejected[].reason` / `suggestion` / `warnings` 的人类可读文案：`reported value/unit does not match ...`、`value was not found ...`、`looks like a 10x scale error ...`、`not unambiguous`、`unknown evidence IDs`、`does not match metric/basis`、各类上下文 warning 等（25 keys） | `validation.data_refs.reason_* / suggestion_* / warn_*` |
+
+关键设计：`failure_kind` 机器标识（`value_scale_mismatch`、`value_not_found` 等）、JSON 字段结构与类型、`closest_matches` / `suggestion_adjustment` 结构、校验分支与默认阻断策略**全部不变**；只把 humans 可读的 `reason` / `suggestion` / warning 文本改为 `get_i18n().t()`。en-US 文案与原英文逐字一致（离线渲染核对），确保「只改文案来源、不改语义」。
+
+### 8.3 验证
+
+| 验证项 | 命令 | 结果 |
+|--------|------|------|
+| 语法 | `py_compile $(git diff --name-only -- '*.py')` | exit 0 |
+| i18n parity | `i18n_check.py` | 双 catalog 各 **709** 叶子 key；零缺失、零非字符串叶子、占位符一致、源码引用 key 全部存在 |
+| 定向测试 | `pytest -q tests/evidence tests/run tests/validation tests/cli tests/report/test_adjustment_log.py tests/report/test_literal_replacements.py tests/roles tests/llm` | **254 passed** |
+| 离线双语日志抽查 | 临时 `log_spotcheck.py`（不联网、不跑 LLM）设置 zh-CN / en-US 后渲染信封告警、schema 告警、stocktwits 失败、工具输出截断、审核 attempt、10x 建议 | 两语言均无 raw key；en-US 与旧 run.log 英文逐字一致 |
+| CLI 帮助/错误抽查 | `--lang zh-CN/en-US validation --help` 与 `validation --run-id missing --runs-dir <empty>` | 帮助 exit 0；错误 exit 1，文案双语正确 |
+| en-US 文案等价 | `i18n_render_check.py` 直接渲染关键 reason/suggestion | en-US 与原硬编码英文逐字一致，zh-CN 正确 |
+
+本地忽略测试中因文案 i18n 化调整的断言（均在 `tests/`，不入库）：
+
+- `tests/evidence/test_data_refs.py`（8 处）：改用与语言无关的 `ref_id` / `evidence_id` / 数值 token（`dr-0001`、`ev-9999`、`14.76`、`18.75`、`source_path`）断言；
+- `tests/run/test_adjustments.py`：`test_apply_adjustment_rejects_value_not_in_evidence` 内临时 `set_i18n("en-US")`（try/finally 还原），保留原英文 `match="value was not found"`。
+
+### 8.4 行为语义确认
+
+本补充任务**未改**任何异常类型、错误语义、退出码、校验逻辑、默认阻断策略或 JSON schema；`failure_kind` 与审计契约 token 保持英文稳定。改动仅为用户可见展示文案来源，并新增双语音节 key。工作区改动未 commit，待主 session 汇总。

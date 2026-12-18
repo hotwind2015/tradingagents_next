@@ -560,11 +560,12 @@ class LangChainAnalystMixin:
                             tokens_after=count_tokens(result_text),
                         )
                         logger.warning(
-                            "%s tool output %s truncated from %s tokens to fit "
-                            "the model context window",
-                            role_id,
-                            tool_name,
-                            before,
+                            get_i18n().t(
+                                "roles.langchain_base.tool_output_truncated",
+                                role_id=role_id,
+                                tool=tool_name,
+                                tokens=before,
+                            )
                         )
                     messages.append(
                         ToolMessage(

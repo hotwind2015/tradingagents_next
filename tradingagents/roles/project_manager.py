@@ -303,10 +303,11 @@ class ProjectManager(RoleBase):
             if max_output_repairs == 0:
                 raise
             logger.warning(
-                "%s[OUTPUT] review failed validation; attempting one bounded "
-                "format repair: %s",
-                self.role_id.upper(),
-                validation_error,
+                get_i18n().t(
+                    "roles.project_manager.review_format_repair",
+                    role=self.role_id.upper(),
+                    error=validation_error,
+                )
             )
             repaired = LangChainAnalystMixin._repair_output(
                 llm=llm,
@@ -620,9 +621,10 @@ class ProjectManager(RoleBase):
         review_id = f"rr-{attempt:04d}"
         if attempt > 1:
             logger.warning(
-                "Starting report review attempt %s; previous attempts remain "
-                "under report/attempts.",
-                attempt,
+                get_i18n().t(
+                    "roles.project_manager.review_attempt_started",
+                    attempt=attempt,
+                )
             )
         attempt_path = (
             Path(ctx.run_dir) / "report" / "attempts" / f"{attempt:03d}" / "review.json"

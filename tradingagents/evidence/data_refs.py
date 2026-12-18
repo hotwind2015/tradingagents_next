@@ -1192,9 +1192,11 @@ def _build_rejection(
         if quote_candidate is not None:
             details["closest_matches"].insert(0, quote_candidate)
             details["failure_kind"] = "value_scale_mismatch"
-            details["suggestion"] = (
-                f"report {value:g} {unit} looks like a 10x scale error; "
-                f"the quote explicitly contains {quote_candidate['value']:g} {unit}"
+            details["suggestion"] = get_i18n().t(
+                "validation.data_refs.suggestion_10x_quote",
+                value=value,
+                unit=unit,
+                quoted=quote_candidate["value"],
             )
             details["suggestion_adjustment"] = {
                 "field": "value",
@@ -1219,9 +1221,11 @@ def _build_rejection(
                 if value < 0:
                     expected = -expected
                 details["failure_kind"] = "value_scale_mismatch"
-                details["suggestion"] = (
-                    f"report {value:g} {unit} looks like a 10x scale error; "
-                    f"closest evidence value is {nearest['value']:g} {unit}"
+                details["suggestion"] = get_i18n().t(
+                    "validation.data_refs.suggestion_10x_evidence",
+                    value=value,
+                    unit=unit,
+                    closest=nearest["value"],
                 )
                 details["suggestion_adjustment"] = {
                     "field": "value",
@@ -1235,48 +1239,43 @@ def _build_rejection(
                     for item in scale_matches
                 )
                 details["failure_kind"] = "value_scale_ambiguous"
-                details["suggestion"] = (
-                    f"report {value:g} {unit} has multiple possible 10x matches "
-                    f"in the evidence: {candidates}; inspect the quote/context and "
-                    "choose the correct value"
+                details["suggestion"] = get_i18n().t(
+                    "validation.data_refs.suggestion_10x_ambiguous",
+                    value=value,
+                    unit=unit,
+                    candidates=candidates,
                 )
             elif scale_matches:
-                details["suggestion"] = (
-                    f"report {value:g} {unit} has a possible 10x match but it is "
-                    "not unambiguous; inspect the quote, period, and context "
-                    "before adjusting"
+                details["suggestion"] = get_i18n().t(
+                    "validation.data_refs.suggestion_10x_uncertain",
+                    value=value,
+                    unit=unit,
                 )
             else:
-                details["suggestion"] = (
-                    "value was not found in the cited evidence; check the evidence "
-                    "or provide a verbatim quote/source_path"
+                details["suggestion"] = get_i18n().t(
+                    "validation.data_refs.suggestion_value_not_found"
                 )
     elif failure_kind == "evidence_unavailable":
-        details["suggestion"] = (
-            "the cited evidence is an error or unavailable payload; use another "
-            "evidence record or report this as a data gap"
+        details["suggestion"] = get_i18n().t(
+            "validation.data_refs.suggestion_evidence_unavailable"
         )
     elif failure_kind == "unknown_evidence":
-        details["suggestion"] = (
-            "use an evidence ID that exists in this run; "
-            "see the evidence manifest for allowed IDs"
+        details["suggestion"] = get_i18n().t(
+            "validation.data_refs.suggestion_unknown_evidence"
         )
     elif failure_kind == "source_path_mismatch":
-        details["suggestion"] = (
-            "source_path resolved to a different value; check the field/path "
-            "or remove source_path and provide a verbatim quote"
+        details["suggestion"] = get_i18n().t(
+            "validation.data_refs.suggestion_source_path_mismatch"
         )
     elif failure_kind == "basis_mismatch":
-        details["suggestion"] = (
-            "source_path field label does not match metric/basis; use the "
-            "matching consolidated or attributable field"
+        details["suggestion"] = get_i18n().t(
+            "validation.data_refs.suggestion_basis_mismatch"
         )
     elif failure_kind == "unsupported_unit":
         details["suggestion"] = _unsupported_unit_suggestion(ref, details)
     elif failure_kind == "derived_unverified":
-        details["suggestion"] = (
-            "derived value has no formula/inputs; add formula and inputs "
-            "or provide a source_path to a verified field"
+        details["suggestion"] = get_i18n().t(
+            "validation.data_refs.suggestion_derived_unverified"
         )
     return details
 
@@ -1580,7 +1579,10 @@ def validate_data_refs(
                 _build_rejection(
                     ref,
                     "unknown_evidence",
-                    "unknown evidence IDs: " + ", ".join(missing),
+                    get_i18n().t(
+                        "validation.data_refs.reason_unknown_evidence",
+                        ids=", ".join(missing),
+                    ),
                     evidence_view,
                     evidence_ids=evidence_ids,
                 )
@@ -1598,7 +1600,11 @@ def validate_data_refs(
                 _build_rejection(
                     ref,
                     "evidence_unavailable",
-                    f"cited evidence {evidence_id} is unavailable: {error}",
+                    get_i18n().t(
+                        "validation.data_refs.reason_evidence_unavailable",
+                        evidence_id=evidence_id,
+                        error=error,
+                    ),
                     evidence_view,
                     evidence_ids=evidence_ids,
                 )
@@ -1609,7 +1615,10 @@ def validate_data_refs(
             # Derived facts need formula evaluation, which is a later step.
             partial.append(ref_id)
             warnings.append(
-                f"{ref_id}: derived fact was not independently recomputed"
+                get_i18n().t(
+                    "validation.data_refs.warn_derived_not_recomputed",
+                    ref_id=ref_id,
+                )
             )
             continue
 
@@ -1618,7 +1627,7 @@ def validate_data_refs(
                 _build_rejection(
                     ref,
                     "derived_unverified",
-                    "derived value has no formula/inputs",
+                    get_i18n().t("validation.data_refs.reason_derived_no_formula"),
                     evidence_view,
                 )
             )
@@ -1640,8 +1649,10 @@ def validate_data_refs(
                     continue
             partial.append(ref_id)
             warnings.append(
-                f"{ref_id}: non-numeric date/period fact was not independently "
-                "verified with a verbatim quote"
+                get_i18n().t(
+                    "validation.data_refs.warn_nondate_not_verified",
+                    ref_id=ref_id,
+                )
             )
             continue
 
@@ -1661,8 +1672,10 @@ def validate_data_refs(
                 )
             if not quote_ok:
                 warnings.append(
-                    f"{ref_id}: quote was not found verbatim; falling back to "
-                    "value/source_path verification"
+                    get_i18n().t(
+                        "validation.data_refs.warn_quote_not_verbatim",
+                        ref_id=ref_id,
+                    )
                 )
 
         source_path = str(ref.get("source_path") or "").strip()
@@ -1677,7 +1690,9 @@ def validate_data_refs(
                     _build_rejection(
                         ref,
                         "source_path_mismatch",
-                        "source_path value does not match data_ref value",
+                        get_i18n().t(
+                            "validation.data_refs.reason_source_path_mismatch"
+                        ),
                         evidence_view,
                         source_path_value=resolved,
                     )
@@ -1694,9 +1709,9 @@ def validate_data_refs(
                         _build_rejection(
                             ref,
                             "basis_mismatch",
-                            (
-                                "source_path field label does not match metric/basis: "
-                                f"{label}"
+                            get_i18n().t(
+                                "validation.data_refs.reason_basis_mismatch",
+                                label=label,
                             ),
                             evidence_view,
                             source_path_value=resolved,
@@ -1723,11 +1738,14 @@ def validate_data_refs(
                     }
                 )
                 warnings.append(
-                    f"{ref_id}: quote states a "
-                    f"{matched_threshold['semantics']} bound "
-                    f"({matched_threshold['expression']}); value {value:g} "
-                    f"{unit} is treated as the stated bound, not an exact "
-                    "verified figure"
+                    get_i18n().t(
+                        "validation.data_refs.warn_threshold_bound",
+                        ref_id=ref_id,
+                        semantics=matched_threshold["semantics"],
+                        expression=matched_threshold["expression"],
+                        value=value,
+                        unit=unit,
+                    )
                 )
                 continue
             # Threshold wording is the only anchor. A value that is not even
@@ -1737,7 +1755,7 @@ def validate_data_refs(
                 _build_rejection(
                     ref,
                     "value_not_found",
-                    "value does not match the threshold bound in the quote",
+                    get_i18n().t("validation.data_refs.reason_threshold_mismatch"),
                     evidence_view,
                 )
             )
@@ -1766,15 +1784,19 @@ def validate_data_refs(
             for amount in quote_amounts
         ):
             warnings.append(
-                f"{ref_id}: negative sign was not found as a literal; "
-                "value matched by absolute amount and direction context"
+                get_i18n().t(
+                    "validation.data_refs.warn_negative_sign",
+                    ref_id=ref_id,
+                )
             )
         if quote_amounts and not quote_amount_ok and quote_dimension == "amount":
             rejected.append(
                 _build_rejection(
                     ref,
                     "value_not_found",
-                    "reported value/unit does not match the amount in the quote",
+                    get_i18n().t(
+                        "validation.data_refs.reason_value_unit_mismatch"
+                    ),
                     evidence_view,
                 )
             )
@@ -1789,8 +1811,10 @@ def validate_data_refs(
             )
             if value_found:
                 warnings.append(
-                    f"{ref_id}: negative sign was not found as a literal; "
-                    "value matched by absolute amount and direction context"
+                        get_i18n().t(
+                            "validation.data_refs.warn_negative_sign",
+                            ref_id=ref_id,
+                        )
                 )
         elif not value_found and value > 0:
             value_found = any(
@@ -1798,8 +1822,10 @@ def validate_data_refs(
             )
             if value_found:
                 warnings.append(
-                    f"{ref_id}: evidence contains the negative of the reported "
-                    "magnitude; value matched by absolute amount"
+                    get_i18n().t(
+                        "validation.data_refs.warn_negative_magnitude",
+                        ref_id=ref_id,
+                    )
                 )
         if not value_found:
             if not _unit_supported(unit):
@@ -1811,7 +1837,7 @@ def validate_data_refs(
             rejection = _build_rejection(
                 ref,
                 failure_kind,
-                "value was not found in the cited evidence",
+                get_i18n().t("validation.data_refs.reason_value_not_found"),
                 evidence_view,
             )
             rejected.append(rejection)
@@ -1822,8 +1848,10 @@ def validate_data_refs(
         else:
             partial.append(ref_id)
             warnings.append(
-                f"{ref_id}: value found, but period/basis were not independently "
-                "verified; provide a verbatim quote or source_path for full verification"
+                get_i18n().t(
+                    "validation.data_refs.warn_period_basis",
+                    ref_id=ref_id,
+                )
             )
 
     if rejected:

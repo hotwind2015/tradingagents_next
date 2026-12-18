@@ -414,6 +414,8 @@ evidence:
     invalid_alias: "{canonical_type} 的别名无效（{path}）；应为 evidence_type 或 selector 映射"
     alias_missing_evidence_type: "{canonical_type} 的别名必须包含 evidence_type：{path}"
 report:
+  langgraph:
+    tool_output_truncated: "[REPORTER][TOOL] {tool} 输出从 {tokens} tokens 截断"
   title: "智能投研分析报告"
   generated_at: "生成时间"
   run_id: "运行 ID"
@@ -646,6 +648,18 @@ providers:
   stocktwits:
     social:
       stocktwits_summary: "StockTwits 情绪：{bullish} 看涨，{bearish} 看跌，{unlabeled} 中性"
+      fetch_failed: "StockTwits 获取 {ticker} 失败：{error}"
+  canonical:
+    envelope_missing_field: "缺少信封字段：{field}"
+    envelope_missing_period_metadata: "financials_raw 载荷缺少期间元数据：{field}"
+    schema_missing_field: "缺少 canonical 字段：{field}"
+    schema_kline_nonempty: "market_raw_kline.data 必须是非空列表"
+    schema_kline_no_close: "market_raw_kline.data 没有数值型 close 值"
+    schema_indicators_nonempty: "market_indicators.values 必须是非空映射"
+    schema_snapshot_price: "market_verified_snapshot 需要 price 或 close"
+    schema_snapshot_date: "market_verified_snapshot 需要 latest_date"
+    schema_articles_list: "{evidence_type}.articles 必须是列表"
+    schema_macro: "macro_raw 需要 data 列表或 report 文本"
   reddit:
     social:
       reddit_summary: "Reddit 讨论..."
@@ -701,6 +715,31 @@ validation:
     dimension_flag: "标记"
     dimension_unknown: "该指标"
     threshold_claim: "quote 只给出阈值或近似金额（超/至少/近/不足等），不是精确值；若把该边界值作为 value（例如“超千万元”对应 1000 万元），校验会标记为 partial 并保留 warning；也可以改用证据中的精确数值。"
+    reason_unknown_evidence: "未知证据 ID：{ids}"
+    reason_evidence_unavailable: "引用的证据 {evidence_id} 不可用：{error}"
+    reason_derived_no_formula: "派生值没有 formula/inputs"
+    reason_source_path_mismatch: "source_path 值与 data_ref 值不一致"
+    reason_basis_mismatch: "source_path 字段标签与 metric/basis 不一致：{label}"
+    reason_threshold_mismatch: "值与 quote 中的阈值边界不一致"
+    reason_value_unit_mismatch: "报告的值/单位与 quote 中的金额不一致"
+    reason_value_not_found: "在引用的证据中未找到该值"
+    suggestion_10x_quote: "报告 {value:g} {unit} 疑似 10 倍量级错误；quote 中明确写的是 {quoted:g} {unit}"
+    suggestion_10x_evidence: "报告 {value:g} {unit} 疑似 10 倍量级错误；证据中最接近的值为 {closest:g} {unit}"
+    suggestion_10x_ambiguous: "报告 {value:g} {unit} 在证据中有多个可能的 10 倍匹配：{candidates}；请核对 quote/上下文后选择正确值"
+    suggestion_10x_uncertain: "报告 {value:g} {unit} 有一个可能的 10 倍匹配但不唯一；调整前请核对 quote、期间和上下文"
+    suggestion_value_not_found: "在引用的证据中未找到该值；请核对证据，或提供逐字的 quote/source_path"
+    suggestion_evidence_unavailable: "引用的证据是错误或不可用载荷；请改用其他证据记录，或作为数据缺口披露"
+    suggestion_unknown_evidence: "请使用本次 run 中存在的证据 ID；允许的 ID 见 evidence manifest"
+    suggestion_source_path_mismatch: "source_path 解析出的值不同；请检查字段/路径，或移除 source_path 并提供逐字 quote"
+    suggestion_basis_mismatch: "source_path 字段标签与 metric/basis 不一致；请改用对应的合并或归属字段"
+    suggestion_derived_unverified: "派生值没有 formula/inputs；请补充 formula 和 inputs，或提供指向已验证字段的 source_path"
+    warn_derived_not_recomputed: "{ref_id}: 派生事实未独立重算"
+    warn_nondate_not_verified: "{ref_id}: 非数值日期/周期事实未用逐字 quote 独立核实"
+    warn_quote_not_verbatim: "{ref_id}: 未逐字找到 quote；回退到 value/source_path 校验"
+    warn_threshold_bound: "{ref_id}: quote 给出的是 {semantics} 边界（{expression}）；值 {value:g} {unit} 按所述边界处理，不作为精确核实值"
+    warn_negative_sign: "{ref_id}: 未找到字面负号；按绝对值和方向上下文匹配"
+    warn_negative_magnitude: "{ref_id}: 证据包含所报量级的负值；按绝对值匹配"
+    warn_period_basis: "{ref_id}: 已找到值，但 period/basis 未独立核实；提供逐字 quote 或 source_path 以完成完整校验"
 
   engine:
     rule_failed: "校验规则 {rule_id} 对 {role_id} 执行失败：{error}"
@@ -734,3 +773,9 @@ llm:
   owner_async_rate_limited_retry: "{owner} 异步 LLM 请求被限流；{wait}s 后重试（第 {attempt}/{total} 次）：{error}"
   trim_failed: "{role_id} 裁剪消息失败：{error}"
   context_trimmed: "{role_id} 上下文已裁剪以适配模型窗口：{before} -> {after} 条消息（max_tokens={max_tokens}）"
+roles:
+  langchain_base:
+    tool_output_truncated: "{role_id} 工具 {tool} 输出从 {tokens} tokens 截断以适配模型上下文窗口"
+  project_manager:
+    review_format_repair: "{role} [OUTPUT] 审核结果校验失败；尝试一次有界格式修复：{error}"
+    review_attempt_started: "开始第 {attempt} 次报告审核；历史记录保留在 report/attempts。"
