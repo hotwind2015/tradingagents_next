@@ -227,9 +227,11 @@ class LangChainAnalystMixin:
             if max_output_repairs == 0:
                 raise
             logger.warning(
-                f"{self.role_id.upper()}[OUTPUT] final response failed "
-                "validation; attempting one bounded format repair: %s",
-                validation_error,
+                get_i18n().t(
+                    "roles.langchain_base.output_format_repair",
+                    role_id=self.role_id.upper(),
+                    error=validation_error,
+                )
             )
             repaired_response = self._repair_output(
                 llm=llm,
@@ -256,7 +258,10 @@ class LangChainAnalystMixin:
                 raise
             if self.verbose:
                 logger.info(
-                    f"{self.role_id.upper()}[OUTPUT] format repair validated"
+                    get_i18n().t(
+                        "roles.langchain_base.output_repair_validated",
+                        role_id=self.role_id.upper(),
+                    )
                 )
         if budget_audit:
             result.fields["context_budget"] = budget_audit
@@ -444,22 +449,25 @@ class LangChainAnalystMixin:
                         new_budget=max_context_tokens,
                     )
                     logger.warning(
-                        "%s request #%s exceeded the provider context window; "
-                        "pruning budget %s -> %s and retrying (%s/%s)",
-                        role_id,
-                        model_requests,
-                        previous,
-                        max_context_tokens,
-                        context_retries,
-                        max_context_retries,
+                        get_i18n().t(
+                            "roles.langchain_base.context_window_pruned",
+                            role_id=role_id,
+                            request=model_requests,
+                            before=previous,
+                            after=max_context_tokens,
+                            attempt=context_retries,
+                            total=max_context_retries,
+                        )
                     )
                     model_requests -= 1
                     continue
                 log_exception(
                     logger,
-                    (
-                        f"{role_id.upper()}[LLM] request #{model_requests} failed "
-                        f"after {time.perf_counter() - started_at:.1f}s"
+                    get_i18n().t(
+                        "roles.langchain_base.llm_request_failed",
+                        role_id=role_id.upper(),
+                        request=model_requests,
+                        elapsed=time.perf_counter() - started_at,
                     ),
                     exc,
                 )
@@ -639,20 +647,22 @@ class LangChainAnalystMixin:
                         new_budget=max_context_tokens,
                     )
                     logger.warning(
-                        "%s request exceeded the provider context window; "
-                        "pruning budget %s -> %s and retrying (%s/%s)",
-                        role_id,
-                        previous,
-                        max_context_tokens,
-                        attempt + 1,
-                        max_context_retries,
+                        get_i18n().t(
+                            "roles.langchain_base.context_window_pruned_no_tools",
+                            role_id=role_id,
+                            before=previous,
+                            after=max_context_tokens,
+                            attempt=attempt + 1,
+                            total=max_context_retries,
+                        )
                     )
                     continue
                 log_exception(
                     logger,
-                    (
-                        f"{role_id.upper()}[LLM] request failed after "
-                        f"{time.perf_counter() - started_at:.1f}s"
+                    get_i18n().t(
+                        "roles.langchain_base.llm_request_failed_no_tools",
+                        role_id=role_id.upper(),
+                        elapsed=time.perf_counter() - started_at,
                     ),
                     exc,
                 )

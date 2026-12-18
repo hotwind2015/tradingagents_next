@@ -96,4 +96,5 @@ ev-0006 的派生值缺 formula/inputs；quote 加数与该证据记录完全一
 - **Round 08 通过：端到端成功、报告定稿、门禁按设计工作；0 程序 bug、0 open bug。**
 - 22 项修订全部证据确定、无 `allow_unverified`、无 bypass、无手改 runs 产物、`.env` 未改、未 commit。
 - **[TEST_ISSUE]（轻量，非阻断）**：`roles/langchain_base.py:229-233` 输出格式修复框架句未本地化（followup2 同句式覆盖遗漏）。不影响功能/门禁，建议后续补 i18n key（对称 `roles.project_manager.review_format_repair`）。已通过 session-bridge 交接主 session 评估，是否修复由主 session/代码 session 决定。
+- **更新（followup3 复核，2026-12-18）**：代码 session 已完成修复（基线提交 `e9f0038`，工作区 4 文件改动未 commit）；本 session 独立验证 F1–F4 全通过，**R08-ISSUE-001 = fixed / verified**，详见 [`issue-001-fix.md`](issue-001-fix.md)。修复将 6 处日志框架迁至 i18n（核心 `output_format_repair` + 同族 5 类），zh/en 各 715 key parity、py_compile + 34 passed、双语渲染 en-US 与原英文逐字一致。复核另发现 3 处同类 `log_exception` 框架前缀仍为英文（异常路径、真实 run 未触发），记为轻量观察 [TEST_ISSUE] R08-FU3-OBS-001 交接判断，不影响本 issue 结论。
 - 证据目录：`tests/manual/round-08/`（rejected_details / ev0006_inspect / research_rejected / adjustments_audit / validation_* / offline 日志 / runlog_audit / final_artifacts 等）。

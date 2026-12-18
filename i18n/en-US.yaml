@@ -778,6 +778,12 @@ llm:
 roles:
   langchain_base:
     tool_output_truncated: "{role_id} tool output {tool} truncated from {tokens} tokens to fit the model context window"
+    output_format_repair: "{role_id}[OUTPUT] final response failed validation; attempting one bounded format repair: {error}"
+    output_repair_validated: "{role_id}[OUTPUT] format repair validated"
+    context_window_pruned: "{role_id} request #{request} exceeded the provider context window; pruning budget {before} -> {after} and retrying ({attempt}/{total})"
+    context_window_pruned_no_tools: "{role_id} request exceeded the provider context window; pruning budget {before} -> {after} and retrying ({attempt}/{total})"
+    llm_request_failed: "{role_id}[LLM] request #{request} failed after {elapsed:.1f}s"
+    llm_request_failed_no_tools: "{role_id}[LLM] request failed after {elapsed:.1f}s"
   project_manager:
     review_format_repair: "{role} [OUTPUT] review failed validation; attempting one bounded format repair: {error}"
     review_attempt_started: "Starting report review attempt {attempt}; previous attempts remain under report/attempts."

@@ -184,3 +184,44 @@
 ### 8.4 行为语义确认
 
 本补充任务**未改**任何异常类型、错误语义、退出码、校验逻辑、默认阻断策略或 JSON schema；`failure_kind` 与审计契约 token 保持英文稳定。改动仅为用户可见展示文案来源，并新增双语音节 key。工作区改动未 commit，待主 session 汇总。
+
+## 9. 补充任务：R08-ISSUE-001 —— langchain_base 输出格式修复日志框架 i18n（followup3）
+
+> 基线：`e9f0038 feat(i18n): localize remaining run-log warnings and validation messages`。
+> 来源：Round 08（XOM 端到端）测试发现的轻量非阻塞 i18n 缺口。
+
+### 9.1 问题与修复
+
+`tradingagents/roles/langchain_base.py:229-233` 的输出格式修复 warning 框架仍为硬编码英文，run.log 出现 `MARKET_ANALYST[OUTPUT] final response failed validation; attempting one bounded format repair: ...`。同文件 `tool_output_truncated` 已迁移、`project_manager.review_format_repair` 已迁移，此处遗漏。
+
+新增 key `roles.langchain_base.output_format_repair`（与 `roles.project_manager.review_format_repair` 风格对齐，保留 `[OUTPUT]` 结构 token 与 role_id 占位符）：
+
+- en-US：`"{role_id}[OUTPUT] final response failed validation; attempting one bounded format repair: {error}"`（与旧英文逐字一致）
+- zh-CN：`"{role_id}[OUTPUT] 最终响应校验失败；尝试一次有界格式修复：{error}"`
+
+### 9.2 同类遗漏复查结论
+
+对 `roles/langchain_base.py` 全部 21 处 logger 调用逐条 triage：
+
+- **已 i18n（无需改动）**：`run.evidence_access_ignored`、`run.evidence_citation_out_of_scope`、`run.evidence_coverage_missing/complete`、`roles.langchain_base.tool_output_truncated`。
+- **本次一并迁移的同类遗漏**（非 verbose、会出现在 run.log 的用户可见框架文案）：
+  - 输出格式修复成功的 INFO `{role}[OUTPUT] format repair validated` → `roles.langchain_base.output_repair_validated`（与修复 warning 对称）；
+  - 两处 provider 上下文窗口超限、缩减预算重试的 WARNING（含/不含工具轮次）→ `roles.langchain_base.context_window_pruned` / `context_window_pruned_no_tools`；
+  - 两处 `log_exception` 的 `[LLM] request ... failed` ERROR 框架前缀 → `roles.langchain_base.llm_request_failed` / `llm_request_failed_no_tools`（耗时保留 `:.1f` 格式）。
+- **确认保留不改**：其余 12 处 `if verbose:` 门控的 `[LLM]/[TOOLS]/[TOOL]/[DONE]/[WRAP_UP]` 详细执行诊断（INFO）按既有审计口径（§4「verbose 诊断日志」）属详细执行诊断、默认关闭，保持原文；`parse_output` / `ValidationError` 等内部契约异常消息不动。
+
+共新增 **6** 个 key（`roles.langchain_base.*`），双 catalog 叶子数 **709 → 715**。
+
+### 9.3 契约与验证
+
+异常类型、错误语义、退出码、校验逻辑、默认阻断、JSON schema/字段**均未改变**；仅替换日志文案来源，en-US 文案与旧英文逐字一致。
+
+| 验证项 | 命令 | 结果 |
+|--------|------|------|
+| 语法 | `py_compile`（diff 全部 `.py`） | exit 0 |
+| i18n parity | `i18n_check.py` | 双 catalog 各 **715** 叶子 key；零缺失、零非字符串叶子、占位符一致、源码引用 key 全部存在 |
+| 定向 pytest | `pytest -q tests/roles tests/run tests/report/test_adjustment_log.py tests/report/test_literal_replacements.py tests/evidence tests/validation tests/llm` | **244 passed** |
+| 新增测试 | `tests/roles/test_langchain_log_i18n.py`（本地 tests/） | **8 passed**：双语均含 `[OUTPUT]` / `[LLM]`、无 raw key / 未解析占位符；en-US 格式修复文案与旧英文逐字一致 |
+| 离线双语渲染抽查 | `f3_render_check.py`（不联网/不跑 LLM） | zh-CN / en-US 6 个新 key 均正确渲染，`[OUTPUT]` 与 role_id 占位符保留，`{elapsed:.1f}` 正常 |
+
+改动文件：`i18n/zh-CN.yaml`、`i18n/en-US.yaml`、`tradingagents/roles/langchain_base.py`，文档本文件；本地测试 `tests/roles/test_langchain_log_i18n.py`（Git 忽略，不入库）。工作区改动未 commit，待主 session 汇总。
