@@ -38,7 +38,15 @@
 > （adjust_then_resume）；首轮 10x 错误较 Round 06 未减少（sentiment 7 个 scale + 3 not_found，
 > `$638B/$300B` 同类错误重现，部分 run/样本有限属警示性观察）；日志本地化无回退（8 条 0 英文句子）。
 > 用户 2026-12-19 决定**放弃本次 Round 09 run**（不续跑、不标记通过）；Round 01–08 已通过，发版门禁不受影响；
-> 该 run 保留在 `runs/` 供复盘，提示词数值规则仍由 `data_refs` 校验闸门拦截。
+> 该 run 保留在 `runs/` 供复盘，提示词数值规则仍由 `data_refs` 校验闸门拦截。Round 10 合并测试
+> （followup5 语言注册表/报告草稿漂移 + followup6 记录列表排序/日期覆盖）已完成并通过
+> （2026-12-19）：阶段 A 离线复核 65/65 独立检查、i18n parity 720/720、py_compile 14/14、定向
+> pytest 307 passed（followup5/6 专项 39 passed）；阶段 B AMZN `en-US` 真实 run `20261219_120121_3daf43`
+> 首次因 sentiment dr-06 无歧义证据缺陷被默认阻断（exit=1），按证据 `adjust --file` 3 项（无 allow_unverified/
+> 无豁免）后 resume1 exit=0，报告定稿（英文正文 0 CJK、披露齐全、文件名/HTML lang canonical、PM attempt 1
+> approved）；真实证据记录列表最新在前/日期范围/coverage 契约通过（`analyze_phase_b.py` 78/78）。0 程序 bug /
+> 0 open bug；2 项非阻断观察（resume 补齐 ev-0029 未被缓存分析师引用；`report_generator.json.narrative` 硬编码
+> 中文短摘要）+ V-016 已知延后项/测试 reason 中文说明已记录，交主 session 判断。
 
 ## 轮次索引
 
@@ -53,6 +61,7 @@
 | [round-07](round-07/README.md) | run.log warning/日志文案 i18n 复查 | 9 文件 diff（基线 `2302cf3`） | 已完成（V1–V5 全 passed / 0 open bug；双语离线抽查 + Round 06 不回退） |
 | [round-08](round-08/README.md) | XOM 新标的端到端真实测试（美股能源） | XOM（zh-CN，`20261218_041222_f59982`） | 已完成（端到端 passed / 22 项证据修订 / 1 轻量 i18n 覆盖遗漏交接 / 0 open bug） |
 | [round-09](round-09/README.md) | 提示词数值单位规则加固效果验证 | ORCL（zh-CN，`20261218_084016_af7fa7`） | abandoned（网络中断 Connection error；3 分析师已完成，首轮 7 scale+3 not_found；0 程序 bug；用户 2026-12-19 决定放弃该 run，不续跑、不标记通过） |
+| [round-10](round-10/README.md) | followup5 语言注册表/漂移 + followup6 记录列表排序/日期覆盖合并测试 | 阶段 A 离线复核 + AMZN（en-US，`20261219_120121_3daf43`） | 已完成（阶段 A 65/65；AMZN en-US run 经 3 项证据修订 + resume 通过、报告定稿、78/78 检查；0 open bug；2 项观察待主 session 判断） |
 
 ## 执行规则
 
