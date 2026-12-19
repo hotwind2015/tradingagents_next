@@ -72,7 +72,7 @@
 ## 4. 发版说明
 
 - [x] 中英文 release notes 成对存在（`docs/release-notes/1.0.0.md` / `1.0.0.zh-CN.md` 正式版；索引 `docs/release-notes/README.md`）
-- [x] 章节、统计口径、命令和数字一致（基线 `0.4.0` `e024875` → 发版提交；统计在最终发版提交上复核，双语章节与数字已核对）
+- [x] 章节、统计口径、命令和数字一致（基线 `0.4.0` `e024875` → `07f3f8b`：67 commits / 199 files / +18,287 −1,361；双语章节与数字已核对）
 - [x] 明确预览版/正式版状态（正式发布 `1.0.0`；tag 与 GitHub Release 待用户确认后创建）
 - [x] 已知限制与 roadmap 延后项一致（HK unsupported、`narrative_amount_scale` 启发式、metric-aware、V-004 区间 schema、period 绑定缺口、§6.7 报告数值审核、AKShare 备用源、A 股数据覆盖、超时默认值等）
 - [x] 迁移/配置变更说明完整（如 V-005 `confirmed` + `allow_unverified`、RM `max_rounds` 默认 1→2、修订记录默认开启、run 锁、日志本地化、uv/pip 安装）
@@ -104,6 +104,7 @@
 - 文档与发版说明（2026-12-18 文档 session 起草，2026-12-19 主 session 正式化）：README 双语、user-guide/FAQ/configuration、plugin-development 双语、examples/README、docs/README、AGENTS.md、flow-architecture、analysis-roadmap 已同步；补充 uv 依赖管理文档与规则、中英文模型语言建议、README LLM 配置核对、运行日志截断说明；`docs/release-notes/1.0.0.md` / `1.0.0.zh-CN.md` 正式版发版说明与 `docs/release-notes/README.md` 索引已落盘
 - 本轮 T1 校验/报告代码与 `derived-value-audit` skill 已按批次提交
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
-- 尚未完成：`pyproject.toml` 版本号更新为 `1.0.0` 并提交、按最终发版提交复核 release notes 统计、创建 `v1.0` 分支、打 `v1.0.0` tag、创建正式 GitHub Release（英文 release body + 中文导航，不加 `--prerelease`）
+- 尚未完成：`pyproject.toml` 版本号更新为 `1.0.0` 并提交、创建 `v1.0` 分支、打 `v1.0.0` tag、创建正式 GitHub Release（英文 release body + 中文导航，不加 `--prerelease`）
+- 2026-12-19 修复提交：`130fa8c`（followup5 V-011/V-012 全局语言注册表 + 报告草稿漂移检查）、`07f3f8b`（followup6 V-006/V-014 记录列表读取降序/日期覆盖/`records_date_range`）；离线复核 50 + 191 passed，i18n parity 720/720；合并测试随后执行
 - 待办（2026-12-18 用户补充）：多语言输出一致性专项（i18n）——见 §2.2；不改变程序逻辑，只统一 CLI/异常/日志中的用户可见文案，安排在 Round 05 测试完成后、正式发版准备阶段实施
 - 本地 `.env` 已为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认拦截开启），发版前复核未被改成 `0`
