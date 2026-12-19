@@ -32,7 +32,13 @@
 > （2026-12-18）：基线 `d905c91` 上恰 13 文件改动（3 处 log_exception 框架 i18n + 9 模板数值
 > 单位规则加固），本 session 独立验证 F1–F4 全通过（parity 718/718、9 模板×zh/en 渲染成功、
 > py_compile+303 passed）→ R08-FU3-OBS-001=fixed/verified，0 观察项遗留 / 0 程序 bug。
-> 未跑真实 LLM run（Round 09 另行）。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。
+> 未跑真实 LLM run（Round 09 另行）。正式开测时以各轮 `TEST_PLAN.md` 和环境记录为准。Round 09
+> ORCL 提示词数值规则加固效果验证（2026-12-18）：run `20261218_084016_af7fa7` 在 analysts 阶段因
+> Connection error（网络中断）[TEST_PAUSED]，非程序 bug；已落盘 3 分析师 + 29 证据、resume_allowed=true
+> （adjust_then_resume）；首轮 10x 错误较 Round 06 未减少（sentiment 7 个 scale + 3 not_found，
+> `$638B/$300B` 同类错误重现，部分 run/样本有限属警示性观察）；日志本地化无回退（8 条 0 英文句子）。
+> 用户 2026-12-19 决定**放弃本次 Round 09 run**（不续跑、不标记通过）；Round 01–08 已通过，发版门禁不受影响；
+> 该 run 保留在 `runs/` 供复盘，提示词数值规则仍由 `data_refs` 校验闸门拦截。
 
 ## 轮次索引
 
@@ -46,6 +52,7 @@
 | [round-06](round-06/README.md) | 发版前代码检查 + 重新跑 ORCL | 31 文件 diff + ORCL（zh-CN，`20261218_025451_bd7d07`） | 已完成（6 passed / 0 open bug；豁免行新展示 + 端到端复验） |
 | [round-07](round-07/README.md) | run.log warning/日志文案 i18n 复查 | 9 文件 diff（基线 `2302cf3`） | 已完成（V1–V5 全 passed / 0 open bug；双语离线抽查 + Round 06 不回退） |
 | [round-08](round-08/README.md) | XOM 新标的端到端真实测试（美股能源） | XOM（zh-CN，`20261218_041222_f59982`） | 已完成（端到端 passed / 22 项证据修订 / 1 轻量 i18n 覆盖遗漏交接 / 0 open bug） |
+| [round-09](round-09/README.md) | 提示词数值单位规则加固效果验证 | ORCL（zh-CN，`20261218_084016_af7fa7`） | abandoned（网络中断 Connection error；3 分析师已完成，首轮 7 scale+3 not_found；0 程序 bug；用户 2026-12-19 决定放弃该 run，不续跑、不标记通过） |
 
 ## 执行规则
 

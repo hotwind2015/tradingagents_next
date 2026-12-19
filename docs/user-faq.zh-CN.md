@@ -5,7 +5,7 @@
 ### Q1：第一次运行需要准备什么？
 
 - Python 3.11+
-- 已安装项目：`pip install -e .`
+- 已安装项目：`uv sync`（或 `pip install -e .`）；使用 uv 且未激活环境时命令前加 `uv run`
 - `.env` 中的 LLM API Key
 - 美股默认配置还需要 FRED API Key
 
@@ -32,6 +32,7 @@ tradingagents run --ticker AAPL --set models.deep.model=gpt-4o
 
 - `quick`：分析师、辩论方等轻量调用，可用较小模型；
 - `deep`：研究裁决、风险裁决和 Reporter，建议使用旗舰或次旗舰通用模型（OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等）。
+- 语言匹配：英文报告（`--lang en-US`）建议使用对英文理解和写作更强的模型（如 ChatGPT / Claude）；中文报告（`--lang zh-CN`，默认）建议使用对中文能力更强的模型（如 Qwen / DeepSeek）。请与长上下文、指令遵循和数字稳定性结合考虑。
 
 测试中 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告里出现过数值放大（17.32 亿 → 173.2 亿）、单位/期间抄写偏差和 `ev-0002/03` 这类引用简写；该观察仅针对本项目的长报告场景，不代表模型整体能力。平台会拦截，但会增加修正成本。若使用同类模型，建议把 `deep` 换成更强的模型，并保留默认阻断模式。
 
@@ -125,6 +126,10 @@ tradingagents run --resume <run_id> --config <原配置>
 ### Q12：`suggestions.json` 里的 `manual_review` 要全部处理吗？
 
 不一定。它是需要人工判断的项，例如单位不识别、派生值缺公式、多个候选值。确认后填写 `field`、`new_value`、`reason`，设 `confirmed: true`，再交给 `adjust --file`。
+
+### Q12.1：证据原值确实正确，但机器无法验证，怎么豁免？
+
+可以逐项人工确认豁免（V-005）：仅对那一条 `manual_review` 设置 `confirmed: true` + `allow_unverified: true`（CLI 单项 `--allow-unverified` 视为确认），保留原值/`evidence_ids` 并填写理由。豁免后该条从 `rejected` 移入 `exempted`，角色状态为 `partial`（不是 `verified`），其他 `data_refs` 仍照常校验；`unknown_evidence` 不可豁免。该豁免只作用于 `data_refs`，不影响规则校验、PM 审核或 finalize 校验；后续若修改该 ref 的任何字段，豁免会失效、需要重新确认。详见 [`manual-review.zh-CN.md`](manual-review.zh-CN.md) §3.2.2 和 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) §10.2。
 
 ### Q13：修正后为什么下游角色要重跑？
 
@@ -228,6 +233,12 @@ tradingagents status --run-id <run_id>
 - 查看 `docs/long-report-contingency.zh-CN.md`
 - 后续版本会考虑按章节生成
 
+### Q16.1：运行日志提示工具输出被截断（如 `94563 tokens 截断`）怎么办？
+
+类似 `research_manager_bear 工具 get_evidence_fields 输出从 94563 tokens 截断以适配模型上下文窗口` 的日志属于正常的上下文保护机制，不是程序错误，也不代表证据丢失或数据被篡改。完整证据仍保存在 `runs/<run_id>/raw/`，模型会收到改用 `get_evidence_fields` 按字段读取的提示，仍可继续获取需要的字段。
+
+默认单次工具输出上限为 `max_tool_output_tokens: 30000`。如确需调高，可在 YAML 中设置 `models.deep.max_tool_output_tokens`（或 `models.quick.max_tool_output_tokens` / `models.provider_args.<provider>.max_tool_output_tokens`），相关预算项还有 `max_context_tokens`（默认 `900000`）和 `max_context_retries`（默认 `3`）。调高会增加单次请求 token 消耗，请结合模型上下文窗口谨慎调整。
+
 ## 恢复与状态
 
 ### Q17：`--resume` 和 `--ticker` 能一起用吗？
@@ -258,4 +269,4 @@ skills 只是 Agent 环境下的便捷入口，底层仍然调用 `status`、`se
 }
 ```
 
-然后使用 `@flow-verify`、`@run-audit`、`@validation-triage`。详见 [`skills.zh-CN.md`](skills.zh-CN.md)。
+然后使用 `@flow-verify`、`@run-audit`、`@validation-triage`、`@derived-value-audit`、`@report-finalize-triage`、`@session-bridge`。详见 [`skills.zh-CN.md`](skills.zh-CN.md)。

@@ -14,18 +14,18 @@
 4. 阅读 [`docs/analysis-roadmap.zh-CN.md`](docs/analysis-roadmap.zh-CN.md)（分析能力演进路线图）
 5. 涉及插件、provider、role 开发时，再阅读 [`docs/plugin-development.zh-CN.md`](docs/plugin-development.zh-CN.md)
 
-当前阶段：**分析能力演进 · 阶段二收尾（进入 v1.0 稳定化）**
+当前阶段：**v1.0 稳定化（发版准备，功能冻结）**
 
-v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。
+v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。当前真实 run 测试矩阵 Round 01–08 已通过（Round 09 因网络中断停止，非程序 bug，用户 2026-12-19 决定放弃本次 run；见 `docs/test-reports/v1.0/README.md`），双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认（见 `docs/release-checklist.zh-CN.md`）。
 
 推进顺序：
 
-1. 真实样本扩展与校验规则演进：每轮增加不同行业/市场的标的，按真实表达差异补精度容差、单位归一和匹配逻辑（metric-aware 匹配跨数据源字段不统一，作为候选方案记录，暂不排期；详见 `docs/analysis-roadmap.zh-CN.md` §6.6）
-2. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流
-3. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
-4. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
+1. v1.0 正式发版收尾：按最终提交复核统计、`pyproject.toml` 版本号、创建 `v1.0` 分支、打 `v1.0.0` tag 与正式 GitHub Release；Round 01–08 已通过，Round 09 已放弃（不标记通过）
+2. v1.x 规划：真实样本扩展与校验规则小幅迭代（metric-aware 匹配作为候选方案记录，暂不排期；详见 `docs/analysis-roadmap.zh-CN.md` §6.6）
+3. 报告非结构化数值审核（v1.x 专项，发版后实施；见 `docs/analysis-roadmap.zh-CN.md` §6.7）
+4. AKShare 备用源/跨进程退避与 A 股新闻、政策、行业、社交情绪数据覆盖
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入真实样本验证、flow/skill 专项和 v1.0 稳定化；validation 规则按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
+当前优先级：当前处于 v1.0 正式发版收尾（功能冻结）；Round 01–08 真实 run 测试已通过，Round 09 因网络中断停止、非程序 bug 且已放弃本次 run；双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
 
 当前已稳定：
 
@@ -39,15 +39,22 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - Research Manager 多轮多空辩论（默认 2 轮，bull/bear 独立 + rebuttal + judge 综合）
 - Risk Manager 三方风险辩论（aggressive/conservative/neutral + judge，固定单轮）
 - 只读 run 流程状态 `tradingagents status` 与离线流程回归 `tradingagents selftest --suite flow`
+- V-005 逐项人工确认豁免（`confirmed: true` + `allow_unverified: true`，仅作用于对应 `data_refs`，状态 `partial`）与报告修订记录附录
+- CLI/日志/异常用户可见文案 i18n（`zh-CN` / `en-US` key 对齐）
 - 项目级 Agent skills（`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`、`skills/report-finalize-triage`、`skills/session-bridge`）
 - 美股与 A 股配置分离、A 股 AKShare 预置配置
 
 已知延后项：
 
+- 港股（HK/Yahoo）数据缺口：v1.0 标记为 `unsupported` / 已知限制，运行时提前中止留到 v1.x
+- `narrative_amount_scale` 仍为启发式 warning（非阻断、`requires_confirmation=true`），只识别中文 `亿元/亿`，英文 narrative 需人工抽查；metric-aware 金额匹配候选暂不排期（§6.6）
+- `data_refs.value` 合同要求单个数字；原生区间 schema（`value_max`）未实现，区间/文本由提示词和 output_repair 约束；派生值 `formula` 只标 `partial`、不自动复算
+- `partial` 的 period/basis 未独立核验不阻断，非逐字 `quote` 匹配未严格绑定 period/最新行（§6.7 v1.x 目标）
+- 报告非结构化数值审核（v1.x 专项，发版后实施；见 `docs/analysis-roadmap.zh-CN.md` §6.7）
 - AKShare 东方财富接口限流、缓存和备用源策略（已实现进程级 TTL 缓存与限流/网络失败冷却；备用源与跨进程退避仍待办）
 - A 股新闻、政策、行业和社交情绪数据覆盖
 - 固定报告头部格式（暂不强制）
-- 报告非结构化数值审核（v1.x 专项，发版后实施；见 `docs/analysis-roadmap.zh-CN.md` §6.7）
+- 慢速 provider 下 `models.deep.request_timeout` 默认 300s 可能不足（可用 `--set` 覆盖，默认配置未改）
 
 维护要求：阶段目标、优先级或长期架构决策发生变化时，必须同步更新 `docs/analysis-roadmap.zh-CN.md` 和 `docs/README.md`，确保新会话能主动找到最新上下文。
 
@@ -270,6 +277,20 @@ Closes #123
 
 优先运行覆盖改动的最小测试集；只有定向测试暴露问题或改动范围较大时再扩大验证范围。独立 smoke 脚本应指定具体文件，不要把通配符路径直接传给 Python。`tests/` 在本项目中被 Git 忽略，里面的测试可用于本地验证，但 Agent 不得为提交测试而修改忽略策略或强制添加测试文件；确需调整测试资产管理方式时应先与用户确认。
 
+### 6.1 依赖管理规范（uv）
+
+项目根目录 `pyproject.toml` 同时服务 `uv` 和 `pip`，**没有** `requirements.txt`，也不要新建或维护 `requirements.txt`。
+
+| 场景 | 正确做法 | 禁止做法 |
+|------|----------|----------|
+| 新增运行依赖 | `uv add <package>`（由 uv 更新 `pyproject.toml` 及锁文件如生成） | 手改 `pyproject.toml` 依赖清单、裸 `pip install` 修改项目依赖 |
+| 新增可选依赖 | `uv add --optional anthropic <package>`（可选组名以 `pyproject.toml` 的 `[project.optional-dependencies]` 为准） | 手改 optional-dependencies 列表 |
+| 移除依赖 | `uv remove <package>`（可选依赖按 uv 支持的组参数移除） | 手动删除依赖条目 |
+| 安装/同步环境 | `uv sync`（可选依赖 `uv sync --extra anthropic` 等） | 用 `pip install` 覆盖项目环境后不回写依赖声明 |
+| 临时排查第三方包 | 明确说明为临时排查，不写入项目依赖；结束后清理 | 把临时 `pip install` 当作项目依赖变更 |
+
+同步安装/运行示例：`uv sync`、`uv run tradingagents run --ticker AAPL`；传统 `pip install -e .` 仍保持兼容。文档中的依赖示例命令不要实际执行 `uv add`。
+
 ---
 
 ## 7. 提交前检查清单
@@ -283,6 +304,7 @@ Closes #123
 - [ ] 新文件有模块级 docstring（中文）
 - [ ] 新命令遵循 `commands/` 目录结构和注册模式
 - [ ] 不擅自修改 `.gitignore` 中对 `tests/` 的忽略，也不强制添加该目录文件
+- [ ] 依赖变更通过 uv 管理（`uv add` / `uv remove`，不手改 `pyproject.toml` 依赖清单，不新建 `requirements.txt`）
 
 ---
 

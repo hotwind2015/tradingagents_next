@@ -25,7 +25,16 @@ TradingAgents Next 读取行情、新闻、财务和宏观证据，运行一组�
 
 ## 2. 安装
 
-要求 Python 3.11+。
+要求 Python 3.11+。`pyproject.toml` 同时支持 `uv` 和 `pip`，项目没有 `requirements.txt`。
+
+使用 `uv`（在项目根目录执行）：
+
+```bash
+uv sync
+uv run tradingagents run --ticker AAPL
+```
+
+使用 `pip`（可编辑安装，仍然兼容）：
 
 ```bash
 pip install -e .
@@ -34,9 +43,16 @@ pip install -e .
 如需 Anthropic 或 Google 模型：
 
 ```bash
+# uv
+uv sync --extra anthropic
+uv sync --extra google
+
+# pip
 pip install -e ".[anthropic]"
 pip install -e ".[google]"
 ```
+
+使用 uv 时，后文所有 `tradingagents ...` 命令都可以写成 `uv run tradingagents ...`（或先激活 `.venv`）。`uv sync` 可能会在项目根目录生成 `uv.lock`。
 
 ## 3. 第一次运行
 
@@ -84,8 +100,8 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 说明：
 
-- 默认配置通过 `TRADINGAGENTS_LLM_API_KEY` / `TRADINGAGENTS_LLM_MODEL` 读取模型配置
-- 如果使用 Anthropic、Google 或自定义 provider，可以在配置中通过 `api_key_env` 指定对应的环境变量
+- 默认配置通过 `TRADINGAGENTS_LLM_API_KEY` / `TRADINGAGENTS_LLM_MODEL` 读取模型配置；这些 `TRADINGAGENTS_LLM_*` 变量只作为 `models.provider` 主 provider（默认 `openai`）的回退配置
+- 如果某个档位在 YAML 中指定了其他 provider（如 `deep.provider: deepseek`），需要在该档位配置 `model`，并通过 `api_key_env` 或 provider 标准环境变量（如 `DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`）读取 Key
 - `.env.example` 只保留空值；不要把包含真实密钥的 `.env` 提交到版本库
 - `TRADINGAGENTS_VALIDATION_BLOCKING=0` 只用于本地调试，正式使用不要开启
 
@@ -117,6 +133,28 @@ tradingagents run --ticker AAPL \
   --set roles.report_generator.args.include_adjustment_log=false
 ```
 
+### 关于运行日志中的工具输出截断提示
+
+运行日志中可能出现类似提示：
+
+```text
+research_manager_bear 工具 get_evidence_fields 输出从 94563 tokens 截断以适配模型上下文窗口
+```
+
+这是平台的有界上下文预算机制：当单次工具结果超过 `max_tool_output_tokens`（默认 `30000` tokens）时，平台会在发给模型前截断并提示模型改用 `get_evidence_fields` 按字段读取。它属于正常保护行为，不是程序错误，也不代表证据丢失或数据被篡改——完整证据仍原样保存在 `runs/<run_id>/raw/`，模型仍可继续读取需要的字段或按字段提取。
+
+如需调整限制，可在配置中设置：
+
+```yaml
+models:
+  deep:
+    max_tool_output_tokens: 40000   # 默认 30000
+    max_context_tokens: 900000      # 默认 900000
+    max_context_retries: 3          # 默认 3
+```
+
+也可以按 provider 设置 `models.provider_args.<provider>.max_tool_output_tokens`（档位配置会覆盖 provider_args）。调高会增加单次请求的 token 消耗，建议结合模型上下文窗口谨慎调整。
+
 ## 5. 常用配置
 
 完整配置说明见 [`configuration.zh-CN.md`](configuration.zh-CN.md)。
@@ -142,6 +180,8 @@ tradingagents run --ticker AAPL --plugin-dir ./my_plugins
 ### 5.1 模型选择建议
 
 `quick` 档位用于分析师、辩论方等轻量调用；`deep` 档位用于研究裁决、风险裁决和报告生成。报告阶段需要跨多个分析师输出做长上下文汇总并逐条引用证据，建议 `deep` 使用旗舰或次旗舰通用模型，例如 OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等，具体可用型号以你的服务商为准。
+
+报告使用目标输出语言，语言能力也值得考虑：英文报告（`--lang en-US`）建议使用对英文理解和写作能力更强的模型，如 ChatGPT / Claude；中文报告（`--lang zh-CN`，默认）建议使用对中文能力更强的模型，如 Qwen / DeepSeek。请与长上下文、指令遵循和数字稳定性建议结合考虑，没有单一模型在所有语言和 provider 上都最优。
 
 测试中观察到 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告里出现过数值放大（如 17.32 亿 → 173.2 亿）、单位/期间抄写偏差和 `ev-0002/03` 这类引用简写；该观察仅针对本项目的长报告场景，不代表模型在其他任务上的整体表现。平台校验会拦截这些问题，但需要人工修正。若使用该模型或同类模型，建议只放在 `quick` 档位，或出报告后重点核对金额、单位和证据引用；排查和修正流程见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)。
 
@@ -205,8 +245,11 @@ validation -> 检查/修改 suggestions -> adjust -> run --resume
 如果你使用 OpenCode 等支持 skills 的 Agent 环境，可以直接使用：
 
 - `@flow-verify`：跑离线流程回归
-- `@run-audit`：只读审计一个 run
+- `@run-audit`：只读审计一个 run，并判断能否安全 resume
 - `@validation-triage`：汇总校验失败并预览修正
+- `@derived-value-audit`：审计派生值公式/依赖/narrative 一致性
+- `@report-finalize-triage`：诊断最终报告校验错误并生成文本型修正建议
+- `@session-bridge`：在测试与实现 session 之间传递结构化问题与修复结果
 
 详见 [`skills.zh-CN.md`](skills.zh-CN.md)。
 
@@ -224,3 +267,4 @@ validation -> 检查/修改 suggestions -> adjust -> run --resume
 - 遇到校验失败，用 `validation` 和 `adjust` 处理
 - 需要扩展数据或角色，阅读 [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)
 - 需要了解流程和缓存，阅读 [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md)
+- 版本变化见[发版说明](release-notes/README.md)

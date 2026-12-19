@@ -23,6 +23,8 @@ config/default.yaml
 tradingagents run --ticker AAPL --config ./my.yaml --set models.deep.model=gpt-4o
 ```
 
+使用 uv 时可在命令前加 `uv run`（例如 `uv run tradingagents run --ticker AAPL`）；安装方式见 [`user-guide.zh-CN.md`](user-guide.zh-CN.md) §2。
+
 ## 2. 模型配置
 
 ```yaml
@@ -51,10 +53,29 @@ models:
 - `quick` 用于分析师、辩论方等轻量调用
 - `deep` 用于研究裁决、Risk judge、Reporter 等重调用
 - 报告生成对数字和引用稳定性要求高，`deep` 建议使用旗舰或次旗舰通用模型
+- 语言匹配：英文报告（`--lang en-US`）建议使用对英文理解和写作更强的模型（如 ChatGPT / Claude）；中文报告（`--lang zh-CN`，默认）建议使用对中文能力更强的模型（如 Qwen / DeepSeek），并结合长上下文和数字稳定性考虑
 - 测试观察：NVIDIA `nemotron-3-ultra-550b-a55b` 出现过数值放大、单位/期间偏差和引用简写，建议仅用于轻量档位或换用更强模型
-- `api_key_env` 指定读取哪个环境变量；不写时按 provider 标准变量读取
-- `rpm` 是进程内请求限流；`tpm` 是 provider 级 token 限流（可选）
-- 兼容 OpenAI 的端点通过 `base_url` 配置
+- `api_key_env` 指定读取哪个环境变量；不写时按 provider 标准变量读取。`TRADINGAGENTS_LLM_API_KEY` / `TRADINGAGENTS_LLM_MODEL` / `TRADINGAGENTS_LLM_BASE_URL` 仅作为 `models.provider` 主 provider 的回退配置；其他 provider 需要配置 `model` 并从自身环境变量读取 Key
+- `rpm` 是进程内请求限流；`tpm` 是 provider 级 token 限流（可选）；provider 级运行参数（`rpm`、`tpm`、`request_timeout` 等）放在 `models.provider_args.<provider>` 下，档位配置会覆盖 `provider_args`
+- 兼容 OpenAI 的端点通过 `base_url` 配置；内置 provider（如 `deepseek`）有默认 `base_url`，可省略
+
+### 2.1 上下文预算与工具输出截断
+
+有界工具循环会在每次模型请求前裁剪历史消息，并截断过大的工具结果。单次工具输出超过 `max_tool_output_tokens`（默认 `30000`）时，日志会出现类似提示：
+
+```text
+research_manager_bear 工具 get_evidence_fields 输出从 94563 tokens 截断以适配模型上下文窗口
+```
+
+这是正常的保护行为，不是程序错误，也不代表证据丢失或被篡改：完整证据仍保存在 `runs/<run_id>/raw/`，模型会被告知改用 `get_evidence_fields` 按字段读取。可调整的配置项（可放在 `models.quick` / `models.deep`，或 `models.provider_args.<provider>` 下）：
+
+```yaml
+models:
+  deep:
+    max_tool_output_tokens: 40000   # 默认 30000
+    max_context_tokens: 900000      # 默认 900000
+    max_context_retries: 3          # 默认 3；provider 返回上下文超限时减半重试次数
+```
 
 ## 3. 数据源配置
 
@@ -229,4 +250,4 @@ TRADINGAGENTS_LOG_LEVEL=INFO
 # TRADINGAGENTS_VALIDATION_BLOCKING=0   # 仅调试
 ```
 
-其他 provider 使用标准变量或配置中的 `api_key_env`。`.env.example` 只保留空值；不要把真实密钥提交到版本库。
+其他 provider 使用标准变量或配置中的 `api_key_env`。`TRADINGAGENTS_LLM_API_KEY` / `TRADINGAGENTS_LLM_MODEL` / `TRADINGAGENTS_LLM_BASE_URL` 仅作为 `models.provider` 主 provider 的回退配置，不会自动应用到单独指定的其他 provider。`.env.example` 只保留空值；不要把真实密钥提交到版本库。

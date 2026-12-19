@@ -1,21 +1,29 @@
 # 项目文档索引
 
 > 新会话或新成员从本页开始建立项目上下文。  
-> 更新日期：2026-12-12
+> 更新日期：2026-12-19
 
 ## 当前阶段
 
-**阶段二收尾：分析主流程定型，进入 v1.0 稳定化**
+**v1.0 稳定化：发版准备（功能冻结）**
 
 v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。
 
+当前进展（2026-12-19）：
+
+- 真实 run 测试矩阵 Round 01–08 已完成并通过（含 `--lang en-US`、交叉语言、V-005 逐项人工确认豁免、i18n 输出一致性复查和 XOM 新标的），0 open bug；HK/Yahoo 数据缺口记为 known limitation（`unsupported`）；详见 [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md)。
+- Round 09（ORCL 提示词数值规则加固效果验证）因网络中断（Connection error）停止，不属于程序 bug；用户 2026-12-19 决定放弃本次 run（不续跑、不标记通过），run `20261218_084016_af7fa7` 保留供复盘；Round 01–08 已通过，发版门禁不受影响。
+- 文档一致性审计、双语 `1.0.0` 正式发版说明（[`release-notes/1.0.0.md`](release-notes/1.0.0.md) / [`1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md)）和 [`release-notes/README.md`](release-notes/README.md) 索引已落盘；`v1.0.0` tag 与 GitHub Release 由用户确认后创建。
+- i18n 输出一致性审计见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)。
+
 推进顺序：
 
-1. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流
-2. AKShare 核心对齐：已完成快照估值/公司身份补充；限流、缓存、备用源后续专项
-3. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
+1. 真实样本扩展与校验规则演进：按真实表达差异小幅迭代（新启发式先 warning）；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）
+2. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流（v1.0 已稳定）
+3. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
+4. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前转入 flow/skill 专项和 v1.0 稳定化，暂不继续扩大 validation 范围或新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。发版核验除中英文真实 run 外，需补至少一个 `--lang en-US` 报告 run；README、user-guide、FAQ 和 configuration 已加入模型选择建议与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（报告数字抽取、两级对账、派生值重算与反例回归，见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.7），v1.0 发版前不实施。
+当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前处于 v1.0 发版准备收尾；validation 规则按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。发版核验已覆盖中英文真实 run 和交叉语言报告；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（报告数字抽取、两级对账、派生值重算与反例回归，见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.7），v1.0 发版前不实施。
 
 ## 推荐阅读顺序
 
@@ -37,6 +45,8 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 5. [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md)：provider、role、LLM、模板开发
 6. [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md)：校验失败后的定位、修正与恢复指南
 7. [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md)：v1.0 发版前质量、文档、示例和发布检查
+8. [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md)：v1.0 真实 run 测试轮次、bug 状态和已知限制
+9. [`release-notes/README.md`](release-notes/README.md)：发版说明版本索引（含 `1.0.0` 双语正式发版说明）
 
 英文文档：
 
@@ -53,6 +63,8 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 | [`user-faq.zh-CN.md`](user-faq.zh-CN.md) | 常见场景 Q/A | 遇到运行、数据、校验或报告问题时 |
 | [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage / derived-value-audit / report-finalize-triage / session-bridge 时 |
 | [`test-reports/README.md`](test-reports/README.md) | 测试模式、环境记录、bug 报告、handoff 和发版测试证据 | 组织发版前真实 run 测试时 |
+| [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md) | v1.0 真实 run 测试轮次汇总、bug 和已知限制 | 发版核验或复核 release notes 依据时 |
+| [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md) | v1.0 多语言输出一致性（i18n）审计记录 | 核对 CLI/日志/异常文案 i18n 覆盖时 |
 | [`../examples/README.md`](../examples/README.md) | 可运行的 provider/role/validation rule/完整团队示例 | 学习插件开发或验证示例时 |
 | [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md) | 端到端流程、run 状态、缓存、resume、校验门禁和失败重试 | 修改 run/resume/PM workflow 或设计自动化测试前 |
 | [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
@@ -60,6 +72,8 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 | [`plugin-development.md`](plugin-development.md) | 插件开发英文版 | 英文读者或对外文档维护时 |
 | [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) | 校验失败时的定位、raw 证据排查、adjust/resume 流程 | 出现 validation rejected 或需要理解 suggestions.json 时 |
 | [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md) | v1.0 发版前质量、文档、示例和发布检查 | 准备正式发版时 |
+| [`release-notes/README.md`](release-notes/README.md) | 发版说明版本索引 | 查看各版本发版说明时 |
+| [`release-notes/1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md) | v1.0.0 正式发版说明（中文） | 查看 v1.0 变更与迁移说明时 |
 | [`long-report-contingency.zh-CN.md`](long-report-contingency.zh-CN.md) | 长报告输出截断的当前策略和后续章节生成预案 | 报告变长或出现 finish_reason=length 时 |
 | [`../README.zh-CN.md`](../README.zh-CN.md) | 项目安装、运行、配置、产物 | 首次运行或配置变更时 |
 | [`../AGENTS.md`](../AGENTS.md) | Agent 开发规范和架构边界 | 所有代码修改前 |
@@ -86,8 +100,11 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - 报告审核质量闸门：PM 审核 + 结构化补丁 + 字面替换 + 最终确定性校验
 - 报告审核兼容摘要 `outputs/report_review.json` 与不可变审核历史 `report/attempts/<NNN>/`
 - 校验失败 -> validation -> adjust -> resume 的修正闭环
+- V-005 逐项人工确认豁免（`confirmed: true` + `allow_unverified: true`，仅作用于对应 `data_refs`，状态 `partial`，`unknown_evidence` 不可豁免）
+- 最终报告默认追加由代码生成的“附：报告修订记录”表格（`report/adjustment_log.md` 与 `report_review.json.adjustment_log` 同步）
 - 报告关键证据类型的 canonical payload 归一化（kline、indicators、snapshot、news、macro）
 - 有界工具循环使用 `trim_messages` 裁剪历史、确定性截断过大工具结果，并支持 provider 级 TPM 限流
+- CLI/日志/异常用户可见文案 i18n（`zh-CN` / `en-US` key 对齐，见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)）
 
 ## 报告审核质量闸门
 
@@ -357,10 +374,19 @@ tradingagents plan --config config/default.yaml
 
 ## 已知延后项
 
-- AKShare 东方财富接口限流、缓存和备用源策略
+与 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6/§6.7/§8 和 [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md) 已知限制保持一致：
+
+- 港股（HK/Yahoo）数据缺口：v1.0 标记为 `unsupported` / 已知限制，运行时提前中止留到 v1.x
+- `narrative_amount_scale` 仍为启发式 warning（非阻断、`requires_confirmation=true`），只识别中文 `亿元/亿`，英文 narrative 需人工抽查
+- `data_refs.value` 合同要求单个数字；原生区间 schema（`value_max`）未实现，区间/文本由提示词和 output_repair 约束
+- 派生值写了 `formula` 目前只标 `partial`、不自动复算（v1.x 报告数值审核专项）
+- 报告非结构化数值审核（报告数字抽取、两级对账、派生值重算与反例回归）为 v1.x 专项（§6.7），v1.0 发版前不实施
+- metric-aware 金额匹配作为候选方案记录、暂不排期（§6.6）
+- AKShare 东方财富接口限流、缓存和备用源策略：已实现进程级 TTL 缓存与限流/网络失败冷却；备用源与跨进程退避仍待办
 - A 股新闻、政策、行业和社交情绪数据覆盖
 - 固定报告头部格式（暂不强制）
 - 更多专业分析师及其数据 provider
+- 慢速 provider 下 `models.deep.request_timeout` 默认 300s 可能不足，可用 `--set` 覆盖；未修改默认配置
 
 ## 维护约定
 

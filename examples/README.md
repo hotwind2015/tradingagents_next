@@ -11,7 +11,7 @@
 
 ## 版本适配
 
-示例跟随当前主分支，不单独按版本维护。v1.0 发版前需要在 v1.0 代码上重新执行 `plan` 和示例 smoke，确认命令、配置和插件接口仍然可用。如果以后需要多个版本并存，再按版本拆分目录。
+示例跟随当前主分支，不单独按版本维护。v1.0 发版准备期间已在当前代码上复核 `plan` 和示例运行命令（`01`/`03` smoke 通过，`02`/`04` 离线 run 通过，结果见 [`../docs/release-checklist.zh-CN.md`](../docs/release-checklist.zh-CN.md)）。如果以后需要多个版本并存，再按版本拆分目录。
 
 ## 计划中的示例
 
@@ -24,6 +24,8 @@
 | `legacy_plugin_architecture/` | 迁移前代码基线，用于架构对照 | 历史参考 |
 
 ## 快速验证
+
+使用 `uv` 时可在 `tradingagents` 命令前加 `uv run`；安装方式见 [`../README.zh-CN.md`](../README.zh-CN.md)。
 
 ```bash
 python examples/01_minimal_provider/smoke.py

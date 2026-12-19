@@ -1,7 +1,7 @@
 # 运行流程与状态模型（Flow Architecture）
 
-> 状态：草案，随流程平台化专项逐步落地  
-> 更新日期：2026-12-11  
+> 状态：已实现（v1.0 稳定化）；`run_status.json` 等目标状态模型仍为待实现演进项  
+> 更新日期：2026-12-18  
 > 适用范围：run/resume、PM workflow、RoleRunner、报告审核与定稿、自动化验证和 skills
 
 ## 1. 目标

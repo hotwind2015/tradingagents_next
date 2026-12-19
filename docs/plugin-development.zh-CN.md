@@ -108,6 +108,11 @@ class MockLLM(BaseLLMClient):
 内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`glm`、`minimax`、`openrouter`、`ollama` 等）、`anthropic`、`google` 和用于本地验证的 `mock`。API Key 通过 `.env` 或环境变量提供；端点与运行参数通过 `models.quick` / `models.deep` / `models.provider_args` 配置。Anthropic 和 Google 需要安装可选依赖：
 
 ```bash
+# uv（在项目根目录执行）
+uv sync --extra anthropic
+uv sync --extra google
+
+# pip
 pip install tradingagents[anthropic]
 pip install tradingagents[google]
 ```
@@ -152,9 +157,7 @@ class CustomProjectManager(ProjectManager):
     template = "review/pm_review_custom.yaml"
 ```
 
-当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。
-
-自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。`examples/02_custom_role` 和 `examples/04_full_team_simple` 已按这个约定组织。
+当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。`examples/02_custom_role` 和 `examples/04_full_team_simple` 已按这个约定组织。
 
 ### 5.1 辩论式分析角色
 
@@ -316,7 +319,9 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 | `examples/03_validation_rule` | 确定性 validation rule | `python examples/03_validation_rule/smoke.py` |
 | `examples/04_full_team_simple` | 3 个分析角色 + 简单 PM，mock provider/LLM 离线运行 | `tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple` |
 
-`02` 和 `04` 使用 mock provider 和 mock LLM，不需要 API Key。示例跟随当前主分支，v1.0 发版前需要在当前代码上重新执行 `plan` 和 smoke。
+`02` 和 `04` 使用 mock provider 和 mock LLM，不需要 API Key。示例跟随当前主分支；v1.0 发版准备期间已在当前代码上复核 `plan` 和示例运行命令（结果记录见 [`../examples/README.md`](../examples/README.md) 与 [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md)）。
+
+校验规则开发、`tradingagents validation`、`tradingagents adjust`（含 V-005 逐项人工确认豁免）以及 PM/finalize 门禁见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) 和 [`manual-review.zh-CN.md`](manual-review.zh-CN.md)；Agent skills 见 [`skills.zh-CN.md`](skills.zh-CN.md)。
 
 ## 9. Evidence Schema 与模板取值路径
 
@@ -356,6 +361,8 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 ### 9.4 Provider 开发最佳实践
 
 实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**。报告关键类型必须归一化到本节约定的 canonical schema；不能把 `Close` / `close` / `c`、CSV / list、`N/A` 字符串等差异直接留给模型处理。
+
+Provider 无法提供数据（抓取失败、无记录或空结果）时必须返回空列表 `[]`，不得返回空载荷或只带 `error` / `withheld` 标记的占位 `RawEvidence`；`DataRouter` 会过滤这类占位载荷并跳过落盘，不写入 `runs/<run_id>/raw/` 或 `evidence_manifest.json`。缺少该证据类型时由分析师按数据缺口披露，不得伪造数据。
 
 `DataRouter` 在落盘前调用 `tradingagents/providers/canonical.py`：
 
