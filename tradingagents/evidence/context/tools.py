@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +15,15 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
 from tradingagents.evidence.indexer import EvidenceIndexer, create_indexer
+from tradingagents.evidence.record_dates import (
+    TIME_SERIES_KEYS,
+    is_time_series_records,
+    normalize_date,
+    record_date_key,
+    records_date_range,
+    sort_payload_record_lists,
+    sorted_records_desc,
+)
 from tradingagents.utils import get_i18n
 from tradingagents.models.evidence import EvidenceManifest
 
@@ -440,6 +448,7 @@ class EvidenceToolContext:
         requested = {name.casefold() for name in fields}
         result: dict[str, Any] = {}
         record_selections: dict[str, str] = {}
+        record_ranges: dict[str, dict[str, Any]] = {}
         for key, value in payload.items():
             if key == "csv" or key.casefold() not in requested:
                 continue
@@ -452,6 +461,9 @@ class EvidenceToolContext:
                 rows, selection = _latest_records(value, limit)
                 result[key] = rows
                 record_selections[key] = selection
+                date_range = records_date_range(rows)
+                if date_range is not None:
+                    record_ranges[key] = date_range
             else:
                 result[key] = value
         if record_selections:
@@ -461,6 +473,11 @@ class EvidenceToolContext:
                 else "mixed"
             )
             result["records_row_selection_by_field"] = record_selections
+        if record_ranges:
+            result["records_date_range_by_field"] = record_ranges
+            distinct = {json.dumps(value, sort_keys=True) for value in record_ranges.values()}
+            if len(distinct) == 1:
+                result["records_date_range"] = next(iter(record_ranges.values()))
         include_all_csv = "csv" in requested
         csv_data = payload.get("csv")
         if isinstance(csv_data, str):
@@ -562,7 +579,13 @@ class EvidenceToolContext:
         if error:
             return error
         _, payload = entry_payload
-        return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        # 读取时按日期降序返回记录列表（最新在前）；raw 文件与原 payload 不改写。
+        return json.dumps(
+            sort_payload_record_lists(payload),
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
 
     def get_evidence_fields(
         self,
@@ -993,10 +1016,11 @@ def create_evidence_tools(
                 func=context.get_evidence,
                 name="get_evidence",
                 description=(
-                    "Return the complete raw_payload object unchanged from the current run's raw "
+                    "Return the complete raw_payload object from the current run's raw "
                     "directory by evidence_id. No provider is called and the payload is not "
-                    "normalized or truncated; use get_evidence_fields only when selective "
-                    "extraction is desired."
+                    "normalized or truncated. Top-level record lists with a recognizable "
+                    "date column are returned newest-first; the raw file is never modified. "
+                    "Use get_evidence_fields only when selective extraction is desired."
                 ),
                 args_schema=GetEvidenceInput,
             ),
@@ -1010,7 +1034,9 @@ def create_evidence_tools(
                     "evidence_type. Use evidence_type plus fields (for example indicator values) "
                     "to retrieve a whole evidence family in one call instead of one call per "
                     "record. Include the literal field 'csv' to return all CSV columns for the "
-                    "latest rows. Results are capped by max_records and CSV rows by limit."
+                    "latest rows. Results are capped by max_records and CSV rows by limit. "
+                    "Date-sorted record lists also report records_date_range (min..max of "
+                    "returned rows), newest-first."
                 ),
                 args_schema=GetEvidenceFieldsInput,
             ),
@@ -1205,96 +1231,42 @@ def _optional_string(value: Any) -> str | None:
     return str(value)
 
 
-_TIME_SERIES_KEYS = {
-    "date",
-    "datetime",
-    "time",
-    "timestamp",
-    "published_at",
-    "publish_date",
-    "announce_date",
-    "change_date",
-    "report_date",
-    "trade_date",
-    "period",
-    "日期",
-    "时间",
-    "公告日期",
-    "变动日期",
-    "变动期间",
-    "报告期",
-    "报告日期",
-    "截止日期",
-    "截至日期",
-    "数据日期",
-}
-
-
-def _record_date_key(rows: list[dict[str, Any]]) -> str:
-    """Return the date-like key used by a list of record dicts."""
-    if not rows:
-        return ""
-    keys = {str(key).strip().casefold(): str(key) for key in rows[0]}
-    for candidate in (
-        "报告日期",
-        "报告期",
-        "report_date",
-        "截至日期",
-        "截止日期",
-        "数据日期",
-        "公告日期",
-        "announce_date",
-        "变动日期",
-        "变动期间",
-        "change_date",
-        "published_at",
-        "publish_date",
-        "date",
-        "日期",
-        "time",
-        "时间",
-        "timestamp",
-        "datetime",
-        "trade_date",
-        "period",
-    ):
-        key = keys.get(candidate.casefold())
-        if key is not None:
-            return key
-    return ""
-
-
-def _is_time_series_records(rows: list[dict[str, Any]]) -> bool:
-    return bool(_record_date_key(rows))
+# 日期键与解析统一走共享模块（与 indexer 共用同一份候选表）。
+_TIME_SERIES_KEYS = TIME_SERIES_KEYS
+_record_date_key = record_date_key
+_is_time_series_records = is_time_series_records
+_csv_date_key = normalize_date
 
 
 def _latest_records(
     rows: list[dict[str, Any]],
     limit: int,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Select the latest records by date-like key without trusting file order."""
+    """Select the latest records by date-like key without trusting file order.
+
+    Selected rows are returned newest-first (descending date); raw order is
+    never mutated. Lists without a usable date key keep the legacy tail behavior.
+    """
     if limit <= 0:
         return [], "empty"
-    date_key = _record_date_key(rows)
+    date_key = record_date_key(rows)
     if date_key:
         dated: list[tuple[str, int]] = []
         for index, row in enumerate(rows):
-            key = _csv_date_key(row.get(date_key))
+            key = normalize_date(row.get(date_key))
             if key is None:
                 dated = []
                 break
             dated.append((key, index))
         if dated:
             latest_indices = {index for _, index in sorted(dated)[-limit:]}
-            return (
-                [
-                    row
-                    for index, row in enumerate(rows)
-                    if index in latest_indices
-                ],
-                "latest_by_date",
-            )
-    return rows[-limit:], "tail"
+            selected = [
+                row
+                for index, row in enumerate(rows)
+                if index in latest_indices
+            ]
+            return sorted_records_desc(selected), "latest_by_date"
+    return list(rows[-limit:]), "tail"
 
 
 def _select_record_fields(
@@ -1331,17 +1303,6 @@ def _csv_period_column(columns: list[str]) -> str:
         if column is not None:
             return column
     return ""
-
-
-def _csv_date_key(value: Any) -> str | None:
-    """Normalize a CSV period value to ``YYYYMMDD`` for sorting."""
-    match = re.search(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})", str(value or ""))
-    if not match:
-        return None
-    year, month, day = match.groups()
-    if not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
-        return None
-    return f"{year}{month}{day}"
 
 
 def _parse_csv(

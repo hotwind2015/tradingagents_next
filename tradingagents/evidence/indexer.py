@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from tradingagents.evidence.record_dates import records_date_span
 from tradingagents.utils import get_i18n
 from tradingagents.models.evidence import EvidenceItem, EvidenceManifest
 
@@ -445,6 +446,27 @@ def _coverage(
                 start_date = start_date or first_row.get(date_column)
                 end_date = end_date or last_row.get(date_column)
             records = records if records is not None else row_count
+
+    # 顶层 JSON 记录列表（V-006 / V-014）：显式日期优先，仅填补空缺的覆盖元数据。
+    spans: list[tuple[str, str, Any, Any]] = []
+    record_count = 0
+    for value in payload.values():
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(item, dict) for item in value[:5])
+        ):
+            record_count += len(value)
+            span = records_date_span(value)
+            if span is not None:
+                spans.append(span)
+    if spans:
+        if not start_date:
+            start_date = min(spans, key=lambda item: item[0])[2]
+        if not end_date:
+            end_date = max(spans, key=lambda item: item[1])[3]
+    if records is None and record_count:
+        records = record_count
 
     return {
         "start_date": start_date,

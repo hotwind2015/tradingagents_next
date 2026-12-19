@@ -436,7 +436,7 @@ TemplateSyntaxError: unexpected char '\\' at 2232
 ## 10. Evidence 提取工具规范
 
 - 证据工具只读取当前 run 的 `evidence_manifest.json` 和 `raw/` 文件；工具调用期间禁止重新调用 DataProvider 或联网补数。
-- 显式调用 `get_evidence(evidence_id)` 时，将所指 raw 文件中的完整 `raw_payload` 原样返回，不做结构归一化或默认截断；较大的 payload 会消耗更多上下文/token。只有模型明确需要字段级提取时才调用 `get_evidence_fields`。
+- 显式调用 `get_evidence(evidence_id)` 时，将所指 raw 文件中的完整 `raw_payload` 返回，不做结构归一化或默认截断；顶层记录列表按日期键降序（最新在前）返回，**只在读取时排序，raw 文件不改写**；较大的 payload 会消耗更多上下文/token。只有模型明确需要字段级提取时才调用 `get_evidence_fields`。
 - `get_evidence_fields` 支持单条与批量提取：`evidence_id` 读取单条并保持旧返回结构；`evidence_ids` 批量读取指定记录；`evidence_type` 按 canonical 或来源类型批量读取当前角色可访问的整族证据。批量结果通过 `max_records` 限制条数并用 `truncated` 标记截断，逐条返回错误而不中断整次调用。分析师提示词应优先引导按证据类型批量读取，允许模型自行选择具体 ID 或单条读取。
 - LangChain 分析师在发送提示词前注入当前 run 的证据索引：按 canonical evidence type 分组列出 evidence ID、摘要标识和该记录实际可请求的顶层字段。索引来自 manifest/indexer，不要求 DataProvider 额外声明元数据；模型应直接使用索引中的精确 ID 调用 `get_evidence_fields`，不得编造 ID。
 - LangChain 分析师在每次分析结束后做只读的证据覆盖检查：记录实际读取的 evidence ID，统计未读证据及其类型，写入 `RoleOutput.fields["evidence_coverage"]` 并以 warning 记录未读清单。该检查仅用于诊断和报告数据限制，不终止分析，也不得据此伪造结论。
