@@ -13,6 +13,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 
 - 真实 run 测试矩阵 Round 01–08 已完成并通过（含 `--lang en-US`、交叉语言、V-005 逐项人工确认豁免、i18n 输出一致性复查和 XOM 新标的），0 open bug；HK/Yahoo 数据缺口记为 known limitation（`unsupported`）；详见 [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md)。
 - Round 09（ORCL 提示词数值规则加固效果验证）因网络中断（Connection error）停止，不属于程序 bug；用户 2026-12-19 决定放弃本次 run（不续跑、不标记通过），run `20261218_084016_af7fa7` 保留供复盘；Round 01–08 已通过，发版门禁不受影响。
+- Round 10（followup5 V-011/V-012 + followup6 V-006/V-014 合并测试）阶段 A 离线复核与阶段 B AMZN `en-US` 真实 run 均通过，0 程序 bug；详见 [`test-reports/v1.0/round-10/README.md`](test-reports/v1.0/round-10/README.md)。
 - 文档一致性审计、双语 `1.0.0` 正式发版说明（[`release-notes/1.0.0.md`](release-notes/1.0.0.md) / [`1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md)）和 [`release-notes/README.md`](release-notes/README.md) 索引已落盘；`v1.0.0` tag 与 GitHub Release 由用户确认后创建。
 - i18n 输出一致性审计见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)。
 

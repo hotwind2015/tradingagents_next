@@ -16,16 +16,16 @@
 
 当前阶段：**v1.0 稳定化（发版准备，功能冻结）**
 
-v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。当前真实 run 测试矩阵 Round 01–08 已通过（Round 09 因网络中断停止，非程序 bug，用户 2026-12-19 决定放弃本次 run；见 `docs/test-reports/v1.0/README.md`），双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认（见 `docs/release-checklist.zh-CN.md`）。
+v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。当前真实 run 测试矩阵 Round 01–08 已通过（Round 09 因网络中断停止，非程序 bug，用户 2026-12-19 决定放弃本次 run；Round 10 合并测试通过；见 `docs/test-reports/v1.0/README.md`），双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认（见 `docs/release-checklist.zh-CN.md`）。
 
 推进顺序：
 
-1. v1.0 正式发版收尾：按最终提交复核统计、`pyproject.toml` 版本号、创建 `v1.0` 分支、打 `v1.0.0` tag 与正式 GitHub Release；Round 01–08 已通过，Round 09 已放弃（不标记通过）
+1. v1.0 正式发版收尾：创建 `v1.0` 分支、打 `v1.0.0` tag 与正式 GitHub Release；Round 01–08 已通过，Round 09 已放弃（不标记通过），Round 10 合并测试已通过
 2. v1.x 规划：真实样本扩展与校验规则小幅迭代（metric-aware 匹配作为候选方案记录，暂不排期；详见 `docs/analysis-roadmap.zh-CN.md` §6.6）
 3. 报告非结构化数值审核（v1.x 专项，发版后实施；见 `docs/analysis-roadmap.zh-CN.md` §6.7）
 4. AKShare 备用源/跨进程退避与 A 股新闻、政策、行业、社交情绪数据覆盖
 
-当前优先级：当前处于 v1.0 正式发版收尾（功能冻结）；Round 01–08 真实 run 测试已通过，Round 09 因网络中断停止、非程序 bug 且已放弃本次 run；双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
+当前优先级：当前处于 v1.0 正式发版收尾（功能冻结）；Round 01–08 真实 run 测试已通过，Round 09 因网络中断停止、非程序 bug 且已放弃本次 run，Round 10 合并测试已通过；双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
 
 当前已稳定：
 

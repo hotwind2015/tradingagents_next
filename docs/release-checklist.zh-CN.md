@@ -5,8 +5,8 @@
 ## 1. 代码与版本
 
 - [x] 确定正式版本号（`v1.0.0`）
-- [ ] `pyproject.toml` 版本号与 tag 一致（发版提交中更新为 `1.0.0`）
-- [ ] 工作区干净，无未提交的临时文件
+- [x] `pyproject.toml` 版本号与 tag 一致（发版提交中更新为 `1.0.0`）
+- [ ] 工作区干净，无未提交的临时文件（发版提交后复核）
 - [ ] `.env` 不含 `TRADINGAGENTS_VALIDATION_BLOCKING=0`
 - [ ] 无真实 API Key、cookie、私有数据进入仓库
 - [ ] `git ls-files` 中无本地工作稿：`git ls-files | Select-String -Pattern '(^|/)plan[^/]*\.md$|^\.planning/'` 输出为空
@@ -104,7 +104,9 @@
 - 文档与发版说明（2026-12-18 文档 session 起草，2026-12-19 主 session 正式化）：README 双语、user-guide/FAQ/configuration、plugin-development 双语、examples/README、docs/README、AGENTS.md、flow-architecture、analysis-roadmap 已同步；补充 uv 依赖管理文档与规则、中英文模型语言建议、README LLM 配置核对、运行日志截断说明；`docs/release-notes/1.0.0.md` / `1.0.0.zh-CN.md` 正式版发版说明与 `docs/release-notes/README.md` 索引已落盘
 - 本轮 T1 校验/报告代码与 `derived-value-audit` skill 已按批次提交
 - v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；不做规则 options/新规则族；发版前只修测试发现的现有规则逻辑问题
-- 尚未完成：`pyproject.toml` 版本号更新为 `1.0.0` 并提交、创建 `v1.0` 分支、打 `v1.0.0` tag、创建正式 GitHub Release（英文 release body + 中文导航，不加 `--prerelease`）
-- 2026-12-19 修复提交：`130fa8c`（followup5 V-011/V-012 全局语言注册表 + 报告草稿漂移检查）、`07f3f8b`（followup6 V-006/V-014 记录列表读取降序/日期覆盖/`records_date_range`）；离线复核 50 + 191 passed，i18n parity 720/720；合并测试随后执行
+- 尚未完成：创建 `v1.0` 分支、打 `v1.0.0` tag、创建正式 GitHub Release（英文 release body + 中文导航，不加 `--prerelease`）
+- 2026-12-19 修复提交：`130fa8c`（followup5 V-011/V-012 全局语言注册表 + 报告草稿漂移检查）、`07f3f8b`（followup6 V-006/V-014 记录列表读取降序/日期覆盖/`records_date_range`）；离线复核 50 + 191 passed，i18n parity 720/720
+- Round 10 合并测试通过（`2c648a3` 测试报告）：阶段 A 离线 65/65 + 定向 pytest 307 passed（专项 39）；阶段 B AMZN `en-US` run `20261219_120121_3daf43` 经 3 项无歧义 `adjust --file` 修订（无豁免）后 resume 完成，报告英文、PM attempt 1 approved、`validate_report` 0 errors、审计 78/78；0 程序 bug
+- 待办（2026-12-19 观察，留 v1.x）：resume 补齐证据时序（ev-0029 已补但缓存角色未读，报告仍称 Reddit 不可用）、`report_generator` 内部短摘要 `narrative` 硬编码中文（不进最终报告/日志）
 - 待办（2026-12-18 用户补充）：多语言输出一致性专项（i18n）——见 §2.2；不改变程序逻辑，只统一 CLI/异常/日志中的用户可见文案，安排在 Round 05 测试完成后、正式发版准备阶段实施
 - 本地 `.env` 已为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`（默认拦截开启），发版前复核未被改成 `0`
