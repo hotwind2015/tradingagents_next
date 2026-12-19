@@ -17,6 +17,7 @@ import yaml
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph import END, START, StateGraph
 
+from tradingagents.config.languages import language_prompt_word, normalize_language
 from tradingagents.evidence.context.tools import create_evidence_tools
 from tradingagents.evidence.data_feedback import (
     aggregate_data_feedback,
@@ -900,7 +901,7 @@ class ProjectManager(RoleBase):
         adjustment_log_count = 0
         if include_adjustment_log:
             adjustment_block, adjustment_log_count = build_adjustment_log(
-                lang=getattr(ctx, "lang", "zh-CN"),
+                lang=normalize_language(getattr(ctx, "lang", "zh-CN")),
                 attempt=attempt,
                 review_id=review_id,
                 verdict=review.fields.get("verdict"),
@@ -1754,7 +1755,7 @@ class ProjectManager(RoleBase):
 
     @staticmethod
     def _output_language(ctx: "AnalystContext") -> str:
-        return "简体中文" if ctx.lang == "zh-CN" else "English"
+        return language_prompt_word(ctx.lang)
 
     def _analyst_payload(self, ctx: "AnalystContext") -> dict[str, Any]:
         reporter_ids = {

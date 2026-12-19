@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from tradingagents.config.languages import normalize_language
 from tradingagents.config.settings import get_env_settings
 from tradingagents.logging.setup import is_error_logged
 from tradingagents.run.orchestrator import Orchestrator
@@ -67,7 +68,7 @@ def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
 
         cli_overrides = parse_set_args(args.set, i18n)
         if args.lang:
-            cli_overrides["output.lang"] = args.lang
+            cli_overrides["output.lang"] = normalize_language(args.lang)
 
         orchestrator = Orchestrator(
             ticker=args.ticker,

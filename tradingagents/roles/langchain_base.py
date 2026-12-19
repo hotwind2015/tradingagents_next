@@ -11,6 +11,7 @@ import yaml
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
 
+from tradingagents.config.languages import language_prompt_word
 from tradingagents.evidence.access import resolve_evidence_access
 from tradingagents.evidence.context.tools import (
     create_evidence_tool_context,
@@ -51,7 +52,7 @@ class LangChainAnalystMixin:
         self.verbose = verbose
 
     def prepare_context(self, ctx: AnalystContext) -> dict[str, Any]:
-        output_language = "简体中文" if ctx.lang == "zh-CN" else "English"
+        output_language = language_prompt_word(ctx.lang)
         return {
             "ticker": ctx.ticker,
             "run_id": ctx.run_id,

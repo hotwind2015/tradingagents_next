@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from tradingagents.config.languages import normalize_language
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,6 +24,7 @@ def save_report_files(
     if not report_md.strip():
         return []
 
+    lang = normalize_language(lang)
     output_dir = Path(run_dir) / "report"
     output_dir.mkdir(parents=True, exist_ok=True)
     timestamp = Path(run_dir).name

@@ -18,6 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 
+from tradingagents.config.languages import language_prompt_word, normalize_language
 from tradingagents.logging import mark_error_logged
 
 from tradingagents.evidence.context import create_evidence_tools
@@ -162,8 +163,8 @@ class LangGraphReportGenerator:
         reporter_config: Optional[Dict] = None,
     ) -> Dict:
         """生成报告并保存到当前 run 的报告目录。"""
-        if lang:
-            set_i18n(lang)
+        lang = normalize_language(lang)
+        set_i18n(lang)
 
         ticker = getattr(ctx, "ticker", "UNKNOWN")
         run_dir = Path(getattr(ctx, "run_dir", "."))
@@ -296,7 +297,7 @@ class LangGraphReportGenerator:
         ]
         return {
             "ticker": ticker,
-            "output_language": {"zh-CN": "中文", "en-US": "English"}.get(lang, "中文"),
+            "output_language": language_prompt_word(lang),
             "current_date": datetime.now().strftime("%Y-%m-%d"),
             "analyst_roles": ", ".join(analyst_roles) or "通过工具查询",
             "analyst_outputs": LangGraphReportGenerator._analyst_payload(ctx),

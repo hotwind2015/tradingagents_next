@@ -2,6 +2,9 @@
 
 模型偶尔会忽略 ``output_language``，直接沿用证据或上游分析的语言。
 这里只做告警，不改变角色输出，也不阻断流程。
+
+语言类的判定统一走 :mod:`tradingagents.config.languages` 全局注册表，
+不再在本模块散落硬编码语言码集合。
 """
 
 from __future__ import annotations
@@ -10,21 +13,14 @@ import logging
 import re
 from typing import Any
 
+from tradingagents.config.languages import language_drift_class
+
 _CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_PATTERN = re.compile(r"[A-Za-z]")
-_CJK_LANGUAGES = {
-    "zh",
-    "zh-cn",
-    "zh-tw",
-    "zh-hans",
-    "zh-hant",
-    "cn",
-    "chinese",
-    "中文",
-    "汉语",
-    "简体中文",
-    "繁體中文",
-}
+
+# 角色正文所在的字段：report_generator 的正文在 fields.draft_report，
+# narrative 只是「报告草稿已生成」之类的短摘要（通常 <80 字符）。
+_REPORT_BODY_FIELD = "draft_report"
 
 
 def _counts(text: str) -> tuple[int, int]:
@@ -46,15 +42,27 @@ def detect_language(text: str) -> str | None:
 
 
 def expected_language(output_language: str | None) -> str:
-    normalized = str(output_language or "").strip().casefold()
-    if (
-        normalized in _CJK_LANGUAGES
-        or normalized.startswith("zh")
-        or "中文" in normalized
-        or normalized.startswith("chinese")
-    ):
-        return "zh"
-    return "en"
+    """把目标语言解析为漂移检查语言类（``zh`` / ``en``）。
+
+    空值沿用历史默认（``en``）；其余值经全局注册表解析，未知语言显式报错。
+    """
+    raw = str(output_language or "").strip()
+    if not raw:
+        return language_drift_class("en-US")
+    return language_drift_class(raw)
+
+
+def _role_text(output: Any) -> tuple[str, str]:
+    """返回 (文本, 字段名)：report_generator 取草稿正文，其他角色取 narrative。"""
+    role_id = str(getattr(output, "role_id", "") or "")
+    if role_id == "report_generator":
+        fields = getattr(output, "fields", None)
+        if isinstance(fields, dict):
+            draft = fields.get(_REPORT_BODY_FIELD)
+            if isinstance(draft, str) and draft.strip():
+                return draft, _REPORT_BODY_FIELD
+    narrative = getattr(output, "narrative", "") or ""
+    return (narrative if isinstance(narrative, str) else ""), "narrative"
 
 
 def warn_if_language_drift(
@@ -64,20 +72,29 @@ def warn_if_language_drift(
     logger: logging.Logger,
     i18n: Any,
 ) -> bool:
-    """Log a warning when the narrative clearly uses the other language."""
-    narrative = getattr(output, "narrative", "") or ""
-    if not isinstance(narrative, str) or not narrative:
+    """当角色正文明显使用了另一种语言时记录 warning（不阻断、不改输出）。"""
+    text, field = _role_text(output)
+    if not text:
         return False
     expected = expected_language(output_language)
-    detected = detect_language(narrative)
+    detected = detect_language(text)
     if detected is None or detected in (expected, "mixed"):
         return False
-    logger.warning(
-        i18n.t(
-            "run.output_language_drift",
-            role_id=getattr(output, "role_id", "role"),
+    role_id = getattr(output, "role_id", "role")
+    if field == _REPORT_BODY_FIELD:
+        message = i18n.t(
+            "run.report_draft_language_drift",
+            role_id=role_id,
+            field=field,
             expected=expected,
             detected=detected,
         )
-    )
+    else:
+        message = i18n.t(
+            "run.output_language_drift",
+            role_id=role_id,
+            expected=expected,
+            detected=detected,
+        )
+    logger.warning(message)
     return True

@@ -76,15 +76,18 @@ _current_i18n: I18n | None = None
 
 
 def set_i18n(lang: str) -> None:
-    """Set the current locale for the active run."""
+    """Set the current locale for the active run (canonicalized via registry)."""
     global _current_i18n
-    _current_i18n = I18n(lang=lang)
+    from tradingagents.config.languages import normalize_language
+
+    _current_i18n = I18n(lang=normalize_language(lang))
 
 
 def get_i18n() -> I18n:
     global _current_i18n
     if _current_i18n is None:
+        from tradingagents.config.languages import normalize_language
         from tradingagents.config.settings import get_env_settings
 
-        _current_i18n = I18n(lang=get_env_settings().lang)
+        _current_i18n = I18n(lang=normalize_language(get_env_settings().lang))
     return _current_i18n

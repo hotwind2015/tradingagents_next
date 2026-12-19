@@ -185,6 +185,21 @@ help=i18n.t("cli.subcommands.evidence.task_id_help")
 | **定义位置** | 函数开头，紧跟 docstring 之后 |
 | **命名空间分隔** | 用 `.` 分隔，与 YAML key 一致 |
 
+### 2.5 语言注册表（强制）
+
+语言相关映射与语言码解析**必须**走全局注册表 `tradingagents/config/languages.py`，
+不得在 CLI、Orchestrator、角色、报告生成或漂移检查等模块散落硬编码 dict / 条件分支
+（如 `{"zh-CN": "中文", "en-US": "English"}.get(lang, "中文")`、
+`"简体中文" if ctx.lang == "zh-CN" else "English"`）。
+
+| 规则 | 说明 |
+|------|------|
+| **单一事实源** | canonical 码、别名、i18n 显示 key、提示词语言词、漂移语言类均在注册表一项中声明 |
+| **统一入口** | `normalize_language()` 归一为 canonical 码；`resolve_language()` 返回 `LanguageSpec`；提示词用 `language_prompt_word()`，漂移检查用 `language_drift_class()` |
+| **未知语言显式报错** | 未知值抛 `ValueError`（文案走 i18n `errors.unknown_language`），禁止静默回退到某种语言 |
+| **canonical 贯穿** | `output.lang` 持久化/传递 canonical 码（`zh-CN` / `en-US`）；报告文件名、HTML `lang`、附录元数据与正文语言一致 |
+| **新增语言** | 注册表加一项 + i18n 双 catalog 加键，不改消费点代码 |
+
 ---
 
 ## 3. Provider 插件开发规范

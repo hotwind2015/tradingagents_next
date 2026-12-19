@@ -6,6 +6,7 @@ import inspect
 import threading
 from typing import Any
 
+from tradingagents.config.languages import language_prompt_word
 from tradingagents.logging import mark_error_logged
 from tradingagents.models.recipe import RoleSpec
 from tradingagents.roles.base import RoleOutput
@@ -165,7 +166,9 @@ class RoleRunner:
     ) -> str:
         """Validate, render, and persist the prompt for a role."""
         prompt_ctx = self.prepare_context(role, role_ctx)
-        prompt_ctx["output_language"] = output_language or self.output_language
+        prompt_ctx["output_language"] = language_prompt_word(
+            output_language or self.output_language
+        )
         prompt_ctx["ticker"] = self.ticker
         try:
             self.renderer.validate_variables(

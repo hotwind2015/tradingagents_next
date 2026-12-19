@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 from omegaconf import OmegaConf
 
+from tradingagents.config.languages import normalize_language
 from tradingagents.config.loader import flatten
 from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
@@ -192,7 +193,14 @@ class Orchestrator:
             evidence_schema=self.recipe.evidence_schema,
         )
 
-        final_lang = effective_cfg.get("output.lang") or get_env_settings().lang
+        # canonical 码贯穿下游：output.lang / 提示词 / 文件名均使用同一规范码。
+        final_lang = normalize_language(
+            effective_cfg.get("output.lang") or get_env_settings().lang
+        )
+        # 持久化快照也使用 canonical 码，避免 en_US 出现在 effective_config.yaml。
+        lang_field = effective_cfg.fields.get("output.lang")
+        if lang_field is not None:
+            lang_field.value = final_lang
         set_i18n(final_lang)
         i18n = get_i18n()
 
@@ -232,12 +240,6 @@ class Orchestrator:
             ticker=self.ticker,
         )
         state_mgr = StateManager(self.run_dir)
-
-        lang_name_map = {
-            "zh-CN": i18n.t("languages.zh_cn"),
-            "en-US": i18n.t("languages.en_us"),
-        }
-        output_language = lang_name_map.get(final_lang, i18n.t("languages.en_us"))
 
         # 插件目录解析与加载
         if self.cli_plugin_dirs:
@@ -383,7 +385,7 @@ class Orchestrator:
             renderer=renderer,
             persister=persister,
             llm_service=llm_service,
-            output_language=output_language,
+            output_language=final_lang,
             ticker=self.ticker,
             i18n=i18n,
             logger=logger,
