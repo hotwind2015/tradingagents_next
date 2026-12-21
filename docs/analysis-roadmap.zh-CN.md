@@ -325,6 +325,12 @@ team:
 - 用 `tradingagents feedback` 的 `missing_capability` / `insufficient_fields` 高频项排优先级
 - 新增或调整 provider 时同步 canonical payload 合同与离线 schema 测试
 
+**发版后备选信息源（v1.x 候选，不纳入 v1.0）**：
+
+- **Tavily（网页检索 API）**：作为新闻/政策/行业/事件类非结构化信息的备选来源，优先补 A 股新闻/政策/行业覆盖、美股新闻第二来源与港股新闻缺口（行情/财务缺口仍受 Yahoo/HK `unsupported` 限制）。
+- 接入方式：作为 provider 插件输出 canonical `news_raw`（或新增政策/行业证据类型），保留 URL、发布时间、检索参数与抓取时间；API Key 走 `TAVILY_API_KEY`；复用进程级 TTL 缓存与限流/失败冷却，控制 credit 消耗；无结果返回 `[]`，不写占位证据；离线测试用固定 fixture，真实小样本评估中文覆盖与成本后再决定是否默认启用。
+- 定位边界：仅补充非结构化公开信息，不替代行情/财务/股东等结构化 provider，不绕过 `data_refs` 校验；检索结果的动态性通过 evidence ID 与本次 run 的 raw payload 固定，报告只引用本次 run 证据。
+
 ### 6.2 测试与验证
 
 - PM 编排需要覆盖：顺序、并行、依赖、失败、resume
@@ -407,7 +413,7 @@ team:
 1. **校验逻辑纠偏收尾**：保留已修复的 data_refs / finalize 行为，后续只按专项补期间标签、关键指标 partial 策略和 PM replacement 重试，不继续扩大范围
 2. **真实样本扩展与规则演进**：每轮增加不同行业/市场的标的，按 §6.6 补齐精度容差、单位与表达归一；metric-aware 金额匹配作为候选方案先记录，视样本误报/漏报分布再决定是否排期
 3. **流程平台化专项**：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
-4. **AKShare 数据补充**：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环
+4. **AKShare 数据补充**：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环；Tavily 作为发版后备选信息源候选（见 §6.1），先小样本评估覆盖与成本
 5. **分析精雕**：提示词、辩论质量、报告结构与数据缺口披露
 6. **估值/行业/政策分析师**：先角色和提示词，再补 provider
 7. **v1.x 报告数值审核专项**（发版后）：先建反例回归集，再评估报告数字抽取、两级对账、派生值重算与解析库引入（见 §6.7）
