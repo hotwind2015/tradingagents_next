@@ -578,22 +578,22 @@ class ProjectManager(RoleBase):
         draft_output: RoleOutput,
         draft_report: str,
     ) -> list[str]:
-        """Combine reporter validation with current deterministic review rules."""
-        errors = list(draft_output.fields.get("validation_errors", []) or [])
+        """从当前草稿确定性重算校验错误，作为审核输入。
+
+        V-022: reporter 的 ``validation_errors`` 是由草稿派生的字段。resume
+        命中 reporter 缓存时，该字段可能残留旧草稿的结果（例如
+        ``report has no evidence citations``），而当前草稿其实已修复。审核
+        输入不能信任这个派生缓存，必须以当前草稿为准重新执行确定性校验。
+        """
         rules = self._load_review_rules(ctx, draft_report)
-        if rules is not None:
-            forbidden_terms, disclosure_groups = rules
-            errors.extend(
-                validate_report(
-                    draft_report,
-                    required_sections=draft_output.fields.get(
-                        "required_sections", []
-                    ),
-                    evidence_ids=ctx.evidence.evidence_ids,
-                    forbidden_terms=forbidden_terms,
-                    disclosure_groups=disclosure_groups,
-                )
-            )
+        forbidden_terms, disclosure_groups = rules if rules is not None else (None, None)
+        errors = validate_report(
+            draft_report,
+            required_sections=draft_output.fields.get("required_sections", []),
+            evidence_ids=ctx.evidence.evidence_ids,
+            forbidden_terms=forbidden_terms,
+            disclosure_groups=disclosure_groups,
+        )
         ordered: list[str] = []
         seen: set[str] = set()
         for error in errors:

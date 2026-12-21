@@ -26,6 +26,7 @@ from tradingagents.prompt.renderer import PromptRenderer
 
 # 引入重构后的组件
 from tradingagents.run.analyst_context import AnalystContext
+from tradingagents.run.adjustments import _downstream_roles
 from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
 from tradingagents.run.role_contracts import fill_role_contracts
@@ -99,6 +100,41 @@ def _required_provider_evidence_types(recipe: Recipe) -> set[str]:
             if evidence_type not in produced_by_roles:
                 required.add(evidence_type)
     return required
+
+
+def _invalidate_roles_for_new_evidence(
+    run_dir: Path,
+    recipe: Recipe,
+    new_evidence_types: set[str],
+) -> list[str]:
+    """resume 补齐新证据类型时，失效 consumes 含该类型的角色及下游缓存。
+
+    V-018 / V-026: 首次 run 因 provider 失败/空结果跳过的证据类型，在 resume
+    时可能成功采集并写入 manifest。若仍复用首次 run 缓存的角色输出，这些角色
+    会写"无记录/单源"并支撑过期结论。这里按依赖图级联失效，避免无关角色被无
+    差别清空。返回被删除缓存的角色 ID（排序）。
+    """
+    if not new_evidence_types:
+        return []
+    affected: list[str] = []
+    for role_id, role_spec in recipe.roles.items():
+        consumes = set(getattr(role_spec, "consumes", None) or [])
+        if consumes & new_evidence_types:
+            affected.append(role_id)
+    removed: set[str] = set()
+    for role_id in affected:
+        own = run_dir / "outputs" / f"{role_id}.json"
+        if own.exists():
+            own.unlink()
+            removed.add(role_id)
+        for downstream in _downstream_roles(run_dir, role_id):
+            if downstream == role_id:
+                continue
+            path = run_dir / "outputs" / f"{downstream}.json"
+            if path.exists():
+                path.unlink()
+                removed.add(downstream)
+    return sorted(removed)
 
 
 class Orchestrator:
@@ -315,6 +351,7 @@ class Orchestrator:
             logger.error(error_message)
             raise mark_error_logged(ValueError(error_message))
         # 3. 数据层：加载已有 manifest，并补齐缺失的证据类型。
+        evidence_types_before: set[str] = set()
         if store.manifest_path.exists():
             logger.info(i18n.t("run.evidence_manifest_loaded"))
             store.manifest = EvidenceManifest.model_validate_json(
@@ -322,6 +359,9 @@ class Orchestrator:
             )
             # Backfill legacy manifests so later resumes keep the original symbol.
             store.set_ticker(self.ticker)
+            evidence_types_before = {
+                item.evidence_type for item in store.manifest.items
+            }
         else:
             logger.info(i18n.t("run.fetching_evidence"))
 
@@ -358,6 +398,26 @@ class Orchestrator:
                     logger.error(i18n.t("run.analysis_aborted"))
                     mark_error_logged(e)
                     raise
+
+        # V-018 / V-026: resume 补齐了首次 run 缺失的证据类型时，
+        # consumes 含该类型的角色缓存已过期（可能写"无记录/单源"结论），
+        # 需按依赖图级联失效，避免用过期结论写报告。
+        if self.resume_run_id:
+            evidence_types_after = {
+                item.evidence_type for item in store.manifest.items
+            }
+            new_evidence_types = evidence_types_after - evidence_types_before
+            removed = _invalidate_roles_for_new_evidence(
+                self.run_dir, self.recipe, new_evidence_types
+            )
+            if removed:
+                logger.info(
+                    i18n.t(
+                        "run.resume_evidence_cache_invalidated",
+                        types=", ".join(sorted(new_evidence_types)),
+                        roles=", ".join(removed),
+                    )
+                )
 
         # 传递 raw_dir 给 EvidenceView 以支持 get_raw()
         evidence_view = EvidenceView(store.manifest.items, store._raw_dir)

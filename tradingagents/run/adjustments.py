@@ -17,6 +17,7 @@ from tradingagents.evidence.data_refs import (
 )
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.models.evidence import EvidenceManifest
+from tradingagents.report.validation import validate_report
 from tradingagents.roles.base import RoleOutput
 from tradingagents.utils import get_i18n
 from tradingagents.validation import run_validation_rules
@@ -393,6 +394,15 @@ def apply_text_adjustment(
         output.fields[field] = updated
 
     evidence_view = _load_evidence_view(run_path)
+    # V-022: reporter 的 validation_errors 是由草稿确定性推导的派生字段。
+    # adjust 改了 draft_report 后必须同步重算，否则 resume 命中 reporter 缓存时
+    # 会把过期错误（如 "report has no evidence citations"）带入 PM 审核输入。
+    if role_id == "report_generator" and field == "draft_report":
+        output.fields["validation_errors"] = validate_report(
+            updated,
+            required_sections=output.fields.get("required_sections", []),
+            evidence_ids=evidence_view.evidence_ids,
+        )
     validation = validate_output_data_refs(output, evidence_view, role_id)
     try:
         run_validation_rules(output, evidence_view, role_id)

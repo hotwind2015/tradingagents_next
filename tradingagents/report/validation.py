@@ -18,6 +18,40 @@ from tradingagents.report.adjustment_log import strip_adjustment_log
 _CITATION_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_])(ev-[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*)(?![A-Za-z0-9])"
 )
+# 模型可能把证据引用的 ASCII 连字符输出为 Unicode 变体（如 U+2011
+# NON-BREAKING HYPHEN），导致全部 ev-XXXX 漏识别。只在引用解析时归一化，
+# 不改写报告正文。
+_CITATION_TEXT_TRANSLATION = str.maketrans(
+    {
+        "\u2010": "-",  # hyphen
+        "\u2011": "-",  # non-breaking hyphen
+        "\u2012": "-",  # figure dash
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2015": "-",  # horizontal bar
+        "\u2212": "-",  # minus sign
+        "\ufe63": "-",  # small hyphen-minus
+        "\uff0d": "-",  # fullwidth hyphen-minus
+        "\u202f": " ",  # narrow no-break space
+    }
+)
+# 报告正文中的 shorthand 会重复 ev- 前缀（ev-0001-ev-0003 / ev-0001/ev-0002）。
+_REPEATED_EV_PREFIX_PATTERN = re.compile(r"(?i)([/-])ev-")
+
+
+def _citation_tokens(text: str) -> list[str]:
+    """归一化 Unicode 连字符后提取引用 token，不修改原文。"""
+    normalized = (text or "").translate(_CITATION_TEXT_TRANSLATION)
+    return _CITATION_PATTERN.findall(normalized)
+
+
+def _strip_repeated_ev_prefixes(token: str) -> str:
+    """把 ``ev-0001-ev-0003`` 归一为 ``ev-0001-0003``，斜杠列表同理。"""
+    body = token[3:] if token.lower().startswith("ev-") else token
+    body = _REPEATED_EV_PREFIX_PATTERN.sub(r"\1", body)
+    return "ev-" + body
+
+
 _CITATION_ID_PATTERN = re.compile(r"^ev-\d+$")
 _CITATION_RANGE_PATTERN = re.compile(r"^(\d+)-(\d+)$")
 _PLACEHOLDER_SEGMENT_PATTERN = re.compile(
@@ -160,10 +194,13 @@ def _expand_citation_cluster(token: str) -> list[str]:
     - ``ev-0008-14`` / ``ev-0008-0014`` — a numeric range.
     - ``ev-0002/03`` / ``ev-0015/16/17/24/25`` — slash shorthand, where the
       first segment defines the ID width and the rest are relative numbers.
+    - ``ev-0001-ev-0003`` / ``ev-0001/ev-0002/ev-0003`` — repeated ``ev-``
+      prefixes (also after Unicode hyphen normalization) are stripped first.
 
     Tokens that cannot be expanded are returned unchanged so that
     ``validate_report`` reports them instead of silently dropping citations.
     """
+    token = _strip_repeated_ev_prefixes(token)
     body = token[3:]
     head, _, tail = body.partition("/")
     rest = tail.split("/") if tail else []
@@ -202,7 +239,7 @@ def _is_citation_placeholder(token: str) -> bool:
 def find_malformed_citation_tokens(text: str) -> list[str]:
     """Return citation tokens that are neither ``ev-<digits>`` nor expandable."""
     malformed: list[str] = []
-    for token in _CITATION_PATTERN.findall(text or ""):
+    for token in _citation_tokens(text):
         if _is_citation_placeholder(token):
             continue
         expanded = _expand_citation_cluster(token)
@@ -221,7 +258,7 @@ def find_placeholder_citation_tokens(text: str) -> list[str]:
     """
     return [
         token
-        for token in _CITATION_PATTERN.findall(text or "")
+        for token in _citation_tokens(text)
         if _is_citation_placeholder(token)
     ]
 
@@ -244,7 +281,7 @@ def citation_review_notes(text: str) -> list[str]:
 def extract_citation_ids(text: str) -> list[str]:
     """Return evidence IDs cited in ``text``, in first-seen order."""
     seen: dict[str, None] = {}
-    for token in _CITATION_PATTERN.findall(text or ""):
+    for token in _citation_tokens(text):
         if _is_citation_placeholder(token):
             continue
         for evidence_id in _expand_citation_cluster(token):

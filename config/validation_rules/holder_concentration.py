@@ -43,6 +43,14 @@ _SHARE_TOKENS = (
 )
 _RATIO_TOKENS = ("hold_ratio", "持股比例", "比例")
 
+# 变动/差值类表述：这类 ref 是集中度"变化量"而非水平值，
+# 不适用"按股数相除"的水平值规则（V-020）。
+_CHANGE_PATTERN = re.compile(
+    r"(变动|变化|增减|涨跌|上升|下降|下跌|增长|减少|百分点"
+    r"|change|delta|increase|decrease|rise|fall)",
+    re.I,
+)
+
 
 def _is_ownership_concentration_metric(metric: str) -> bool:
     """Return True only for shareholder/ownership concentration metrics.
@@ -80,6 +88,18 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
             continue
         formula = str(ref.get("formula") or "").strip()
         quote = str(ref.get("quote") or "").strip()
+        period = str(ref.get("period") or "")
+        # V-020: 变动/差值类集中度（metric/period/quote 含变动语义或负变动值）
+        # 不是"相加百分比冒充集中度水平"，没有派生公式时不适用本规则。
+        # 真实相加式（19.52+8.01...=44.39%）仍保留 formula/quote 中的运算，
+        # 不受此豁免影响。
+        if not formula and (
+            _CHANGE_PATTERN.search(metric)
+            or _CHANGE_PATTERN.search(quote)
+            or _CHANGE_PATTERN.search(period)
+            or (isinstance(ref.get("value"), (int, float)) and ref["value"] < 0)
+        ):
+            continue
         text = f"{formula} {quote}".strip()
         if not text:
             continue

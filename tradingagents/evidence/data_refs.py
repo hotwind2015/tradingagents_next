@@ -599,6 +599,16 @@ def _quote_unit_amounts(quote: str) -> list[float]:
     ]
 
 
+# 带货币符号/代码但没有 million/billion/万/亿 后缀的金额（如 US$2.21）。
+# 同句大额金额（US$3,287.3 million）由 _iter_numbers_with_unit_labels 捕获，
+# 这里只补「裸金额」，避免被同句缩放金额吞掉导致 value_not_found。
+_CURRENCY_AMOUNT_PATTERN = re.compile(
+    r"(?P<sign>[-+])?\s*"
+    r"(?:US\$|HK\$|A\$|USD|RMB|CNY|HKD|JPY|EUR|GBP|\$|¥|€|£)\s*"
+    r"(?P<number>[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?)"
+)
+
+
 def _quote_amounts_for_dimension(quote: str, dimension: str) -> list[float]:
     """Return quote amounts whose unit belongs to ``dimension``."""
     if not dimension:
@@ -608,6 +618,22 @@ def _quote_amounts_for_dimension(quote: str, dimension: str) -> list[float]:
         if unit is None or unit_dimension(unit) != dimension:
             continue
         amounts.append(number * (multiplier if multiplier is not None else 1.0))
+    if dimension == "amount":
+        # 无单位后缀但有货币前缀的金额：按基础单位（1.0）计入，且跳过已带
+        # 缩放单位后缀的数字，避免同一金额被重复/错误计入。
+        for match in _CURRENCY_AMOUNT_PATTERN.finditer(quote):
+            tail = quote[match.end() : match.end() + 64]
+            unit = _match_unit_suffix(tail)
+            if unit is not None and unit_dimension(unit) == dimension:
+                continue
+            raw = match.group("number").replace(",", "")
+            try:
+                amount = float(raw)
+            except ValueError:
+                continue
+            if match.group("sign") == "-" and not raw.startswith("-"):
+                amount = -amount
+            amounts.append(amount)
     return amounts
 
 
@@ -766,8 +792,47 @@ def _unit_supported(unit: str) -> bool:
 
 
 def _quote_has_calculation(ref: Mapping[str, Any]) -> bool:
+    """判断 quote 是否含派生计算式（derived_unverified 启发式）。
+
+    日期标签和平台支持的映射型逐字引用（``holder_name=崔颖琦``、
+    ``values["2026-12-08"]: 51.19`` 等）不是计算式：前者被拆成多个数字、
+    后者含 ``=``，旧实现会把它们误判为派生计算。这里先剥离日期与结构化
+    映射条目，再按「算术操作符 / 剩余数字个数」判断是否真为计算式。
+    """
     quote = str(ref.get("quote") or "")
-    return "=" in quote and len(list(_iter_numbers(quote))) >= 3
+    if "=" not in quote:
+        return False
+    # 日期只是标签，含 ISO 时间后缀；不能拆成多个数字参与计数。
+    stripped = _QUOTE_DATE_TOKEN_PATTERN.sub(" ", quote)
+    # 结构化映射条目是平台支持的逐字引用写法，不算计算过程。
+    # 只剥离带引号键或 values["key"] 形式，保留 a=1,b=2,total=6 这类等式。
+    stripped = _QUOTED_KEY_MAPPING_PATTERN.sub(" ", stripped)
+    if _CALCULATION_OPERATOR_PATTERN.search(stripped):
+        return True
+    return len(list(_iter_numbers(stripped))) >= 3
+
+
+# YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD / YYYY年M月D日 / 年月，含 ISO 时间。
+_QUOTE_DATE_TOKEN_PATTERN = re.compile(
+    r"(?:"
+    r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}"
+    r"|\d{4}[-/.]\d{1,2}"
+    r"|\d{4}年\d{1,2}月\d{1,2}日?"
+    r"|\d{4}年\d{1,2}月"
+    r")"
+    r"(?:[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+)
+# 平台支持的映射型逐字引用：values["2026-12-08"]: 51.19 / "2026-11-30": 0.7074。
+_QUOTED_KEY_MAPPING_PATTERN = re.compile(
+    r"(?:"
+    r"[A-Za-z_][A-Za-z0-9_.]*\s*\[\s*['\"][^'\"]*['\"]\s*\]"
+    r"|['\"][^'\"]*['\"]"
+    r")"
+    r"\s*[:=]\s*"
+    r"[-+]?\d[\d,]*(?:\.\d+)?"
+)
+# 数字之间的算术操作符（含括号分组），是真实计算式的确定性信号。
+_CALCULATION_OPERATOR_PATTERN = re.compile(r"\d\s*[+*/^]\s*\(?\s*\d")
 
 
 # Chinese news often states a threshold ("超千万元", "至少 3 家") instead of an
@@ -1554,6 +1619,43 @@ def _resolved_value_matches(resolved: Any, value: float, unit: str) -> bool | No
     ) or _percent_ratio_matches(number, value, unit)
 
 
+# 情景假设类 data_ref：面向未来的假设/预测值按定义不可能在历史证据里逐字命中，
+# 不应被当成事实值做 value_not_found 拒绝。basis 归一化（大小写/空格/连字符/下划线）
+# 后匹配下列标记之一，或 note 显式声明“非证据事实 / scenario assumption”即视为情景假设。
+_SCENARIO_BASIS_VALUES = {
+    "scenarioassumption",
+    "scenario",
+    "scenarioanalysis",
+    "hypothetical",
+    "assumption",
+    "assumed",
+    "情景假设",
+    "情景",
+    "假设",
+}
+_SCENARIO_NOTE_MARKERS = (
+    "非证据事实",
+    "情景假设",
+    "scenario assumption",
+    "hypothetical",
+    "not an evidence fact",
+)
+
+
+def _is_scenario_assumption(ref: Mapping[str, Any]) -> bool:
+    """Return True when a ref is an explicit scenario/hypothetical assumption.
+
+    This is deliberately narrow: only an explicit ``basis`` marker or an explicit
+    note disclaimer qualifies. Normal factual refs (including ``derived``) are
+    never treated as scenario assumptions.
+    """
+    basis = re.sub(r"[\s_\-]+", "", str(ref.get("basis") or "").strip().casefold())
+    if basis in _SCENARIO_BASIS_VALUES:
+        return True
+    note = str(ref.get("note") or "").casefold()
+    return any(marker in note for marker in _SCENARIO_NOTE_MARKERS)
+
+
 def validate_data_refs(
     refs: Sequence[Mapping[str, Any]],
     evidence_view: Any,
@@ -1565,6 +1667,7 @@ def validate_data_refs(
     rejected: list[dict[str, Any]] = []
     warnings: list[str] = []
     threshold_claims: list[dict[str, Any]] = []
+    scenario_claims: list[dict[str, Any]] = []
 
     for ref in refs:
         ref_id = str(ref.get("ref_id") or "")
@@ -1607,6 +1710,32 @@ def validate_data_refs(
                     ),
                     evidence_view,
                     evidence_ids=evidence_ids,
+                )
+            )
+            continue
+
+        if _is_scenario_assumption(ref):
+            # 情景假设按定义无法在历史证据中逐字命中；统一判 partial + warning，
+            # 不要求 quote/source_path/formula，也不阻断下游。evidence_ids 的
+            # 存在性/可用性已在上面校验过，无效 ev-ID 仍会被拒绝。
+            partial.append(ref_id)
+            scenario_claims.append(
+                {
+                    "ref_id": ref_id,
+                    "metric": str(ref.get("metric") or ""),
+                    "value": _parse_number(ref.get("value")),
+                    "unit": str(ref.get("unit") or ""),
+                    "period": str(ref.get("period") or ""),
+                    "basis": str(ref.get("basis") or ""),
+                    "note": str(ref.get("note") or ""),
+                    "evidence_ids": evidence_ids,
+                    "has_formula": bool(ref.get("formula")),
+                }
+            )
+            warnings.append(
+                get_i18n().t(
+                    "validation.data_refs.warn_scenario_assumption",
+                    ref_id=ref_id,
                 )
             )
             continue
@@ -1867,6 +1996,7 @@ def validate_data_refs(
         "rejected": rejected,
         "warnings": warnings,
         "threshold_claims": threshold_claims,
+        "scenario_claims": scenario_claims,
         "checked_count": len(refs),
     }
 
