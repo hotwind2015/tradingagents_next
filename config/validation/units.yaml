@@ -48,6 +48,8 @@ dimensions:
       billion usd: 1000000000
       usd bn: 1000000000
       万亿美元: 1000000000000
+      万亿元: 1000000000000
+      万亿: 1000000000000
       usd trillion: 1000000000000
       trillion usd: 1000000000000
       usd tn: 1000000000000
@@ -80,6 +82,12 @@ dimensions:
       billion shares: 1000000000
       十亿股: 1000000000
       亿股: 100000000
+      台: 1
+      万台: 10000
+      千台: 1000
+      亿台: 100000000
+      部: 1
+      万部: 10000
 
   ratio:
     description: "比例、倍数、百分比"
@@ -210,6 +218,9 @@ metric_hints:
     - 股
     - 吨
     - 成交量
+    - 出货量
+    - 出货
+    - shipment
   ratio:
     - ratio
     - rate

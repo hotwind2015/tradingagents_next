@@ -661,6 +661,21 @@ def _value_in_text(value: float, unit: str, text: str) -> bool:
     return False
 
 
+def _value_in_text_any_sign(value: float, unit: str, text: str) -> bool:
+    """Whether value (or its sign-flipped form) literally appears in text.
+
+    Used as a fallback before the amount-dimension hard rejection so a bare
+    number in the quote (e.g. ``"交易均价": "41.1145"``) is not swallowed by a
+    different scaled amount in the same sentence. The value must still appear
+    literally in the text; a wrong value never passes this check.
+    """
+    if _value_in_text(value, unit, text):
+        return True
+    if value == 0:
+        return False
+    return _value_in_text(-value, unit, text)
+
+
 _EVIDENCE_ENVELOPE_KEYS = {
     "error",
     "statement_type",
@@ -869,6 +884,9 @@ _CN_DIGITS = {
 }
 _CN_SMALL_UNITS = {"十": 10, "百": 100, "千": 1000}
 _CN_LARGE_UNITS = {"万": 10_000, "亿": 100_000_000}
+# 万亿 = 万 × 亿 = 1e12，必须作为整体量级处理，否则会被拆成「万 + 亿」得到 1.01e8。
+_CN_TRILLION_UNIT = "万亿"
+_CN_TRILLION_VALUE = 1_000_000_000_000
 
 _THRESHOLD_PREFIX = (
     r"(?:超过|超|逾|至少|不低于|不少于|不足|少于|不到|低于|多于|"
@@ -880,7 +898,7 @@ _THRESHOLD_AMOUNT_PATTERN = re.compile(
     rf"(?P<prefix>{_THRESHOLD_PREFIX})?\s*"
     rf"(?P<number>\d[\d,]*(?:\.\d+)?|[零〇一二三四五六七八九十百千万亿两]+)\s*"
     rf"(?P<unit>"
-    rf"万亿美元|亿美元|十亿美元|百万美元|千美元|万美元|美元|"
+    rf"万亿美元|万亿元|万亿|亿美元|十亿美元|百万美元|千美元|万美元|美元|"
     rf"亿元|亿|万元|万|千元|元|%|％|家|户|个|笔|条|次|"
     rf"(?:trillion|billion|million|thousand|usd|rmb|cny|tn|bn|mn)\b"
     rf")?",
@@ -901,7 +919,19 @@ def _parse_chinese_number(text: str) -> float | None:
     total = 0
     section = 0
     number = 0
-    for char in raw:
+    index = 0
+    while index < len(raw):
+        if raw.startswith(_CN_TRILLION_UNIT, index):
+            if number:
+                section += number
+                number = 0
+            if section == 0:
+                section = 1
+            total += section * _CN_TRILLION_VALUE
+            section = 0
+            index += len(_CN_TRILLION_UNIT)
+            continue
+        char = raw[index]
         if char in _CN_DIGITS:
             number = _CN_DIGITS[char]
         elif char in _CN_SMALL_UNITS:
@@ -919,6 +949,7 @@ def _parse_chinese_number(text: str) -> float | None:
             section = 0
         else:
             return None
+        index += 1
     return float(total + section + number)
 
 
@@ -1918,7 +1949,12 @@ def validate_data_refs(
                     ref_id=ref_id,
                 )
             )
-        if quote_amounts and not quote_amount_ok and quote_dimension == "amount":
+        if (
+            quote_amounts
+            and not quote_amount_ok
+            and quote_dimension == "amount"
+            and not _value_in_text_any_sign(value, unit, quote)
+        ):
             rejected.append(
                 _build_rejection(
                     ref,
