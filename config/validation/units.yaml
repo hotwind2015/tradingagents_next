@@ -89,6 +89,16 @@ dimensions:
       部: 1
       万部: 10000
 
+  area:
+    description: "面积（建筑面积、产能面积等）"
+    units:
+      平方米: 1
+      万平方米: 10000
+      亿平方米: 100000000
+      平方公里: 1000000
+      平方英尺: 0.092903
+      万平方英尺: 929.03
+
   ratio:
     description: "比例、倍数、百分比"
     units:
@@ -150,6 +160,15 @@ dimensions:
       - messages
       - message
       - records
+      - transactions
+      - transaction
+      - 笔数
+      - 笔交易
+      - honor(s)
+      - honors
+      - honor
+      - 项
+      - 项荣誉
 
   period:
     description: "日期与报告期"
@@ -221,6 +240,13 @@ metric_hints:
     - 出货量
     - 出货
     - shipment
+  area:
+    - 产能
+    - 扩产
+    - 建筑面积
+    - 面积
+    - 平方米
+    - capacity
   ratio:
     - ratio
     - rate

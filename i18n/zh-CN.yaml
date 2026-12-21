@@ -714,6 +714,7 @@ validation:
     dimension_ratio: "比例"
     dimension_period: "日期/周期"
     dimension_count: "计数"
+    dimension_area: "面积"
     dimension_price: "价格"
     dimension_flag: "标记"
     dimension_unknown: "该指标"
@@ -744,6 +745,8 @@ validation:
     warn_negative_sign: "{ref_id}: 未找到字面负号；按绝对值和方向上下文匹配"
     warn_negative_magnitude: "{ref_id}: 证据包含所报量级的负值；按绝对值匹配"
     warn_period_basis: "{ref_id}: 已找到值，但 period/basis 未独立核实；提供逐字 quote 或 source_path 以完成完整校验"
+    warn_count_array_length: "{ref_id}: 计数由证据数组长度确认（非逐字数值），已按 partial 处理并记录 warning；错误长度仍会被拒绝"
+    warn_count_chinese_numeral: "{ref_id}: 计数由 quote 中逐字命中的中文数词确认，已按 partial 处理并记录 warning；数值不符仍会被拒绝"
 
   engine:
     rule_failed: "校验规则 {rule_id} 对 {role_id} 执行失败：{error}"

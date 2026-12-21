@@ -119,6 +119,7 @@ _SUGGESTION_EXAMPLES = {
     "ratio": "% / 倍 / ratio",
     "period": "日期 / 年 / 季度 / quarter",
     "count": "条 / 个 / 笔 / count",
+    "area": "平方米 / 万平方米 / 亿平方米 / 平方公里",
     "price": "price / 点 / index",
     "flag": "boolean",
 }
@@ -1180,6 +1181,7 @@ _DIMENSION_LABEL_KEYS = {
     "ratio": "validation.data_refs.dimension_ratio",
     "period": "validation.data_refs.dimension_period",
     "count": "validation.data_refs.dimension_count",
+    "area": "validation.data_refs.dimension_area",
     "price": "validation.data_refs.dimension_price",
     "flag": "validation.data_refs.dimension_flag",
 }
@@ -1687,6 +1689,140 @@ def _is_scenario_assumption(ref: Mapping[str, Any]) -> bool:
     return any(marker in note for marker in _SCENARIO_NOTE_MARKERS)
 
 
+# count 维度允许两类「非逐字计数」语义匹配：数组长度与中文数词。两者都要求
+# 明确锚点（source_path 指向数组、quote 显式 count 表达式或「数词+量词」且
+# 逐字命中证据），并统一判 partial + warning，绝不伪造 verified。
+_COUNT_QUOTE_LABEL_PATTERN = re.compile(
+    r"(?P<label>[A-Za-z_][A-Za-z0-9_ ]*|[零〇一二三四五六七八九十百千万亿两]{1,4})"
+    r"\s*[:：]\s*(?P<number>\d[\d,]*(?:\.\d+)?)"
+)
+_CN_COUNT_NOUN_PATTERN = re.compile(
+    r"(?P<num>[零〇一二三四五六七八九十百千万亿两]{1,6})"
+    r"\s*(?P<noun>荣誉|项|个|条|笔|件|家|次|位|名|种|批|届|款|所|座|台)"
+)
+_COUNT_QUOTE_LABELS = {
+    _raw_unit_key(label)
+    for label in (
+        "record",
+        "records",
+        "transaction",
+        "transactions",
+        "item",
+        "items",
+        "count",
+        "counts",
+        "number",
+        "条",
+        "个",
+        "笔",
+        "项",
+        "件",
+        "家",
+        "次",
+        "位",
+        "名",
+        "荣誉",
+        "笔数",
+        "笔交易",
+        "项荣誉",
+    )
+}
+
+
+def _count_text_tokens(*texts: Any) -> set[str]:
+    """Split labels/field paths into comparable word tokens."""
+    tokens: set[str] = set()
+    for text in texts:
+        for token in re.findall(r"[a-z]+|[\u4e00-\u9fff]+", str(text or "").casefold()):
+            if len(token) < 2:
+                continue
+            tokens.add(token)
+            if token.endswith("s"):
+                tokens.add(token[:-1])
+    return tokens
+
+
+def _iter_arrays(payload: Any, path: str = "") -> Iterable[tuple[str, list[Any]]]:
+    """Yield ``(field path, items)`` for arrays anywhere in an evidence payload."""
+    if isinstance(payload, (list, tuple)):
+        yield path or "root", list(payload)
+        return
+    if isinstance(payload, Mapping):
+        for key, value in payload.items():
+            child = f"{path}.{key}" if path else str(key)
+            yield from _iter_arrays(value, child)
+
+
+def _array_length_count_match(
+    ref: Mapping[str, Any],
+    evidence_view: Any,
+    evidence_ids: Sequence[str],
+    value: float,
+) -> bool | None:
+    """确认计数值来自数组长度（仅接受明确锚点）。
+
+    ``source_path`` 指向列表时按 ``len`` 比较；否则要求 quote 含显式
+    ``<计数标签>: <数字>`` 且与 value 一致，并在证据中找到字段名语义相关、
+    长度等于 value 的数组。错误值或缺少锚点均返回 None/False。
+    """
+    source_path = str(ref.get("source_path") or "").strip()
+    if source_path:
+        payload = evidence_view.get_raw(evidence_ids[0]) if evidence_ids else None
+        resolved_result = _resolve_source_path(payload, source_path)
+        if not resolved_result or not isinstance(resolved_result[0], (list, tuple)):
+            return None
+        return len(resolved_result[0]) == value
+
+    quote = str(ref.get("quote") or "")
+    match = _COUNT_QUOTE_LABEL_PATTERN.search(quote)
+    if not match:
+        return None
+    label = match.group("label").strip().casefold()
+    if _raw_unit_key(label) not in _COUNT_QUOTE_LABELS:
+        return None
+    try:
+        anchor = float(match.group("number").replace(",", ""))
+    except ValueError:
+        return None
+    if not _numbers_match(anchor, [value]):
+        return None
+
+    tokens = _count_text_tokens(
+        ref.get("unit"), ref.get("metric"), ref.get("basis"), label
+    )
+    if not tokens:
+        return None
+    for evidence_id in evidence_ids:
+        payload = evidence_view.get_raw(evidence_id)
+        if payload is None:
+            continue
+        for field_path, items in _iter_arrays(payload):
+            if len(items) == value and tokens & _count_text_tokens(field_path):
+                return True
+    return None
+
+
+def _chinese_count_phrase_match(
+    ref: Mapping[str, Any],
+    evidence_view: Any,
+    evidence_ids: Sequence[str],
+    value: float,
+) -> bool:
+    """确认 quote 中的「中文数词 + 量词」短语等于 value 且逐字出现在证据中。"""
+    quote = str(ref.get("quote") or "")
+    if not quote:
+        return False
+    texts = [_evidence_text(evidence_view, evidence_id) for evidence_id in evidence_ids]
+    for match in _CN_COUNT_NOUN_PATTERN.finditer(quote):
+        parsed = _parse_chinese_number(match.group("num"))
+        if parsed is None or not _numbers_match(parsed, [value]):
+            continue
+        phrase = _normalize_quote(match.group(0))
+        if phrase and any(phrase in _normalize_quote(text) for text in texts):
+            return True
+    return False
+
+
 def validate_data_refs(
     refs: Sequence[Mapping[str, Any]],
     evidence_view: Any,
@@ -1992,7 +2128,46 @@ def validate_data_refs(
                         ref_id=ref_id,
                     )
                 )
-        if not value_found:
+        # count 维度的非逐字计数（数组长度 / 中文数词）只允许带明确锚点的
+        # 语义匹配，判 partial + warning，不伪造 verified，也不放行错误值。
+        count_semantic_ok = False
+        if unit_dimension(unit) == "count":
+            array_result = _array_length_count_match(
+                ref, evidence_view, evidence_ids, value
+            )
+            if array_result is True:
+                count_semantic_ok = True
+                warnings.append(
+                    get_i18n().t(
+                        "validation.data_refs.warn_count_array_length",
+                        ref_id=ref_id,
+                    )
+                )
+            elif array_result is False:
+                # source_path 明确指向数组且长度不符：即便该数字在证据其他位置
+                # 偶然出现，也不能放行这个 count 值。
+                rejected.append(
+                    _build_rejection(
+                        ref,
+                        "source_path_mismatch",
+                        get_i18n().t(
+                            "validation.data_refs.reason_source_path_mismatch"
+                        ),
+                        evidence_view,
+                    )
+                )
+                continue
+            elif not value_found and _chinese_count_phrase_match(
+                ref, evidence_view, evidence_ids, value
+            ):
+                count_semantic_ok = True
+                warnings.append(
+                    get_i18n().t(
+                        "validation.data_refs.warn_count_chinese_numeral",
+                        ref_id=ref_id,
+                    )
+                )
+        if not value_found and not count_semantic_ok:
             if not _unit_supported(unit):
                 failure_kind = "unsupported_unit"
             elif _looks_derived(ref):
@@ -2008,7 +2183,9 @@ def validate_data_refs(
             rejected.append(rejection)
             continue
 
-        if quote_ok or path_ok:
+        if count_semantic_ok:
+            partial.append(ref_id)
+        elif quote_ok or path_ok:
             verified.append(ref_id)
         else:
             partial.append(ref_id)

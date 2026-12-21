@@ -716,6 +716,7 @@ validation:
     dimension_ratio: "Ratio"
     dimension_period: "Date/period"
     dimension_count: "Count"
+    dimension_area: "Area"
     dimension_price: "Price"
     dimension_flag: "Flag"
     dimension_unknown: "This metric"
@@ -746,6 +747,8 @@ validation:
     warn_negative_sign: "{ref_id}: negative sign was not found as a literal; value matched by absolute amount and direction context"
     warn_negative_magnitude: "{ref_id}: evidence contains the negative of the reported magnitude; value matched by absolute amount"
     warn_period_basis: "{ref_id}: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+    warn_count_array_length: "{ref_id}: count confirmed by an evidence array length (not a verbatim value); treated as partial with a warning, a wrong length is still rejected"
+    warn_count_chinese_numeral: "{ref_id}: count confirmed by a verbatim Chinese numeral in the quote; treated as partial with a warning, a mismatched value is still rejected"
 
   engine:
     rule_failed: "Validation rule {rule_id} failed for {role_id}: {error}"
