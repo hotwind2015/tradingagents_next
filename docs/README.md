@@ -1,7 +1,7 @@
 # 项目文档索引
 
 > 新会话或新成员从本页开始建立项目上下文。  
-> 更新日期：2026-12-19
+> 更新日期：2026-12-23
 
 ## 当前阶段
 
@@ -16,10 +16,11 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - Round 10（followup5 V-011/V-012 + followup6 V-006/V-014 合并测试）阶段 A 离线复核与阶段 B AMZN `en-US` 真实 run 均通过，0 程序 bug；详见 [`test-reports/v1.0/round-10/README.md`](test-reports/v1.0/round-10/README.md)。
 - 文档一致性审计、双语 `1.0.0` 正式发版说明（[`release-notes/1.0.0.md`](release-notes/1.0.0.md) / [`1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md)）和 [`release-notes/README.md`](release-notes/README.md) 索引已落盘；`v1.0.0` tag 与 GitHub Release 由用户确认后创建。
 - i18n 输出一致性审计见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)。
+- 12-22 真实 run 暴露的校验误报 V-043（`report_numeric_scale` 千分位/股价/阈值引用误报阻断 finalize）与 V-044（多日 `low=4.41` 重复观察 quote 被误判派生值）已修复并提交 `4e21e2d`，待用户续跑验证；针对“几乎每个标的都遇单位问题”的反思、三方案比较（倾向 B：共享核心 + 中英文语言层）、降级校验不利影响及 B 的细化清单已记录在 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.8，v1.0 发版前不改相关代码。
 
 推进顺序：
 
-1. 真实样本扩展与校验规则演进：按真实表达差异小幅迭代（新启发式先 warning）；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）
+1. 真实样本扩展与校验规则演进：按真实表达差异小幅迭代（新启发式先 warning）；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）；发版后按 §6.8 三方案比较，倾向 **B（共享核心 + 中英文语言层单位注册表）**，但需先完成 §6.8.7 细化设计并内嵌受限的未知单位兜底；A 仅作边界策略/临时止血，C 归入独立专项
 2. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流（v1.0 已稳定）
 3. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
 4. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
