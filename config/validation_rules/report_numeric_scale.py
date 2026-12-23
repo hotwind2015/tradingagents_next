@@ -27,10 +27,12 @@ DESCRIPTION = (
 )
 
 _NUMBER_UNIT_PATTERN = re.compile(
+    r"(?<![,\d.])"
     r"([-+]?\d+(?:\.\d+)?)\s*"
     r"(亿元|亿元?|万元|千元|元|"
     r"billion\s+(?:CNY|RMB)|(?:CNY|RMB)\s+billion|"
-    r"million\s+(?:CNY|RMB)|(?:CNY|RMB)\s+million)",
+    r"million\s+(?:CNY|RMB)|(?:CNY|RMB)\s+million)"
+    r"(?!/股|／股)",
     re.IGNORECASE,
 )
 # Known amount units whose multiplier is defined in the shared unit table.
@@ -75,6 +77,21 @@ _DATE_MARKER_PATTERN = re.compile(
     r"[（(]?\d{1,4}\s*(?:年|月|日|-|/)\s*\d{0,4}\s*(?:月|日)?[)）]?"
 )
 _TRAILING_DIGITS_PATTERN = re.compile(r"[\s_\-]*\d+$")
+# 同一分句/数值短语的边界：跨分句、证据标记或列举符时不得用远端资金词着色。
+_CLAUSE_BOUNDARY_PATTERN = re.compile(
+    r"[。；;，,、!?！？\n]|(?:\.(?=\s|$))|\[ev-\d+\]",
+    re.IGNORECASE,
+)
+
+
+def _flow_clause(text: str, start: int, end: int) -> str:
+    """Return the local clause around an amount, without crossing separators."""
+    left = 0
+    for boundary in _CLAUSE_BOUNDARY_PATTERN.finditer(text, 0, start):
+        left = boundary.end()
+    boundary = _CLAUSE_BOUNDARY_PATTERN.search(text, end)
+    right = boundary.start() if boundary else len(text)
+    return text[left:right]
 
 
 def _to_float(value):
@@ -110,7 +127,27 @@ def _collect_refs(prior_outputs):
         validation = fields.get("data_ref_validation") or {}
         if validation.get("downstream_allowed") is False:
             continue
+        # 只有精确核实的 data_ref 才能作为 10x 硬拒绝依据：partial（含阈值
+        # lower/upper 边界、情景假设与 V-005 人工豁免）不得被当成 verified。
+        verified_ids = validation.get("verified")
+        allowed_ids = (
+            {str(ref_id) for ref_id in verified_ids}
+            if isinstance(verified_ids, list)
+            else None
+        )
+        excluded_ids: set[str] = set()
+        for ref_id in validation.get("partial") or []:
+            excluded_ids.add(str(ref_id))
+        for key in ("threshold_claims", "scenario_claims"):
+            for claim in validation.get(key) or []:
+                if isinstance(claim, dict) and claim.get("ref_id"):
+                    excluded_ids.add(str(claim["ref_id"]))
         for ref in fields.get("data_refs") or []:
+            ref_id = str(ref.get("ref_id") or "")
+            if ref_id in excluded_ids:
+                continue
+            if allowed_ids is not None and ref_id not in allowed_ids:
+                continue
             to_yi = _to_yi(ref.get("unit"))
             if to_yi is None:
                 continue
@@ -158,9 +195,16 @@ def _collect_refs(prior_outputs):
 
 
 def _numbers_match(left: float, right: float) -> bool:
-    if right == 0:
-        return abs(left) <= 0.01
-    return abs(left - right) <= max(abs(right) * 0.01, 0.01)
+    """Relative 1% match without an additive floor in 亿元 space.
+
+    A fixed 0.01 亿元 floor (= 100 万元) made every tiny amount match a small
+    scaled ref (e.g. ``0.1 亿元 / 10 = 0.01 亿元``), so thousand-separator
+    tails and share prices were misclassified as 10x errors.
+    """
+    scale = max(abs(left), abs(right))
+    if scale == 0:
+        return True
+    return abs(left - right) <= max(scale * 0.01, 1e-9)
 
 
 def check(ctx: RuleContext) -> list[ValidationIssue]:
@@ -185,8 +229,8 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
         suffix = report_text[match.end() : match.end() + 12]
         if _CORRECTION_SUFFIX.match(suffix):
             continue
-        window = report_text[max(0, match.start() - 50) : match.end() + 50]
-        if not any(marker in window for marker in _FLOW_MARKERS):
+        clause = _flow_clause(report_text, match.start(), match.end())
+        if not any(marker in clause for marker in _FLOW_MARKERS):
             continue
         if any(_numbers_match(reported, abs(ref["value_yi"])) for ref in refs):
             continue

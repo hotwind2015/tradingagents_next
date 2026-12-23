@@ -54,13 +54,40 @@ def _latest_attempt(run_dir: Path, attempt: int | None) -> tuple[int, Path] | No
     return candidates[-1]
 
 
+_TOP_LEVEL_AUDIT_KEYS = (
+    "review_id",
+    "id",
+    "validation",
+    "validation_errors",
+    "literal_replacements",
+    "manual_review",
+    "status",
+)
+
+
 def _review_payload(review_file: Path) -> dict[str, Any]:
     data = _load_json(review_file)
     if not isinstance(data, dict):
         return {}
     review = data.get("review")
     if isinstance(review, dict):
-        return review
+        merged = dict(review)
+        # attempt 布局把 PM 审核放在 review 节点，而 finalize 的 validation /
+        # validation_errors / literal_replacements / review_id 在顶层；不能只取
+        # 内层而丢弃顶层的终检错误，否则会误报 status=fixable fixes=0。
+        for key in _TOP_LEVEL_AUDIT_KEYS:
+            if key not in data or data[key] is None:
+                continue
+            if key == "literal_replacements":
+                inner = merged.get("literal_replacements")
+                outer = data[key]
+                merged[key] = [
+                    *(inner if isinstance(inner, list) else []),
+                    *(outer if isinstance(outer, list) else []),
+                ]
+            else:
+                merged[key] = data[key]
+        return merged
     return data
 
 
@@ -107,8 +134,16 @@ def audit_run(
     draft_source = output_path if output_draft is not None else str(draft_path)
 
     validation = review.get("validation") or {}
-    errors = list(validation.get("after") or [])
-    errors.extend(review.get("validation_errors") or [])
+    errors: list[Any] = []
+    seen_errors: set[str] = set()
+    # attempt 布局中 validation.after 与顶层 validation_errors 常复述同一批错误；
+    # 去重后展示，避免把 11 条终检错误重复统计成 22 条。
+    for error in [*(validation.get("after") or []), *(review.get("validation_errors") or [])]:
+        text = str(error)
+        if text in seen_errors:
+            continue
+        seen_errors.add(text)
+        errors.append(error)
     replacements = review.get("literal_replacements") or []
     if not isinstance(replacements, list):
         replacements = []

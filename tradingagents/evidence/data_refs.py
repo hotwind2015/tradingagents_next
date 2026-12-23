@@ -810,10 +810,12 @@ def _unit_supported(unit: str) -> bool:
 def _quote_has_calculation(ref: Mapping[str, Any]) -> bool:
     """判断 quote 是否含派生计算式（derived_unverified 启发式）。
 
-    日期标签和平台支持的映射型逐字引用（``holder_name=崔颖琦``、
-    ``values["2026-12-08"]: 51.19`` 等）不是计算式：前者被拆成多个数字、
-    后者含 ``=``，旧实现会把它们误判为派生计算。这里先剥离日期与结构化
-    映射条目，再按「算术操作符 / 剩余数字个数」判断是否真为计算式。
+    日期标签、平台支持的映射型逐字引用（``holder_name=崔颖琦``、
+    ``values["2026-12-08"]: 51.19``）以及多日逐项观察
+    （``2026-12-15 low=4.41; 2026-12-16 low=4.41``）都不是计算式：
+    前两者含 ``=`` 或日期数字，后者剥离日期后是重复的 ``key=number`` 条目。
+    这里先剥离日期与结构化映射条目，排除整段仅由逐项观察组成的等式序列，
+    再按「算术操作符 / 剩余数字个数」判断是否真为计算式。
     """
     quote = str(ref.get("quote") or "")
     if "=" not in quote:
@@ -825,7 +827,52 @@ def _quote_has_calculation(ref: Mapping[str, Any]) -> bool:
     stripped = _QUOTED_KEY_MAPPING_PATTERN.sub(" ", stripped)
     if _CALCULATION_OPERATOR_PATTERN.search(stripped):
         return True
+    if _quote_is_observation_entries(stripped):
+        return False
     return len(list(_iter_numbers(stripped))) >= 3
+
+
+def _quote_is_observation_entries(stripped_quote: str) -> bool:
+    """整段仅由 ``key=number`` 逐项观察条目组成时视为逐字观察。
+
+    同一键重复（如多日 ``low=4.41``）或不同字段的直接读数（如
+    ``open=4.40; high=4.50; low=4.41``）都不含派生结果；若出现
+    ``total`` / ``合计`` 等结果键，则 ``a=1; b=2; total=6`` 仍属计算式。
+    """
+    spans = list(_OBSERVATION_ENTRY_PATTERN.finditer(stripped_quote))
+    if not spans:
+        return False
+    leftovers: list[str] = []
+    keys: list[str] = []
+    cursor = 0
+    for match in spans:
+        leftovers.append(stripped_quote[cursor : match.start()])
+        cursor = match.end()
+        keys.append(match.group(1).casefold())
+    leftovers.append(stripped_quote[cursor:])
+    residual = "".join(leftovers)
+    if "=" in residual or next(_iter_numbers(residual), None) is not None:
+        return False
+    if any(_DERIVED_ENTRY_KEY_PATTERN.search(key) for key in keys):
+        return False
+    return len(keys) >= 2
+
+
+# 无引号 label=value 逐项观察条目（含中文键名与常见金额/百分比后缀）。
+_OBSERVATION_ENTRY_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_.])"
+    r"([A-Za-z_][A-Za-z0-9_.]*|[\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9_.]*)"
+    r"\s*=\s*"
+    r"([-+]?\d[\d,]*(?:\.\d+)?)"
+    r"(?:\s*(?:亿元|万元|千元|元|股|%|点|手|份|家|人次))?"
+    r"(?![A-Za-z0-9_.])"
+)
+# 输入与结果并存的等式末尾常见结果键名。
+_DERIVED_ENTRY_KEY_PATTERN = re.compile(
+    r"(?:^|_)(?:total|sum|subtotal|result|average|avg|mean|net|delta|diff|change|ratio)$"
+    r"|合计|总计|汇总|小计|平均|均值|净额|差额|变化|增幅|增减|占比|比例",
+    re.IGNORECASE,
+)
 
 
 # YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD / YYYY年M月D日 / 年月，含 ISO 时间。
