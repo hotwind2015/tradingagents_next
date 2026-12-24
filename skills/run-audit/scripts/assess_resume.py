@@ -17,6 +17,7 @@ modifies the run, never edits ``.env``, and never changes validation settings.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -220,13 +221,55 @@ def _provider_failures(
     return lines, sorted(failed_types)
 
 
+def _current_draft_digest(run_dir: Path) -> str | None:
+    reporter = _load_json(run_dir / "outputs" / "report_generator.json")
+    fields = reporter.get("fields") if isinstance(reporter, dict) else None
+    if not isinstance(fields, dict):
+        return None
+    draft = fields.get("draft_report")
+    if not isinstance(draft, str) or not draft:
+        return None
+    return hashlib.sha256(draft.encode("utf-8")).hexdigest()
+
+
+def _review_draft_digest(review: dict[str, Any]) -> str | None:
+    draft = review.get("draft")
+    if isinstance(draft, dict):
+        digest = draft.get("sha256")
+        if isinstance(digest, str) and digest.strip():
+            return digest.strip()
+    for key in ("draft_sha256", "reviewed_draft_sha256"):
+        digest = review.get(key)
+        if isinstance(digest, str) and digest.strip():
+            return digest.strip()
+    return None
+
+
+def _review_matches_current_draft(run_dir: Path, review: Any) -> bool:
+    """Return False when a persisted review belongs to an older draft."""
+    if not isinstance(review, dict):
+        return True
+    review_digest = _review_draft_digest(review)
+    current_digest = _current_draft_digest(run_dir)
+    if review_digest and current_digest:
+        return review_digest == current_digest
+    return True
+
+
 def _analysis_impact_issues(run_dir: Path) -> list[dict[str, Any]]:
     review = _load_json(run_dir / "outputs" / "report_review.json")
-    issues: Any = review.get("issues") if isinstance(review, dict) else None
+    issues: Any = None
+    if isinstance(review, dict) and _review_matches_current_draft(run_dir, review):
+        issues = review.get("issues")
+        if not isinstance(issues, list):
+            nested = review.get("review")
+            if isinstance(nested, dict):
+                issues = nested.get("issues")
     if not isinstance(issues, list):
         pm = _load_json(run_dir / "outputs" / "project_manager.json")
         fields = pm.get("fields") if isinstance(pm, dict) else {}
-        issues = fields.get("issues") if isinstance(fields, dict) else []
+        if isinstance(fields, dict) and _review_matches_current_draft(run_dir, fields):
+            issues = fields.get("issues")
     if not isinstance(issues, list):
         return []
     return [
@@ -342,6 +385,11 @@ def assess_run(run_dir: str | Path) -> dict[str, Any]:
         set(failed_types) & (set(missing_critical) | set(empty_critical))
     )
 
+    report_review_payload = _load_json(run_path / "outputs" / "report_review.json")
+    stale_report_review = (
+        isinstance(report_review_payload, dict)
+        and not _review_matches_current_draft(run_path, report_review_payload)
+    )
     analysis_issues = _analysis_impact_issues(run_path)
     data_feedback = _data_feedback_counts(run_path)
     blocking_value, unsafe_blocking = _validation_blocking_setting()
@@ -452,6 +500,12 @@ def assess_run(run_dir: str | Path) -> dict[str, Any]:
         notes.append(
             "Optional evidence gaps should be disclosed in the report, not used "
             "to block resume: " + ", ".join(optional_gaps)
+        )
+    if stale_report_review:
+        notes.append(
+            "Ignored report_review.json issues because its draft sha256 does not "
+            "match the current report_generator draft; PM review will run again "
+            "on the current draft."
         )
     if not required_types:
         notes.append(
