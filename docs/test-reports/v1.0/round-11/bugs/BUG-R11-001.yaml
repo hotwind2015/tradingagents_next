@@ -1,0 +1,62 @@
+id: BUG-R11-001
+title: "Deterministic NVIDIA Connection error at market_analyst LLM request #3 (AAPL en-US)"
+status: fixed
+severity: question
+run_id: 20261223_061747_c44b01
+ticker: AAPL
+lang: en-US
+preset: default
+phase: analysts
+symptom: |
+  market_analyst fails deterministically on LLM request #3 (tool round 3) with
+  "MARKET_ANALYST[LLM] request #3 failed after 31.4s: Connection error."
+  after reading ev-0025 (market_raw_kline, 251 rows) and ev-0026
+  (market_verified_snapshot) via get_evidence_fields. Reproduced 3 times
+  (initial run + 2 resumes), always at request #3 after ~31.4s, exit code 1;
+  no role output written. A small/medium-payload direct OpenAI SDK probe to the
+  same NVIDIA endpoint succeeded (1.6s and 4.8s), so the endpoint itself is up.
+  Note: ev-0025/ev-0026 both have null OHLC/close on 2026-12-22; run.log also
+  warns "yfinance_snapshot payload for market_verified_snapshot does not match
+  the canonical schema: market_verified_snapshot requires price or close".
+expected: |
+  market_analyst should complete its bounded tool loop and produce a RoleOutput
+  (or, on a transient provider connection error, retry or fail with a clear
+  provider-side error rather than a deterministic drop at the same request).
+  Need program-side triage to decide whether the request payload built by the
+  tool loop triggers the NVIDIA gateway connection reset, or whether this is a
+  provider-side transient requiring retry/backoff on Connection error.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang en-US run --ticker AAPL --config config/default.yaml --set models.deep.request_timeout=600"
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang en-US run --resume 20261223_061747_c44b01 --config config/default.yaml --set models.deep.request_timeout=600 --set roles.market_analyst.args.verbose=true"
+  - ".venv/Scripts/python.exe -X utf8 tests/manual/round-11/probe_llm.py"
+  - ".venv/Scripts/python.exe -X utf8 tests/manual/round-11/probe_llm_large.py"
+evidence:
+  log: runs/20261223_061747_c44b01/run.log
+  report: ""
+  review: ""
+  stdout:
+    - tests/manual/round-11/AAPL.stdout.log
+    - tests/manual/round-11/AAPL_resume1.stdout.log
+    - tests/manual/round-11/AAPL_resume2_verbose.stdout.log
+  raw:
+    - runs/20261223_061747_c44b01/raw/ev-0025.json
+    - runs/20261223_061747_c44b01/raw/ev-0026.json
+suspected_area: "llm / tool loop / provider endpoint (needs triage)"
+impact: analysis
+owner: program
+resolution: |
+  V-045 (by implementation session, uncommitted in working tree; HEAD remains cf57564):
+  root cause is NVIDIA gateway dropping non-streaming responses after ~30s without
+  response bytes; AAPL request #3 takes ~53-68s to generate. Added streaming support
+  to RateLimitedChatOpenAI (_stream/_astream with limiter + bounded retry) and enabled
+  models.provider_args.openai.streaming=true in config/default.yaml and
+  config/default_cn.yaml (configurable false to fall back).
+verification: |
+  Program-side: py_compile passed; pytest tests/llm tests/run tests/cli 79 passed;
+  pytest tests/llm tests/report/test_langgraph_generator.py 50 passed; 55KB request #3
+  equivalent probe: non-streaming failed at 33.0s, streaming succeeded in 53.4s
+  (finish_reason=stop); _stream retry test passed. Test-side: AAPL resume
+  (14:37:01-15:03:19) exit=0, phase=completed, report #1 generated, 0 rejected
+  data_refs, PM review attempt 1 approved/passed with 0 issues, validation after=[].
+created_at: "2026-12-23T14:23:00+08:00"
+resolved_at: ""

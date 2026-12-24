@@ -54,7 +54,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - AKShare 东方财富接口限流、缓存和备用源策略（已实现进程级 TTL 缓存与限流/网络失败冷却；备用源与跨进程退避仍待办）
 - A 股新闻、政策、行业和社交情绪数据覆盖
 - 固定报告头部格式（暂不强制）
-- 慢速 provider 下 `models.deep.request_timeout` 默认 300s 可能不足（可用 `--set` 覆盖，默认配置未改）
+- 慢速 provider 默认 `models.deep.request_timeout` 为 600s（可通过 `--set` 覆盖）
 
 维护要求：阶段目标、优先级或长期架构决策发生变化时，必须同步更新 `docs/analysis-roadmap.zh-CN.md` 和 `docs/README.md`，确保新会话能主动找到最新上下文。
 

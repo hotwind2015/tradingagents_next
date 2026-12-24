@@ -362,6 +362,13 @@ team:
 - 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`derived-value-audit`（派生值公式/依赖/narrative 一致性）、`report-finalize-triage`（最终报告文本型校验修正）
 - skills 输出统一为 Markdown + JSON，便于人和 agent 直接使用
 - ralphflow 仅用于 OpenCode 开发期的执行/独立验证编排，不进入 tradingagents 运行时；用项目级自定义工作流驱动“流程文档 → 实现 → 测试 → 报告”
+- **候选（发版前安排，待 Round 11 真实 run 矩阵完成后实施）**：全流程分析 skill（暂定 `full-run` / `analyze-report`）
+  - 目标：在具备 agent 环境时，用一个 skill 串联“标的确认 → 配置建议 → 语言/输出确认 → `run` → 审计/校验 → 修订/豁免确认 → `run --resume` → 最终报告交付”。
+  - 前置交互：由模型判断用户输入的标的代码/市场归属（如美股/A 股、是否需补全后缀），建议使用的配置（`config/default.yaml` / `config/default_cn.yaml` 或自定义）与输出语言，并就不确定项向用户提问确认。
+  - 复用现有能力而非复制业务逻辑：`run-audit`（阶段/失败点与 `assess_resume.py` 闸门）、`validation-triage`（校验汇总与 `--suggest-corrections`）、`derived-value-audit`、`report-finalize-triage`（报告文本型修正）、V-005 逐项人工确认豁免（仅证据无法确认时，必须记录 `confirmed` + `allow_unverified` 与具体理由）。
+  - 异常处理：遇到疑似程序 bug 时停止并给出诊断/选项，请用户决定“代理人工修订 / 等待程序修复 / 重启分析”，不自动绕过阻断；所有 `adjust`/豁免/程序修复后 `resume` 均保留审计记录（run_id、adjust 项、理由、证据、审批来源）。
+  - 边界：默认 validation blocking 开启，禁止设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`、修改 `.env` 或伪造证据；不自动 commit/push/tag；输出结构化交接摘要与最终报告路径。
+  - 说明：先作为 skill 文档 + 脚本编排落地，运行时核心仍由现有 CLI 与校验门禁承担。
 
 ### 6.6 真实标的样本与校验规则演进
 

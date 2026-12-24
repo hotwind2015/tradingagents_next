@@ -1,0 +1,846 @@
+{
+  "run_id": "20261223_061747_c44b01",
+  "run_dir": "K:\\stock\\gitee\\tradeagent-new\\tradingagents-rebuild\\runs\\20261223_061747_c44b01",
+  "evidence_count": 28,
+  "roles": {
+    "fundamentals_analyst": {
+      "status": null,
+      "data_ref_status": "partial",
+      "downstream_allowed": true,
+      "counts": {
+        "verified": 24,
+        "partial": 22,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "warning",
+      "rule_issues": [
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR11: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR11: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR12: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR12: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR13: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR13: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR14: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR14: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR15: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR15: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR16: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR16: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR17: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR17: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR18: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR18: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR19: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR19: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR20: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR20: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR21: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR21: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR25: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR25: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR26: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR26: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR27: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR27: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR28: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR28: evidence contains the negative of the reported magnitude; value matched by absolute amount"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR28: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR29: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR29: evidence contains the negative of the reported magnitude; value matched by absolute amount"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR29: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR30: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR30: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR42: derived fact was not independently recomputed"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR43: derived fact was not independently recomputed"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR44: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR44: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR45: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR45: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR46: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR46: evidence contains the negative of the reported magnitude; value matched by absolute amount"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "DR46: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "period_label",
+          "severity": "warning",
+          "blocking": false,
+          "message": "narrative uses TTM, but data_refs periods look quarterly (for example DR11=2026-09-30, DR12=2026-09-30, DR13=2025-12-31); verify the TTM calculation or label"
+        }
+      ]
+    },
+    "market_analyst": {
+      "status": null,
+      "data_ref_status": "partial",
+      "downstream_allowed": true,
+      "counts": {
+        "verified": 11,
+        "partial": 7,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "warning",
+      "rule_issues": [
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-001: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-001: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-013: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-013: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-014: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-014: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-015: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-015: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-016: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-016: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-017: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-017: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-018: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-018: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        }
+      ]
+    },
+    "news_analyst": {
+      "status": null,
+      "data_ref_status": "partial",
+      "downstream_allowed": true,
+      "counts": {
+        "verified": 7,
+        "partial": 8,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "warning",
+      "rule_issues": [
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-01: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-01: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-02: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-02: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-03: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-03: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-04: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-04: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-05: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-05: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-06: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-06: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-07: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-07: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-13: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-13: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        }
+      ]
+    },
+    "report_generator": {
+      "status": null,
+      "data_ref_status": null,
+      "downstream_allowed": null,
+      "counts": {
+        "verified": 0,
+        "partial": 0,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "passed",
+      "rule_issues": []
+    },
+    "research_manager": {
+      "status": null,
+      "data_ref_status": "partial",
+      "downstream_allowed": true,
+      "counts": {
+        "verified": 17,
+        "partial": 18,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "warning",
+      "rule_issues": [
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-001: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-001: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-002: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-002: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-003: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-003: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-004: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-004: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-005: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-005: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-006: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-006: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-007: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-007: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-017: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-017: evidence contains the negative of the reported magnitude; value matched by absolute amount"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-017: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-018: scenario assumption value (not an evidence fact); treated as partial with a warning, no verbatim quote/source_path/formula required, downstream not blocked"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-019: derived fact was not independently recomputed"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-021: scenario assumption value (not an evidence fact); treated as partial with a warning, no verbatim quote/source_path/formula required, downstream not blocked"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-022: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-022: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-023: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-023: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-028: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-028: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-032: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-032: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-033: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-033: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-034: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-034: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-035: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "ref-035: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        }
+      ]
+    },
+    "risk_manager": {
+      "status": null,
+      "data_ref_status": null,
+      "downstream_allowed": null,
+      "counts": {
+        "verified": 0,
+        "partial": 0,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "passed",
+      "rule_issues": []
+    },
+    "sentiment_analyst": {
+      "status": null,
+      "data_ref_status": "partial",
+      "downstream_allowed": true,
+      "counts": {
+        "verified": 14,
+        "partial": 1,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "warning",
+      "rule_issues": [
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-01: quote was not found verbatim; falling back to value/source_path verification"
+        },
+        {
+          "rule_id": "data_refs",
+          "severity": "warning",
+          "blocking": false,
+          "message": "dr-01: value found, but period/basis were not independently verified; provide a verbatim quote or source_path for full verification"
+        }
+      ]
+    },
+    "trader": {
+      "status": null,
+      "data_ref_status": null,
+      "downstream_allowed": null,
+      "counts": {
+        "verified": 0,
+        "partial": 0,
+        "rejected": 0,
+        "exempted": 0
+      },
+      "rejected": [],
+      "rule_status": "passed",
+      "rule_issues": []
+    }
+  },
+  "review": {
+    "attempt": 1,
+    "review_id": "rr-0001",
+    "verdict": "approved",
+    "status": "passed",
+    "validation": {
+      "before": [],
+      "after": [],
+      "rules": {
+        "status": "passed",
+        "blocking": false,
+        "downstream_allowed": true,
+        "issues": [],
+        "rule_count": 1
+      },
+      "fixes": [],
+      "validation_only": false,
+      "suppressed": [],
+      "suppressed_errors": [],
+      "manual_review": [],
+      "status": "passed"
+    }
+  },
+  "final_report": {
+    "path": "runs\\20261223_061747_c44b01\\report\\AAPL_default_en-US_20261223_061747_c44b01.md",
+    "size_bytes": 20437,
+    "sha256_lf": "7723e302f5b473d20b6460b4c844ef5bac4ef54b9b4d73c6fda29fcb6974075e"
+  },
+  "log": {
+    "lines": 243,
+    "warnings": 38,
+    "errors": 3,
+    "tail": [
+      "2026-12-23 14:41:23,134 [WARNING] tradingagents.validation.engine: news_analyst validation: warning (16 issue(s)); see role output for details",
+      "2026-12-23 14:41:23,136 [INFO] tradingagents: Running analyst: fundamentals_analyst",
+      "2026-12-23 14:43:01,211 [WARNING] tradingagents.validation.engine: fundamentals_analyst validation: warning (46 issue(s)); see role output for details",
+      "2026-12-23 14:43:01,228 [INFO] tradingagents: Running analyst: research_manager",
+      "2026-12-23 14:45:38,872 [WARNING] tradingagents.roles.debate: Role research_manager_bear used 5 evidence IDs for one claim, above the limit of 3; keep only key evidence.",
+      "2026-12-23 14:53:10,687 [WARNING] tradingagents.roles.debate: Role research_manager used 4 evidence IDs for one claim, above the limit of 3; keep only key evidence.",
+      "2026-12-23 14:53:10,979 [WARNING] tradingagents.validation.engine: research_manager validation: warning (34 issue(s)); see role output for details",
+      "2026-12-23 14:53:11,010 [INFO] tradingagents: Running analyst: trader",
+      "2026-12-23 14:54:01,077 [INFO] tradingagents: Running analyst: risk_manager",
+      "2026-12-23 14:56:52,348 [WARNING] tradingagents.roles.debate: Role risk_manager_neutral used 4 evidence IDs for one claim, above the limit of 3; keep only key evidence.",
+      "2026-12-23 14:58:54,024 [WARNING] tradingagents.roles.debate: Role risk_manager used 4 evidence IDs for one claim, above the limit of 3; keep only key evidence.",
+      "2026-12-23 14:58:54,214 [INFO] tradingagents.roles.project_manager: Aggregated analyst data feedback: 16 item(s) -> runs\\20261223_061747_c44b01\\outputs\\data_feedback.json",
+      "2026-12-23 14:58:54,229 [INFO] tradingagents: Running analyst: report_generator",
+      "2026-12-23 15:03:19,859 [INFO] tradingagents: Report #1 generated (html, md) - AAPL",
+      "2026-12-23 15:03:19,860 [INFO] tradingagents: Run complete. Run ID: 20261223_061747_c44b01"
+    ]
+  }
+}

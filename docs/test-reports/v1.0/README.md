@@ -132,7 +132,7 @@
 - `report_numeric_scale` 已支持单位归一（`元/万元/亿元/亿`、`billion/million CNY`）与同指标多日聚合 10x 检查；`narrative_amount_scale` 仍只识别中文 `亿元/亿`，英文 narrative 需人工抽查。
 - 港股 Yahoo 数据缺口可能以 validation rejected 形式出现，而不是运行时提前停止；resume 闸门避免循环续跑。v1.0 将 HK 标记为 unsupported / 已知限制，运行时提前中止留到 v1.x。
 - 连续 3 次连接超时暂停本轮，等待用户指令后再继续。
-- 慢速 provider 下 `models.deep.request_timeout` 默认 300s 可能不足（Round 01 CN-02 需要 600s）；目前通过 CLI `--set` 覆盖，未修改默认配置。
+- 慢速 provider 默认 `models.deep.request_timeout` 为 600s，可用 `--set` 覆盖。
 - `narrative_amount_scale` 为启发式 warning（非阻断、`requires_confirmation=true`）：大型财报数字池的扁平匹配已收紧 plain 容差，但随机金额仍可能巧合命中；不得据此自动改写数值。metric-aware 金额匹配因跨数据源字段/口径不统一暂不排期（候选方案见 `docs/analysis-roadmap.zh-CN.md` §6.6）。
 - `data_refs.value` 合同要求单个数字；模型输出区间字符串（如 `376-410`）或文本（如公司全称）时角色会校验失败并中止，提示词与 output_repair 已显式约束，但原生区间 schema（`value_max`）未实现，留作候选。
 

@@ -1,0 +1,69 @@
+id: BUG-R11-003
+title: "V-045 streaming config is inert on .invoke() call paths; NVIDIA ~30s Connection error recurs at PM review"
+status: fixed
+severity: blocker
+run_id: 20261223_070443_e8433b
+ticker: AMZN
+lang: en-US
+preset: default
+phase: review
+symptom: |
+  AMZN resume5 (after all main-session-approved proxy draft corrections and
+  V-047 resume gate pass) failed at PM review with:
+  "PROJECT_MANAGER[LLM] request #1 failed after 32.8s: Connection error."
+  followed by "PM review failed: Connection error." (exit code 1), the same
+  ~30s silent-drop pattern as BUG-R11-001. assess_resume.py reports
+  resume_allowed=true, next_action=run_review, last_error="Connection error.".
+  V-045 enabled models.provider_args.openai.streaming=true and added
+  _stream/_astream to RateLimitedChatOpenAI, but code inspection shows:
+  - OpenAICompatibleClient.get_chat_model() passes `streaming=True` via
+    model_kwargs.update(self.extra) into RateLimitedChatOpenAI (ChatOpenAI field).
+  - Every production LLM call path uses `model.invoke(...)` /
+    `llm.invoke(...)` in tradingagents/roles/langchain_base.py (_invoke_with_tools
+    line 437, _invoke_without_tools lines 637/735).
+  - BaseChatModel.invoke() -> generate_prompt() -> _generate(), which does NOT
+    consult the `streaming` field and calls the OpenAI client without stream=True.
+  - No production code path calls `.stream()` / `.astream()` on the chat model
+    (only LangGraph app.stream in report/langgraph_generator.py).
+  Therefore V-045's streaming support is only reachable from direct probes;
+  production requests remain non-streaming and can still be dropped by the NVIDIA
+  gateway after ~30s without response bytes.
+expected: |
+  With models.provider_args.openai.streaming=true, production role/PM LLM calls
+  should actually use streaming (or otherwise avoid the gateway's ~30s
+  non-streaming drop), so long PM review / analyst requests complete reliably.
+  Alternatively, if streaming is not wired into invoke(), the config flag should
+  explicitly make invoke() route through stream + AIMessage chunk aggregation
+  (including tool_calls), or fail with a clear unsupported-configuration error.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang en-US run --resume 20261223_070443_e8433b --config config/default.yaml --set models.deep.request_timeout=600"
+  - "Inspect tradingagents/roles/langchain_base.py:437/637/735 and langchain_core.language_models.chat_models.BaseChatModel.invoke"
+evidence:
+  log: runs/20261223_070443_e8433b/run.log
+  report: ""
+  review: ""
+  stdout:
+    - tests/manual/round-11/AMZN_resume5.stdout.log
+  raw: []
+  triage_json: tests/manual/round-11/AMZN_assess_resume_after_resume5.json
+suspected_area: "tradingagents/llm/langchain_client.py + tradingagents/roles/langchain_base.py (V-045 streaming wiring)"
+impact: analysis
+owner: program
+resolution: |
+  V-049 (by implementation session, uncommitted in working tree; HEAD remains cf57564):
+  RateLimitedChatOpenAI._generate now routes to _stream when streaming=True and
+  aggregates ChatGenerationChunk text + tool_calls into ChatResult; _agenerate
+  mirrors via _astream; create_rate_limited_chat_openai also passes streaming.
+  Non-streaming path unchanged.
+verification: |
+  Program-side: py_compile passed; pytest -q tests/llm/test_streaming_invoke.py
+  tests/report/test_langgraph_generator.py tests/llm 52 passed; new regressions
+  verify streaming=True invoke() aggregates content and tool_call chunks and
+  streaming=False keeps _generate path. Test-side: AMZN resume6 (16:24:15-16:27:05)
+  exit=0, phase=completed; PM review attempt 6 approved/passed with 0 blocking
+  validation errors, 2 low text_only issues; final report generated (39378 B,
+  sha a12bb0549839972faad654a0411c1f0dc66b5b33470501ef5c1c61fa9f19ee4b),
+  0 rejected data_refs across all roles, no x10/narrative_amount_scale warnings.
+  V-049 streaming wiring verified end-to-end on a long PM review request.
+created_at: "2026-12-23T16:19:00+08:00"
+resolved_at: ""

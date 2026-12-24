@@ -388,7 +388,7 @@ tradingagents plan --config config/default.yaml
 - A 股新闻、政策、行业和社交情绪数据覆盖
 - 固定报告头部格式（暂不强制）
 - 更多专业分析师及其数据 provider
-- 慢速 provider 下 `models.deep.request_timeout` 默认 300s 可能不足，可用 `--set` 覆盖；未修改默认配置
+- 慢速 provider 默认 `models.deep.request_timeout` 为 600s，可用 `--set` 覆盖
 
 ## 维护约定
 
