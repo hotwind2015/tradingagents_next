@@ -7,6 +7,7 @@ import logging
 import time
 from typing import Any
 
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_openai import ChatOpenAI
 from pydantic import Field
 
@@ -34,13 +35,7 @@ class RateLimitedChatOpenAI(ChatOpenAI):
     rate_limit_retries: int = Field(default=5, ge=0)
     rate_limit_retry_delay: float = Field(default=30.0, ge=0)
 
-    def _generate(
-        self,
-        messages,
-        stop: list[str] | None = None,
-        run_manager=None,
-        **kwargs: Any,
-    ):
+    def _limiter_and_tokens(self, messages):
         if self.rate_limit_tpm:
             limiter = get_limiter(
                 self.rate_limit_key,
@@ -51,6 +46,28 @@ class RateLimitedChatOpenAI(ChatOpenAI):
         else:
             limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
             request_tokens = 0
+        return limiter, request_tokens
+
+    def _generate(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ):
+        # ``BaseChatModel.invoke()`` always dispatches to ``_generate``; with
+        # ``streaming=True`` ChatOpenAI still sends a non-streaming request on
+        # that path unless we consume ``_stream`` ourselves. Some gateways
+        # (e.g. NVIDIA) drop silent non-streaming connections after ~30s, so
+        # aggregate streaming chunks back into a ChatResult for invoke().
+        if getattr(self, "streaming", False):
+            return self._generate_from_stream(
+                messages,
+                stop=stop,
+                run_manager=run_manager,
+                **kwargs,
+            )
+        limiter, request_tokens = self._limiter_and_tokens(messages)
         for attempt in range(self.rate_limit_retries + 1):
             if request_tokens:
                 limiter.wait(request_tokens)
@@ -80,6 +97,103 @@ class RateLimitedChatOpenAI(ChatOpenAI):
 
         raise RuntimeError("LLM retry loop exited unexpectedly")
 
+    def _stream(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ):
+        limiter, request_tokens = self._limiter_and_tokens(messages)
+        for attempt in range(self.rate_limit_retries + 1):
+            if request_tokens:
+                limiter.wait(request_tokens)
+            else:
+                limiter.wait()
+            emitted = False
+            try:
+                for chunk in super()._stream(
+                    messages,
+                    stop=stop,
+                    run_manager=run_manager,
+                    **kwargs,
+                ):
+                    emitted = True
+                    yield chunk
+                return
+            except Exception as exc:
+                if (
+                    emitted
+                    or not is_retryable_llm_error(exc)
+                    or attempt >= self.rate_limit_retries
+                ):
+                    raise
+                wait_time = self.rate_limit_retry_delay * (2**attempt)
+                logger.warning(
+                    get_i18n().t(
+                        "llm.langchain_rate_limited_retry",
+                        wait=wait_time,
+                        attempt=attempt + 1,
+                        total=self.rate_limit_retries,
+                        error=exc,
+                    )
+                )
+                time.sleep(wait_time)
+
+        raise RuntimeError("LLM retry loop exited unexpectedly")
+
+    def _generate_from_stream(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        final_chunk = None
+        for chunk in self._stream(
+            messages,
+            stop=stop,
+            run_manager=run_manager,
+            **kwargs,
+        ):
+            final_chunk = chunk if final_chunk is None else final_chunk + chunk
+        if final_chunk is None:
+            raise RuntimeError("streaming response produced no chunks")
+        return ChatResult(
+            generations=[
+                ChatGeneration(
+                    message=final_chunk.message,
+                    generation_info=final_chunk.generation_info,
+                )
+            ]
+        )
+
+    async def _generate_from_astream(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        final_chunk = None
+        async for chunk in self._astream(
+            messages,
+            stop=stop,
+            run_manager=run_manager,
+            **kwargs,
+        ):
+            final_chunk = chunk if final_chunk is None else final_chunk + chunk
+        if final_chunk is None:
+            raise RuntimeError("streaming response produced no chunks")
+        return ChatResult(
+            generations=[
+                ChatGeneration(
+                    message=final_chunk.message,
+                    generation_info=final_chunk.generation_info,
+                )
+            ]
+        )
+
     async def _agenerate(
         self,
         messages,
@@ -87,16 +201,14 @@ class RateLimitedChatOpenAI(ChatOpenAI):
         run_manager=None,
         **kwargs: Any,
     ):
-        if self.rate_limit_tpm:
-            limiter = get_limiter(
-                self.rate_limit_key,
-                self.rate_limit_rpm,
-                self.rate_limit_tpm,
+        if getattr(self, "streaming", False):
+            return await self._generate_from_astream(
+                messages,
+                stop=stop,
+                run_manager=run_manager,
+                **kwargs,
             )
-            request_tokens = message_tokens(self, messages)
-        else:
-            limiter = get_limiter(self.rate_limit_key, self.rate_limit_rpm)
-            request_tokens = 0
+        limiter, request_tokens = self._limiter_and_tokens(messages)
         for attempt in range(self.rate_limit_retries + 1):
             if request_tokens:
                 await asyncio.to_thread(limiter.wait, request_tokens)
@@ -111,6 +223,51 @@ class RateLimitedChatOpenAI(ChatOpenAI):
                 )
             except Exception as exc:
                 if not is_retryable_llm_error(exc) or attempt >= self.rate_limit_retries:
+                    raise
+                wait_time = self.rate_limit_retry_delay * (2**attempt)
+                logger.warning(
+                    get_i18n().t(
+                        "llm.async_langchain_rate_limited_retry",
+                        wait=wait_time,
+                        attempt=attempt + 1,
+                        total=self.rate_limit_retries,
+                        error=exc,
+                    )
+                )
+                await asyncio.sleep(wait_time)
+
+        raise RuntimeError("Async LLM retry loop exited unexpectedly")
+
+    async def _astream(
+        self,
+        messages,
+        stop: list[str] | None = None,
+        run_manager=None,
+        **kwargs: Any,
+    ):
+        limiter, request_tokens = self._limiter_and_tokens(messages)
+        for attempt in range(self.rate_limit_retries + 1):
+            if request_tokens:
+                await asyncio.to_thread(limiter.wait, request_tokens)
+            else:
+                await asyncio.to_thread(limiter.wait)
+            emitted = False
+            try:
+                async for chunk in super()._astream(
+                    messages,
+                    stop=stop,
+                    run_manager=run_manager,
+                    **kwargs,
+                ):
+                    emitted = True
+                    yield chunk
+                return
+            except Exception as exc:
+                if (
+                    emitted
+                    or not is_retryable_llm_error(exc)
+                    or attempt >= self.rate_limit_retries
+                ):
                     raise
                 wait_time = self.rate_limit_retry_delay * (2**attempt)
                 logger.warning(
@@ -152,4 +309,5 @@ def create_rate_limited_chat_openai(
         rate_limit_tpm=config.get("tpm"),
         rate_limit_retries=config.get("max_retries", 5),
         rate_limit_retry_delay=config.get("retry_delay", 30),
+        streaming=bool(config.get("streaming", False)),
     )

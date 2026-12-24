@@ -238,6 +238,9 @@ models:
   deep: {temperature: 0.2, max_tokens: 32768}
   provider_args:
     openai:
-      request_timeout: 300
+      request_timeout: 600
+      # 长响应启用流式传输：部分 OpenAI 兼容网关在 ~30 秒无响应字节时
+      # 会断开非流式连接。设为 false 可回退到非流式请求。
+      streaming: true
       # 可选：provider 级 TPM 配额（每分钟 token 数）。
       # tpm: 200000

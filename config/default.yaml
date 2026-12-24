@@ -198,6 +198,10 @@ models:
   deep: {temperature: 0.2, max_tokens: 32768}
   provider_args:
     openai:
-      request_timeout: 300
+      request_timeout: 600
+      # Use streaming for long generations: some OpenAI-compatible gateways
+      # drop non-streaming connections after ~30s without response bytes.
+      # Set to false to fall back to non-streaming requests.
+      streaming: true
       # Optional provider-level TPM quota (tokens per minute).
       # tpm: 200000
