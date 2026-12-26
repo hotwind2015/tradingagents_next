@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from tradingagents.evidence.record_dates import sort_payload_record_lists
 from tradingagents.models.evidence import EvidenceItem, ProcessingLevel
 
 
@@ -12,6 +13,7 @@ class EvidenceView:
         self._items = list(items)
         self._raw_dir = raw_dir
         self._raw_cache: dict[str, dict] = {}
+        self._read_view_cache: dict[str, dict] = {}
         # 构建 ID -> Item 索引，用于快速查找
         self._id_index: dict[str, EvidenceItem] = {item.evidence_id: item for item in items}
     
@@ -45,7 +47,27 @@ class EvidenceView:
                 # 原始文件损坏，返回 None 而非抛出异常
                 return None
         return None
-    
+
+    def get_read_view_raw(self, evidence_id: str) -> dict[str, Any] | None:
+        """返回证据工具读取时展示的 payload 视图（不改 raw 缓存与 raw 文件）。
+
+        顶层带日期键的记录列表按最新在前排序（与 ``get_evidence`` /
+        ``get_evidence_fields`` 一致），供校验器按模型实际看到的索引解析
+        ``source_path``。
+        """
+        if evidence_id in self._read_view_cache:
+            return self._read_view_cache[evidence_id]
+        payload = self.get_raw(evidence_id)
+        if payload is None:
+            return None
+        ordered = (
+            sort_payload_record_lists(payload)
+            if isinstance(payload, dict)
+            else payload
+        )
+        self._read_view_cache[evidence_id] = ordered
+        return ordered
+
     def get_all_raw(self, evidence_type: str) -> list[dict[str, Any]]:
         """获取某类型的所有原始数据"""
         return [self.get_raw(item.evidence_id) 

@@ -725,6 +725,7 @@ validation:
     reason_evidence_unavailable: "cited evidence {evidence_id} is unavailable: {error}"
     reason_derived_no_formula: "derived value has no formula/inputs"
     reason_source_path_mismatch: "source_path value does not match data_ref value"
+    reason_source_path_date_mismatch: "source_path record date {record_date} does not match data_ref period {period}"
     reason_basis_mismatch: "source_path field label does not match metric/basis: {label}"
     reason_threshold_mismatch: "value does not match the threshold bound in the quote"
     reason_value_unit_mismatch: "reported value/unit does not match the amount in the quote"

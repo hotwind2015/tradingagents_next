@@ -963,6 +963,7 @@ class ProjectManager(RoleBase):
             set(ctx.evidence.evidence_ids),
             logger,
             get_i18n(),
+            final_report=final_report,
         )
         audit["citations"] = citations
         audit["generated_files"] = generated_files

@@ -17,6 +17,11 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
+from tradingagents.evidence.record_dates import (
+    normalize_date,
+    record_date_key,
+    sort_payload_record_lists,
+)
 from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
@@ -516,10 +521,16 @@ def _iter_numbers_with_units(text: str) -> Iterable[tuple[float, float | None]]:
 _PERCENT_UNIT_KEYS = {
     _unit_key(unit) for unit in ("%", "％", "percent", "percentage", "pct")
 }
+# Chinese colloquial percentage unit: 九成 = 90%, 近九成 = about 90%.
+_CHENG_PERCENT_KEYS = {_unit_key(unit) for unit in ("成",)}
 
 
 def _is_percent_unit(unit: Any) -> bool:
     return _unit_key(unit) in _PERCENT_UNIT_KEYS
+
+
+def _is_cheng_percent_unit(unit: Any) -> bool:
+    return _unit_key(unit) in _CHENG_PERCENT_KEYS
 
 
 def _percent_ratio_matches(number: float, value: float, unit: str) -> bool:
@@ -947,7 +958,7 @@ _THRESHOLD_AMOUNT_PATTERN = re.compile(
     rf"(?P<number>\d[\d,]*(?:\.\d+)?|[零〇一二三四五六七八九十百千万亿两]+)\s*"
     rf"(?P<unit>"
     rf"万亿美元|万亿元|万亿|亿美元|十亿美元|百万美元|千美元|万美元|美元|"
-    rf"亿元|亿|万元|万|千元|元|%|％|家|户|个|笔|条|次|"
+    rf"亿元|亿|万元|万|千元|元|%|％|成|家|户|个|笔|条|次|"
     rf"(?:trillion|billion|million|thousand|usd|rmb|cny|tn|bn|mn)\b"
     rf")?",
     re.IGNORECASE,
@@ -1022,6 +1033,10 @@ def _threshold_to_ref_unit(
     ref_key = _unit_key(ref_unit)
     if quote_key == ref_key:
         return number
+    if _is_cheng_percent_unit(quote_unit) and _is_percent_unit(ref_unit):
+        return number * 10.0
+    if _is_percent_unit(quote_unit) and _is_cheng_percent_unit(ref_unit):
+        return number / 10.0
     quote_dimension = unit_dimension(quote_unit)
     ref_dimension = unit_dimension(ref_unit)
     if (
@@ -1040,9 +1055,13 @@ def _threshold_to_ref_unit(
     return None
 
 
-def _threshold_semantics(prefix: str) -> str:
+def _threshold_semantics(prefix: str, unit: str = "") -> str:
     text = (prefix or "").casefold().strip()
     if not text:
+        # 九成 / 八成 are colloquial approximate percentages even without a
+        # threshold prefix.
+        if _is_cheng_percent_unit(unit):
+            return "approx"
         return "exact"
     if text in {"近", "约", "大约", "接近"} or text in {
         "about",
@@ -1073,7 +1092,11 @@ def _threshold_claims(ref: Mapping[str, Any]) -> list[dict[str, Any]]:
         prefix = match.group("prefix") or ""
         number_text = match.group("number") or ""
         quote_unit = match.group("unit") or ""
-        if not prefix and not any(char in number_text for char in "百千万亿"):
+        if (
+            not prefix
+            and not _is_cheng_percent_unit(quote_unit)
+            and not any(char in number_text for char in "百千万亿")
+        ):
             continue
         if not prefix and not any(
             char.isdigit() or char in "零〇一二三四五六七八九两"
@@ -1095,7 +1118,7 @@ def _threshold_claims(ref: Mapping[str, Any]) -> list[dict[str, Any]]:
         claims.append(
             {
                 "expression": match.group(0).strip(),
-                "semantics": _threshold_semantics(prefix),
+                "semantics": _threshold_semantics(prefix, quote_unit),
                 "bound": bound,
                 "quote_unit": quote_unit,
                 "ref_unit": ref_unit,
@@ -1565,9 +1588,36 @@ def evidence_numbers(
     return numbers
 
 
+def _read_view_payload(payload: Any) -> Any:
+    """Return the payload in the read-time order exposed by evidence tools.
+
+    Evidence tools sort top-level dated record lists newest-first on read
+    (``sort_payload_record_lists``) without mutating raw files or the cached
+    payload. Validation must resolve ``source_path`` indices against the same
+    view the model was shown, otherwise ``data[0].close``-style paths written
+    from tool output are checked against the raw ascending record order.
+    """
+    if isinstance(payload, dict):
+        return sort_payload_record_lists(payload)
+    return payload
+
+
+def _read_view_for(
+    evidence_view: Any,
+    evidence_id: str,
+) -> Any:
+    """Read one raw payload in the same order the evidence tools expose."""
+    if evidence_view is None or not evidence_id:
+        return None
+    getter = getattr(evidence_view, "get_read_view_raw", None)
+    if callable(getter):
+        return getter(evidence_id)
+    return _read_view_payload(evidence_view.get_raw(evidence_id))
+
+
 def _evidence_text(evidence_view: Any, evidence_id: str) -> str:
     item = evidence_view.get(evidence_id)
-    payload = evidence_view.get_raw(evidence_id)
+    payload = _read_view_for(evidence_view, evidence_id)
     parts: list[str] = []
     if item is not None:
         parts.append(str(getattr(item, "summary", "") or ""))
@@ -1608,6 +1658,35 @@ def _resolve_source_path(payload: Any, path: str) -> tuple[Any, Any] | None:
     return current, parent
 
 
+_SINGLE_DATE_PATTERN = re.compile(r"\d{4}[-/]?\d{2}[-/]?\d{2}")
+
+
+def _source_path_date_mismatch(
+    parent: Any,
+    ref: Mapping[str, Any],
+) -> tuple[str, str] | None:
+    """Detect a resolved dated record whose date conflicts with ``ref.period``.
+
+    Numeric comparison has a small tolerance (for prices up to 1%), so a wrong
+    record with a nearby value could still pass. When the resolved parent is a
+    dated record and ``period`` is a single explicit date, require the dates to
+    match. Range or textual periods are left unconstrained.
+    """
+    if not isinstance(parent, Mapping):
+        return None
+    date_key = record_date_key([dict(parent)])
+    if not date_key:
+        return None
+    period_text = str(ref.get("period") or "").strip()
+    if len(_SINGLE_DATE_PATTERN.findall(period_text)) != 1:
+        return None
+    record_date = normalize_date(parent.get(date_key))
+    period_date = normalize_date(period_text)
+    if record_date and period_date and record_date != period_date:
+        return str(parent.get(date_key) or ""), period_text
+    return None
+
+
 def _mapping_quote_matches(
     quote: str,
     ref: Mapping[str, Any],
@@ -1634,7 +1713,7 @@ def _mapping_quote_matches(
             return False
         path = f"{container}.{key}" if container else key
         for evidence_id in evidence_ids:
-            payload = evidence_view.get_raw(evidence_id)
+            payload = _read_view_for(evidence_view, evidence_id)
             resolved_result = _resolve_source_path(payload, path)
             if resolved_result and _resolved_value_matches(
                 resolved_result[0], value, unit
@@ -1814,7 +1893,11 @@ def _array_length_count_match(
     """
     source_path = str(ref.get("source_path") or "").strip()
     if source_path:
-        payload = evidence_view.get_raw(evidence_ids[0]) if evidence_ids else None
+        payload = (
+            _read_view_for(evidence_view, evidence_ids[0])
+            if evidence_ids
+            else None
+        )
         resolved_result = _resolve_source_path(payload, source_path)
         if not resolved_result or not isinstance(resolved_result[0], (list, tuple)):
             return None
@@ -1840,7 +1923,7 @@ def _array_length_count_match(
     if not tokens:
         return None
     for evidence_id in evidence_ids:
-        payload = evidence_view.get_raw(evidence_id)
+        payload = _read_view_for(evidence_view, evidence_id)
         if payload is None:
             continue
         for field_path, items in _iter_arrays(payload):
@@ -2024,7 +2107,7 @@ def validate_data_refs(
         source_path = str(ref.get("source_path") or "").strip()
         path_ok: bool | None = None
         if source_path:
-            payload = evidence_view.get_raw(evidence_ids[0])
+            payload = _read_view_for(evidence_view, evidence_ids[0])
             resolved_result = _resolve_source_path(payload, source_path)
             resolved, parent = resolved_result if resolved_result else (None, None)
             path_ok = _resolved_value_matches(resolved, value, unit)
@@ -2042,6 +2125,23 @@ def validate_data_refs(
                 )
                 continue
             if path_ok:
+                date_mismatch = _source_path_date_mismatch(parent, ref)
+                if date_mismatch is not None:
+                    record_date, period = date_mismatch
+                    rejected.append(
+                        _build_rejection(
+                            ref,
+                            "source_path_mismatch",
+                            get_i18n().t(
+                                "validation.data_refs.reason_source_path_date_mismatch",
+                                record_date=record_date,
+                                period=period,
+                            ),
+                            evidence_view,
+                            source_path_value=resolved,
+                        )
+                    )
+                    continue
                 label = _field_label(parent)
                 if not _label_matches_basis(
                     label,

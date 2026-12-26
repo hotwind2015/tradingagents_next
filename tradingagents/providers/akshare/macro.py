@@ -26,18 +26,37 @@ from tradingagents.utils import get_i18n
 logger = logging.getLogger(__name__)
 
 
+def _period_sort_key(text: str) -> tuple[int, int] | None:
+    """Return a sortable ``(year, month)`` key for a Chinese/ISO period label.
+
+    Quarterly labels such as ``2026年第1-3季度`` are cumulative; the latest
+    covered period is the end quarter (mapped to its last month: Q1→3, Q2→6,
+    Q3→9, Q4→12) so they sort after ``2026年第1季度`` and ``2026年第1-2季度``.
+    """
+    quarter = re.search(
+        r"(20\d{2})\s*年?\s*第\s*([1-4])\s*(?:[-~至]\s*([1-4])\s*)?季度",
+        text,
+    )
+    if quarter:
+        year = int(quarter.group(1))
+        end_quarter = int(quarter.group(3) or quarter.group(2))
+        return year, end_quarter * 3
+    match = re.search(r"(20\d{2})[-年/]?(\d{1,2})?", text)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2) or 0)
+
+
 def _latest_period_label(df: pd.DataFrame) -> str | None:
-    """Return the most recent year/month-like label found in the first columns."""
+    """Return the most recent year/month/quarter label found in the first columns."""
     for column in list(df.columns[:2]):
         candidates: list[tuple[int, int, str]] = []
         for value in df[column].dropna().tolist():
             text = str(value).strip()
-            match = re.search(r"(20\d{2})[-年/]?(\d{1,2})?", text)
-            if not match:
+            key = _period_sort_key(text)
+            if key is None:
                 continue
-            year = int(match.group(1))
-            month = int(match.group(2) or 0)
-            candidates.append((year, month, text))
+            candidates.append((key[0], key[1], text))
         if candidates:
             return max(candidates)[2]
     return None

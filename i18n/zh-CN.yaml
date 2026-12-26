@@ -723,6 +723,7 @@ validation:
     reason_evidence_unavailable: "引用的证据 {evidence_id} 不可用：{error}"
     reason_derived_no_formula: "派生值没有 formula/inputs"
     reason_source_path_mismatch: "source_path 值与 data_ref 值不一致"
+    reason_source_path_date_mismatch: "source_path 指向的记录日期 {record_date} 与 data_ref 期间 {period} 不一致"
     reason_basis_mismatch: "source_path 字段标签与 metric/basis 不一致：{label}"
     reason_threshold_mismatch: "值与 quote 中的阈值边界不一致"
     reason_value_unit_mismatch: "报告的值/单位与 quote 中的金额不一致"
