@@ -1,0 +1,89 @@
+# Bug report for docs/test-reports/v1.0/round-12/bugs/
+id: BUG-R12-004
+title: "source_path resolution uses raw ascending record order while evidence tools return record lists newest-first, causing false source_path_mismatch rejection of correct market_analyst data_refs"
+status: fixed
+severity: fixable
+run_id: "20261226_051307_067de0"
+ticker: "000908"
+lang: "zh-CN"
+preset: default
+phase: "analysts"
+symptom: |
+  market_analyst was blocked (data_refs status=rejected, downstream_allowed=false) with
+  16 rejected refs R07-R13, R15-R23, all failure_kind=source_path_mismatch
+  ("source_path 值与 data_ref 值不一致"). All 16 refs have empty quote and
+  source_path of the form "data[N].<field>" (for example R07 value 4.72 period
+  2026-12-25 source_path "data[0].close"; R08 value 34210643.0 source_path
+  "data[0].volume"; R09 value 5.12 period 2026-12-24 source_path "data[1].close").
+
+  Root cause: ev-0026 raw_payload.data is stored ascending by date (index 0 =
+  2025-12-26 close 5.06, index 238 = 2026-12-25 close 4.72). The evidence tools
+  sort top-level record lists newest-first on read (get_evidence /
+  get_evidence_fields use sort_payload_record_lists / _latest_records, so the
+  model sees index 0 = 2026-12-25 close 4.72, index 1 = 2026-12-24 close 5.12,
+  index 2 = 2026-12-23 close 5.15 ...). The model wrote source_path indices
+  against the newest-first view it was shown. validate_data_refs resolves
+  source_path through EvidenceView.get_raw(), which returns raw_payload without
+  applying the read-time sort, so "data[0].close" resolves to 5.06 and is
+  rejected although the referenced value 4.72 is correct and present at the
+  newest-first index 0.
+
+  Verified for the run: for all 16 rejected refs, value equals the newest-first
+  record at index N except R23 (7.24 at newest-first index 94 / raw index 144,
+  model wrote data[98].high = 6.1, an apparent off-by-4 model index slip). The
+  validator's raw-ascending resolution mismatches on all 16. One ref, R14
+  (2026-12-22 close 4.94, source_path "data[3].close"), was accidentally marked
+  verified because raw ascending data[3] = 2025-12-31 close 4.92 falls inside
+  the 1% numeric tolerance (4.92 vs 4.94), confirming resolution is against the
+  wrong ordering rather than the intended data.
+expected: |
+  source_path resolution in validate_data_refs (and any other validator path
+  that reads raw evidence) must use the same read-time record ordering that the
+  evidence tools expose to the model (newest-first for dated record lists), or
+  the tool/validator contract must be made consistent so a source_path written
+  from tool output is verified, not rejected. Correct values 4.72/5.12/... for
+  2026-12-25/2026-12-24/... should validate as verified/partial, not rejected.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang zh-CN status --run-id 20261226_051307_067de0"
+  - ".venv/Scripts/python.exe -X utf8 -c \"import json; p=json.load(open('runs/20261226_051307_067de0/raw/ev-0026.json',encoding='utf-8'))['raw_payload']['data']; print(p[0]['date'], p[0]['close'], p[-1]['date'], p[-1]['close'])\" -> 2025-12-26 5.06 / 2026-12-25 4.72"
+  - "from tradingagents.evidence.record_dates import sort_payload_record_lists: sorted view data[0] = 2026-12-25 close 4.72, data[1] = 2026-12-24 close 5.12"
+  - "runs/20261226_051307_067de0/outputs/market_analyst.json: R07 source_path data[0].close value 4.72 rejected source_path_mismatch; validation --run-id shows 16 rejects; eval compare both orders: 15/16 match newest-first, 1/16 off-by-4 (R23)."
+evidence:
+  log: runs/20261226_051307_067de0/run.log
+  report: runs/20261226_051307_067de0/outputs/market_analyst.json
+  review: ""
+suspected_area: "validation / data_refs source_path resolution vs evidence tool read-time ordering (tradingagents/evidence/data_refs.py _resolve_source_path path via EvidenceView.get_raw; tools.py sort_payload_record_lists)"
+impact: analysis
+owner: program
+created_at: "2026-12-26T13:40:00+08:00"
+resolution: |
+  V-072 (implementation session ses_d81a1b762ffeNdb5lVCjGv44ws), uncommitted
+  working tree changes:
+  - tradingagents/evidence/view.py: EvidenceView.get_read_view_raw(evidence_id)
+    returns sort_payload_record_lists() order cached in _read_view_cache; raw
+    get_raw()/_raw_cache/raw files unchanged.
+  - tradingagents/evidence/data_refs.py: _read_view_payload / _read_view_for
+    used by main source_path resolution, _mapping_quote_matches,
+    _array_length_count_match, _iter_arrays and _evidence_text. New
+    _source_path_date_mismatch() rejects a resolved dated record whose date
+    differs from a single explicit ref.period (source_path_mismatch). New i18n
+    key validation.data_refs.reason_source_path_date_mismatch (zh-CN/en-US).
+  - templates/analysts/{market,fundamentals,news,sentiment,research_manager}_spec.yaml:
+    source_path contract (JSON field path, newest-first data[0], record date
+    must match period, prefer quote, never evidence ID or "=value"); output_repair
+    provenance + formula/inputs retention (affects new runs only).
+verification: |
+  Implementation: read-only replay of this run -> market_analyst 24 verified /
+  33 partial / 1 rejected (only R23, model off-by-4 index; R07-R22 now verified,
+  R14 verified via read-view data[3].close=4.94 instead of 1% tolerance);
+  fundamentals 0/99/19 unchanged; news 15/14/0 and sentiment 10/6/0 unchanged.
+  Full replay of 504 cached role outputs: only this market_analyst plus historical
+  completed run 20261223_070443_e8433b (market_analyst 5 + research_manager 3
+  refs written in old raw ascending order now rejected; run artifacts unchanged).
+  pytest tests/evidence tests/prompt tests/roles tests/validation
+  tests/cli/test_validation_command.py tests/run/test_adjustments.py -> 305
+  passed (incl. new gitignored tests/evidence/test_data_refs_read_order.py);
+  py_compile, i18n key parity, Jinja2 syntax passed.
+  Test session replay on runs/20261226_051307_067de0: 24/33/1 (market),
+  0/99/19 (fundamentals), 10/6/0 (sentiment), 15/14/0 (news).
+resolved_at: "2026-12-26T15:05:00+08:00"
