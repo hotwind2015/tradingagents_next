@@ -1,27 +1,27 @@
 # v1.0 发版检查清单
 
-> 状态：正式版 `1.0.0` 发版准备（2026-12-29 更新：§6.8.9 校验方向调整已验收、Round 11/12 已通过、`tests/` 已规范化并纳入 Git、用户/项目/发版文档已同步）；工作区提交后由用户确认 `v1.0.0` tag 与 GitHub Release。
+> 状态：正式版 `1.0.0` 发版准备（2026-12-29 更新：§6.8.9 校验方向调整已验收、Round 11/12 已通过、`tests/` 已规范化并纳入 Git、用户/项目/发版文档已同步）；发版提交 `8bf5004` 已落地、工作区干净、发版说明统计已按 `8bf5004` 刷新（`cb11dff`）；`v1.0.0` tag 与 GitHub Release 待用户确认后由 §5 执行。
 
 ## 1. 代码与版本
 
 - [x] 确定正式版本号（`v1.0.0`）
 - [x] `pyproject.toml` 版本号与 tag 一致（发版提交中更新为 `1.0.0`）
-- [ ] 工作区干净，无未提交的临时文件（发版提交后复核）
-- [ ] `.env` 不含 `TRADINGAGENTS_VALIDATION_BLOCKING=0`
-- [ ] 无真实 API Key、cookie、私有数据进入仓库
-- [ ] `git ls-files` 中无本地工作稿：`git ls-files | Select-String -Pattern '(^|/)plan[^/]*\.md$|^\.planning/'` 输出为空
+- [x] 工作区干净，无未提交的临时文件（2026-12-29 发版提交 `8bf5004` 后复核：`git status --short` 为空；4 个根目录临时脚本已删除）
+- [x] `.env` 不含 `TRADINGAGENTS_VALIDATION_BLOCKING=0`（2026-12-29 复核：`.env` 为 `TRADINGAGENTS_VALIDATION_BLOCKING=1`，且 `.env` 未被跟踪）
+- [x] 无真实 API Key、cookie、私有数据进入仓库（2026-12-29 复核：密钥模式 `git grep` 0 命中；`git ls-files` 无 `runs/`、`.env`）
+- [x] `git ls-files` 中无本地工作稿：`git ls-files | Select-String -Pattern '(^|/)plan[^/]*\.md$|^\.planning/'` 输出为空（2026-12-29 复核：0 命中）
 
 ## 2. 质量验证
 
 - [x] `pytest -q tests` 全绿（2026-12-29 主 session 复核：584 passed；纳入 Git 的规范化 `tests/`）
-- [ ] `tradingagents selftest --suite flow` 全绿（含 `data_refs_direct`、`data_refs_derived_strict` 等 11 个场景；2026-12-29 文档 session 复核：all 11 scenario(s) passed）
-- [ ] `i18n/zh-CN.yaml` 与 `i18n/en-US.yaml` key/占位符对齐（754/754；相对已提交 HEAD 的 726 个新增 28 个，`validation.data_refs.*` 由 41 个扩展为 69 个，覆盖 §6.8.9 的 warning/`reason_code`/suggestion 文案）
-- [ ] 新增依赖 `curl-cffi>=0.17.1` 已通过 `uv add` 写入 `pyproject.toml`，`uv sync` 后东财直连客户端可用（`tradingagents/providers/akshare/_em_client.py`）
+- [x] `tradingagents selftest --suite flow` 全绿（含 `data_refs_direct`、`data_refs_derived_strict` 等 11 个场景；2026-12-29 文档 session 复核：all 11 scenario(s) passed，本次复核 `runs/_selftest/flow_20261229_045545`）
+- [x] `i18n/zh-CN.yaml` 与 `i18n/en-US.yaml` key/占位符对齐（754/754；相对已提交 HEAD 的 726 个新增 28 个，`validation.data_refs.*` 由 41 个扩展为 69 个，覆盖 §6.8.9 的 warning/`reason_code`/suggestion 文案；2026-12-29 复核仅一边 key 为空、占位符无不一致）
+- [x] 新增依赖 `curl-cffi>=0.17.1` 已写入 `pyproject.toml`（2026-12-29 复核：venv 已安装 `curl-cffi` 0.17.1、`curl_cffi` 可导入、东财直连客户端 `tradingagents/providers/akshare/_em_client.py` 可用；仓库未生成 `uv.lock`）
 - [ ] `tradingagents status` 在成功 run 和失败 run 上输出正确
-- [ ] `examples/01_minimal_provider/smoke.py` 通过
-- [ ] `examples/03_validation_rule/smoke.py` 通过
-- [ ] `examples/02_custom_role` 离线 run 通过
-- [ ] `examples/04_full_team_simple` 离线 run 通过
+- [x] `examples/01_minimal_provider/smoke.py` 通过（2026-12-29 复核：退出码 0）
+- [x] `examples/03_validation_rule/smoke.py` 通过（2026-12-29 复核：退出码 0）
+- [x] `examples/02_custom_role` 离线 run 通过（历史记录已通过；2026-12-29 复核 `tradingagents plan --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role` 退出码 0）
+- [x] `examples/04_full_team_simple` 离线 run 通过（历史记录已通过；2026-12-29 复核 `tradingagents plan --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple` 退出码 0）
 - [ ] 至少 2 个美股真实 run 完成，或有明确失败/修正路径
 - [ ] 至少 2 个 A 股真实 run 完成，或有明确失败/修正路径
 - [ ] 至少 1 个英文报告真实 run（`--lang en-US`）完成，数值、单位、引用和必需披露项通过校验
@@ -110,7 +110,7 @@
 - §6.8.9 校验方向调整（直接引用绑定证据、派生计算严格校验）已验收通过：BUG-DRD-001..012 全部 `fixed_verified`，四只全新真实 run 报告审计通过；用户文档已同步
 - Round 11（NVIDIA 美股 `en-US`）13/13 通过；Round 12（Qwen/混元/deepseek A 股 `zh-CN`）9/9 通过；BUG-R11-001..003、BUG-R12-001..004 已修复（`e5249c4`、`01cba73`、`4bc6c00` 等）
 - `tests/` 已规范化并纳入 Git：原 `tests/` 归档到 `.planning/archive/tests-pre-normalization-20261229/`；主仓库 `tests/` 为语义命名 pytest 测试集；`.gitignore` 取消 `tests/` 整目录忽略；`pyproject.toml` 新增 `[tool.pytest.ini_options]`
-- 东财直连客户端 `tradingagents/providers/akshare/_em_client.py`（`curl_cffi`）及 `kline.py` / `news.py` / `fundamentals.py` 适配、`curl-cffi>=0.17.1` 依赖待随工作区提交
+- 东财直连客户端 `tradingagents/providers/akshare/_em_client.py`（`curl_cffi`）及 `kline.py` / `news.py` / `fundamentals.py` 适配、`curl-cffi>=0.17.1` 依赖已随发版提交 `8bf5004` 提交
 - i18n parity 754/754；`docs/README.md`、`docs/analysis-roadmap.zh-CN.md`、`AGENTS.md`、`docs/release-notes/*` 已同步到当前状态
 - 发版后重点攻坚专项已写入路线图 §6.9（校验机制重新抽象 + validation rule 框架整合）
 - 待办（2026-12-29 观察，非阻断）：英文报告模板免责声明硬编码中文、`走低/走高` 及英文方向词、`计算方式` 派生标记、300308 表格行 `元/股` 裸数字路径（见 `docs/test-reports/v1.0/data-refs-direction/README.md`）
