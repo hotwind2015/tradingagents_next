@@ -253,9 +253,13 @@ def _format_text(summary: dict, i18n: I18n) -> str:
             report = item.get("report") or {}
             closest = item.get("closest_matches") or []
             nearest = closest[0] if closest else {}
+            failure_text = str(item.get("failure_kind") or "")
+            reason_code = str(item.get("reason_code") or "")
+            if reason_code and reason_code != failure_text:
+                failure_text += f" [{reason_code}]"
             parts = [
                 f"    - {item.get('ref_id')} {report.get('metric') or ''}:",
-                f"{item.get('failure_kind')}",
+                failure_text,
             ]
             if report:
                 parts.append(
@@ -314,13 +318,30 @@ def _format_text(summary: dict, i18n: I18n) -> str:
 
 
 _RECOMMENDED_FIELDS = {
-    "derived_unverified": ("formula", ["source_path"]),
+    "derived_unverified": ("formula", ["inputs", "source_path"]),
     "unsupported_unit": ("unit", ["value"]),
+    "unit_dimension_mismatch": ("unit", ["value"]),
+    "precision_unverified": ("value", ["formula", "inputs"]),
     "value_scale_mismatch": ("value", []),
     "value_scale_ambiguous": ("value", []),
     "source_path_mismatch": ("source_path", ["quote", "value"]),
     "basis_mismatch": ("basis", ["source_path"]),
     "unknown_evidence": ("evidence_ids", []),
+    "evidence_unavailable": ("evidence_ids", ["quote"]),
+}
+
+# Reason codes that point at a more specific adjustable field than the generic
+# derived_unverified default.
+_DERIVED_REASON_RECOMMENDED_FIELDS = {
+    "formula_invalid": ("formula", ["inputs"]),
+    "input_missing": ("inputs", ["formula", "source_path"]),
+    "dimension_mismatch": ("formula", ["unit", "inputs"]),
+    "period_mismatch": ("period", ["inputs"]),
+    "basis_mismatch": ("basis", ["inputs"]),
+    "value_mismatch": ("value", ["formula", "inputs"]),
+    "unit_mismatch": ("unit", ["formula"]),
+    "unknown_unit": ("unit", ["formula"]),
+    "precision_unverified": ("value", ["inputs", "formula"]),
 }
 
 
@@ -345,6 +366,13 @@ def _build_suggestions(summary: dict) -> dict:
                 recommended_field, alternative_fields = _RECOMMENDED_FIELDS.get(
                     failure_kind, ("", [])
                 )
+                reason_code = str(item.get("reason_code") or "")
+                if failure_kind == "derived_unverified" and reason_code in (
+                    _DERIVED_REASON_RECOMMENDED_FIELDS
+                ):
+                    recommended_field, alternative_fields = (
+                        _DERIVED_REASON_RECOMMENDED_FIELDS[reason_code]
+                    )
                 prefill_field = ""
                 prefill_value: object = ""
                 if threshold_claim and failure_kind == "value_not_found":
@@ -367,6 +395,7 @@ def _build_suggestions(summary: dict) -> dict:
                         "new_value": prefill_value,
                         "reason": "",
                         "failure_kind": failure_kind,
+                        "reason_code": item.get("reason_code"),
                         "report": item.get("report"),
                         "quote": item.get("quote"),
                         "evidence_ids": item.get("evidence_ids"),

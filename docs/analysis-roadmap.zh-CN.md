@@ -1,8 +1,8 @@
 # 分析能力演进路线图
 
 > 状态：随实现更新（v1.0 功能冻结）  
-> 更新日期：2026-12-26  
-> 当前阶段：v1.0 发版准备（分析主流程已定型；流程平台化与真实 run 测试矩阵已稳定，AKShare 数据补充留待后续专项）  
+> 更新日期：2026-12-29  
+> 当前阶段：v1.0 发版准备（§6.8.9 校验方向调整已于 2026-12-29 验收通过并同步用户文档；待提交工作区后由用户确认 v1.0.0 tag/Release；发版后首个重点攻坚专项为 §6.9 校验机制重构与 validation rule 框架整合）  
 > 适用范围：PM 编排、辩论式分析方法、流程验证工具、专业分析师扩展
 
 ## 0. 新会话入口
@@ -362,7 +362,7 @@ team:
 - 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`derived-value-audit`（派生值公式/依赖/narrative 一致性）、`report-finalize-triage`（最终报告文本型校验修正）
 - skills 输出统一为 Markdown + JSON，便于人和 agent 直接使用
 - ralphflow 仅用于 OpenCode 开发期的执行/独立验证编排，不进入 tradingagents 运行时；用项目级自定义工作流驱动“流程文档 → 实现 → 测试 → 报告”
-- **候选（发版前安排，待 Round 11 真实 run 矩阵完成后实施）**：全流程分析 skill（暂定 `full-run` / `analyze-report`）
+- **候选（待真实 run 矩阵覆盖后实施；Round 11/12 与 §6.8.9 验收已完成，目前未排期）**：全流程分析 skill（暂定 `full-run` / `analyze-report`）
   - 目标：在具备 agent 环境时，用一个 skill 串联“标的确认 → 配置建议 → 语言/输出确认 → `run` → 审计/校验 → 修订/豁免确认 → `run --resume` → 最终报告交付”。
   - 前置交互：由模型判断用户输入的标的代码/市场归属（如美股/A 股、是否需补全后缀），建议使用的配置（`config/default.yaml` / `config/default_cn.yaml` 或自定义）与输出语言，并就不确定项向用户提问确认。
   - 复用现有能力而非复制业务逻辑：`run-audit`（阶段/失败点与 `assess_resume.py` 闸门）、`validation-triage`（校验汇总与 `--suggest-corrections`）、`derived-value-audit`、`report-finalize-triage`（报告文本型修正）、V-005 逐项人工确认豁免（仅证据无法确认时，必须记录 `confirmed` + `allow_unverified` 与具体理由）。
@@ -391,9 +391,11 @@ team:
 
 ### 6.7 报告非结构化数值审核（v1.x 专项，v1.0 发版后实施）
 
+> 定位：发版后专项群中的**报告文本侧**子项（§6.9 是校验机制与规则框架整合的总专项，本条只负责报告自由文本数字的抽取、对账与派生值重算，不再单独承担“重做校验机制”的职责）。
+
 自由文本报告中的数字审核难以靠规则穷举；v1.0 只保留按真实样本的小幅迭代（§6.6），发版后作为 v1.x 独立专项，从“堆规则”转向“结构化 claim 对账 + 分层门禁”。
 
-- 现状缺口：`data_refs` 已约束分析师结构化输出，但报告正文数字与 `data_refs` / 证据之间缺少通用对账。发版前已做最小定向修复：`report_numeric_scale` 单位归一支持 `元/万元/亿元/亿` 与英文 `billion/million CNY`，并按同角色、同 metric 的多日 refs 聚合做 10x 检查（600036 的 -59 亿 / 117.5 亿已能拦住）；`amount_in_number_index` 对大型扁平数字索引收紧 plain 容差，避免财报数字池巧合命中静音 `narrative_amount_scale`。仍存缺口：`narrative_amount_scale` 仍是 warning-only、不覆盖 fundamentals_analyst / report_generator / report_final；`news_fund_flow_scale` 声明了 narrative 但只检查 data_refs；派生值写了 `formula` 只标 `partial`、不重算；`quote` 非逐字匹配时退化为“值在证据中出现过”（且未绑定 period/最新行，600036 PPI -2.5 命中旧行被判 verified），`partial` 不阻断；无 `data_refs` 或无 `cited_evidence` 时门禁为空。
+- 现状缺口：`data_refs` 已约束分析师结构化输出，但报告正文数字与 `data_refs` / 证据之间缺少通用对账。发版前已做最小定向修复：`report_numeric_scale` 单位归一支持 `元/万元/亿元/亿` 与英文 `billion/million CNY`，并按同角色、同 metric 的多日 refs 聚合做 10x 检查（600036 的 -59 亿 / 117.5 亿已能拦住）；`amount_in_number_index` 对大型扁平数字索引收紧 plain 容差，避免财报数字池巧合命中静音 `narrative_amount_scale`。仍存缺口：`narrative_amount_scale` 仍是 warning-only、不覆盖 fundamentals_analyst / report_generator / report_final；`news_fund_flow_scale` 声明了 narrative 但只检查 data_refs；`quote` 非逐字匹配时退化为“值在证据中出现过”（且未绑定 period/最新行，600036 PPI -2.5 命中旧行被判 verified），`partial` 不阻断；无 `data_refs` 或无 `cited_evidence` 时门禁为空。**§6.8.9 落地后**：`data_refs` 的派生计算已由 `tradingagents/evidence/derived_refs.py` 严格求值（公式/量纲/期间/容差），本条的“派生值重算”在 `data_refs` 侧不再是缺口，剩余缺口是**报告正文**中的派生数字（未进入 `data_refs` 的算术复述）与自由文本数字对账；二者共享同一求值内核，见 §6.9 的共享内核原则。
 - 目标方向：
   1. **报告数字抽取器**：抽取 value、unit/scale（含 `$B/$M/$T`、`亿元`）、percent/pp、hedge（约/超/低于）、句子/span 和引用映射；按书写精度生成匹配区间；跳过日期、版本号、指标参数等非 claim 数字。
   2. **两级对账**：先做“报告数字 ↔ 已校验 `data_refs`”（高精度、优先阻断），再做“`data_refs` ↔ 证据”（补派生公式重算、百分比匹配限定到字段/quote、无 quote/source_path 不再直接放行）；未被任何 `data_refs` 覆盖的报告数字输出未溯源清单。
@@ -412,7 +414,8 @@ team:
 
 ### 6.8 发版后校验方向与疑难点：单位体系的语言分层与校验严格度反思
 
-> 2026-12-23 记录，**v1.0 发版前不改代码**。触发背景：12-22 三个真实 run 中两个失败（V-043 `report_numeric_scale` 终检误报、V-044 多日观察 quote 误判派生值），加上 V-036~V-042 的单位/计数类问题，几乎每个标的都会遇到单位相关校验失败。需要重新审视“继续补单位白名单”是否可持续，以及校验对单位的要求是否过严。
+> **历史记录（2026-12-23）**：本节是 §6.8.9 发版前调整之前的讨论底稿，其中“当前策略不变 / 发版前不改代码”“`units.yaml` 冻结 + 遇到即补白名单”等表述已被 §6.8.9 的决定替代（直接引用不再要求单位注册表，`units.yaml` 只用于等价换算与派生量纲；v1.0 仍不改分域结构）。本节的 B 方案（共享核心 + 中英文语言层）、§6.8.6 的降级不利影响、§6.8.7 设计清单与 §6.8.8 分域配置仍留作 v1.x 候选，并并入 **§6.9 校验机制重构专项** 的输入与评估范围，不单独排期。  
+> 2026-12-23 触发背景：12-22 三个真实 run 中两个失败（V-043 `report_numeric_scale` 终检误报、V-044 多日观察 quote 误判派生值），加上 V-036~V-042 的单位/计数类问题，几乎每个标的都会遇到单位相关校验失败。需要重新审视“继续补单位白名单”是否可持续，以及校验对单位的要求是否过严。
 
 #### 6.8.1 现状与根因
 
@@ -448,7 +451,7 @@ team:
   - **B. 分层双语单位注册表（中等成本，2026-12-23 讨论倾向的目标方案）**：若后续确认“单位正确性”本身是产品需求（例如要拦截把“台”写成“亿元”的维度错误），再落地 6.8.2 的共享核心 + 语言层方案，并补 metric→dimension 映射；仍需统计误报/漏报后再决定是否把维度错误升级为阻断。
   - **C. 完整单位/数量 NLP + metric-aware 匹配 + 派生值重算（高成本）**：与 §6.7 报告非结构化数值审核高度重叠，作为独立专项评估，不默认纳入 v1.x 主线。
 - 决策前先量化：按 `failure_kind`（`unsupported_unit` / `value_not_found` / `dimension_mismatch` / `derived_unverified` / `threshold`）和“模型真错 vs 校验误报”统计 5–10 个真实 run，再决定白名单是否冻结、是否引入 B；新规则/降级策略仍遵循“先 warning，连续多轮无误报再考虑阻断”。
-- 当前策略不变：v1.0 仍按样本小幅修规则 + 必要时 V-005 人工豁免；§6.6 的“遇到即补 `units.yaml`”仅作为发版前临时止血，发版后优先评估 A 方案。
+- ~~当前策略不变：v1.0 仍按样本小幅修规则 + 必要时 V-005 人工豁免；§6.6 的“遇到即补 `units.yaml`”仅作为发版前临时止血，发版后优先评估 A 方案。~~ **（已由 §6.8.9 替代，2026-12-26 晚决定）**：v1.0 发版前即调整 `data_refs` 校验重点——直接引用按证据内容与单位一致接受（不进注册表），派生计算严格校验；`units.yaml` 只作等价换算与派生量纲输入，v1.0 冻结。A/B/C 三方案的严格度取舍并入 §6.9 专项统一评估。
 
 #### 6.8.4 待决疑难点
 
@@ -511,7 +514,7 @@ team:
 
 #### 6.8.8 2026-12-26 讨论补充：按业务域拆分单位配置 + 运行时合并注册表
 
-> 2026-12-26 记录，**仍属 v1.0 发版后 v1.x 设计讨论，发版前不改代码**。触发背景：Round 12 混元批次 BUG-R12-003/V-071（`profit_attribution` 把 `倍` 比率 ref 当净利润金额）再次暴露 `units.yaml` 单文件混合通用量纲、业务域口径与中英文别名的维护痛点。用户提出按内容类型分文件维护、run 开始时合并为单位注册表；结论是与 §6.8 的 B 方案（共享核心 + 语言别名层）合并考虑，方向成立。
+> 2026-12-26 记录，**仍属 v1.0 发版后 v1.x 设计讨论**（本项单位配置分域/注册表 B 方案仍留 v1.x；v1.0 发版前只按 §6.8.9 调整 data_refs 校验重点，不改 `units.yaml` 分域结构）。触发背景：Round 12 混元批次 BUG-R12-003/V-071（`profit_attribution` 把 `倍` 比率 ref 当净利润金额）再次暴露 `units.yaml` 单文件混合通用量纲、业务域口径与中英文别名的维护痛点。用户提出按内容类型分文件维护、run 开始时合并为单位注册表；结论是与 §6.8 的 B 方案（共享核心 + 语言别名层）合并考虑，方向成立。
 
 - **拆分原则：共享核心 + 分域片段 + 语言别名层（正交叠加）**，而非彼此独立的财务/公共两套事实源：
   - **core（共享核心）**：canonical unit ID、dimension、multiplier、换算规则，单一事实源；如 `亿元 = 1e8 CNY`。
@@ -529,6 +532,79 @@ team:
 
 - 关联：§6.6（单位/量词候选库与当前策略）、§6.7（报告非结构化数值审核）、V-071（BUG-R12-003，比率单位过滤）。
 
+#### 6.8.9 2026-12-26 晚间决定：发版前调整校验重点（直接引用绑定证据、派生计算严格校验）
+
+> 2026-12-26 晚间记录，**用户明确要求在 v1.0 发版前实施**；本决定替代 §6.8.3「当前策略不变」中“发版前不改”的表述。单位配置分域/运行时注册表（§6.8.8）与完整 B 方案仍留 v1.x。
+> 触发：用户晚间新跑 3 只标的仅 1 只通过——`002645` 通过（`20261226_104932_431dfa`）；`300308`（`20261226_121526_669300`）news R07 涨跌幅 `-6.38%` 对证据 `6.38%` 报 `value_not_found`；`600392`（`20261226_130426_9175ab`）news/sentiment 引用“52 万手”报 `unsupported_unit`（另有证据 26/28 的失败尝试 `20261226_130313_cab967`）；`002011`（`20261226_131233_8781b7`）news `千万级订单` 取 1000 万元报 `value_not_found`、CPI/PPI 报 `source_path_mismatch`。3 只 1/3 的通过率若放大到全市场会更低，产品体验不可接受，因此不能等到 v1.x 再处理。
+
+- **核心方向**：校验重点从“所有 `data_ref` 的单位都要进全局注册表并做完整单位换算”转向**派生计算**：
+  - **直接引用证据数据**：报告值与单位只要能确认与证据数据内容一致（同值、同语言原文或可明确确认的等价单位表达），即可接受；不再要求该单位必须存在于全局单位注册表，也不强求完整的中英文/行业量词换算覆盖。校验仍以 `evidence_id` + `source_path`/`quote` 绑定证据为准，保留明显跨维度冲突（如股数写成金额、`%` 写成股数）与可确认 10x 量级错误的阻断。证据原文是近似/概念表述（如“近九成”“千万级”“近52万手”）且报告沿用原文或可确认等价换算（如“九成”→90%）时按直接引用处理，结果可为 `partial` + warning、不阻断；**模型把近似表述改写成精确数字（如“近九成”→89.3%/90.0%）属于概念转换，不按直接引用原文处理**，进入派生/转换路径（需 `formula`/`inputs` 或证据依据），无依据的精度仍拦。
+  - **派生计算值**：继续由程序严格校验 `formula`/`inputs`、输入证据可追溯、量纲/单位换算、计算结果与输出单位、期间口径一致。典型如持股比例 = 持股数 / 总股本 × 100：输入单位是股、输出单位是 `%`，属于派生路径，不能按“与证据单位一致”放行；程序校验其计算公式的正确性。
+- **数据源与报告语言默认组合**：推荐 AKShare 分析 A 股 → 中文报告（`zh-CN`）；Yahoo 分析美股 → 英文报告（`en-US`）。跨语言报告（如 A 股英文报告）不推荐，因为单位/量词/术语转换不可穷举（英文报告里仍可能混入中文单位）。该使用建议需在用户文档（`README.zh-CN.md`、`user-guide.zh-CN.md`、`configuration.zh-CN.md`、`user-faq.zh-CN.md` 等）中体现，**等程序方案确定后再改文档**。若报告沿用证据原文单位（如英文报告保留中文单位），只要证据绑定正确即通过事实校验；语言风格问题按 warning/报告质量处理，不作为阻断错误。
+- **待细化设计点（实施前确认）**：
+  1. `data_refs` 如何区分直接引用与派生计算：显式 `kind` 字段或按 `formula`/`inputs` 是否存在推断；兼容旧输出、缓存与 `adjust` 记录。
+  2. 直接引用校验：`source_path`/`quote` 绑定、同语言原文比对、等价单位表达的接受边界、明显跨维度冲突与 10x 量级错误的最小阻断集；负号（“跌6.38%”）、阈值/近似表达（“千万级”“近52万手”）、`source_path` 指向同值不同字段（如 CPI 环比 vs 同比）如何处理。
+  3. 派生校验：公式解析与求值（或受控算式）、输入单位/量纲检查、输出单位与容差、百分比与小数比例、单位换算错误仍阻断。
+  4. 失败分级与 i18n 文案、`validation` / `adjust` / skills 与报告披露的同步；`report_numeric_scale` 等报告终检规则与 `partial` 增多的衔接。
+  5. 回归集：用 Round 12 九只 + 晚间 3 只（`002645` / `300308` / `600392` / `002011`）与历史 run 回放，验证误报下降且真实错误（10x、跨维度、公式错）不漏；默认阻断原则不变，不得以 `TRADINGAGENTS_VALIDATION_BLOCKING=0` 作为方案。
+- **实施落地记录（2026-12-27/28）**：按此决定落地的改动为 `tradingagents/evidence/record_dates.py`（日期归一化与视图排序）、`tradingagents/evidence/derived_refs.py`（新增严格派生求值器）、`tradingagents/evidence/data_refs.py`（单一入口、直接引用匹配流水线、派生接线、`reason_code` 与可执行修正），以及 i18n / CLI / 内置规则 / skills / 分析师模板 / `flow_selftest` 同步；旧 run 丢弃不做迁移，验收以分类反例矩阵 + 全新真实重跑为准（见 `docs/test-reports/v1.0/data-refs-direction/`）。本节其余“待细化设计点”中已由最终方案（`.planning/tasks/prerelease-20261226-round12-validation-direction.md` A–G 节）确认的事项不再重复列出，未纳入 v1.0 的单位分域/完整 B 方案归入 §6.9。
+- **代码落地状态（2026-12-28 代码会话收尾）**：`data_refs.py` 单一入口（绑定 → 情景假设 → 派生 `derived_refs.py` → 直接引用）完成，移除直接引用的 `_unit_supported()` 门禁（保留 `_unit_supported()` 导出与行为），未知单位仅字面匹配、近似/阈值锚点 `partial`、方向推断 `sign_inferred`、`source_path` 当前视图唯一恢复 `source_path_recovered`、非逐字 quote 仅 `partial`/兜底、跨维度 `unit_dimension_mismatch`、精度造假 `precision_unverified`；派生统一 `derived_unverified` + `reason_code`（`formula_invalid`/`input_missing`/`dimension_mismatch`/`unit_mismatch`/`period_mismatch`/`basis_mismatch`/`value_mismatch`/`precision_unverified`/`cycle`）与 `suggestion_adjustment`；i18n 双语 `validation.data_refs.*` 由 41 个扩展为 69 个（全套 754/754 对齐）；`validation` CLI 与内置规则展示 `[reason_code]`；`skills/derived-value-audit/scripts/audit_derived.py` 复用 `derived_refs.py`，4 个 skills 文档同步；5 个分析师模板与 Reporter/PM 提示词最小更新（近似值保持定性，不新增报告终检阻断规则）；`flow_selftest` 增 direct/derived 两个场景（共 11 个）；`report_numeric_scale._collect_refs` 保持仅 `verified`。验证：`py_compile`、`tests/evidence tests/validation tests/run` 287 通过、`selftest --suite flow` 11/11、反例注入器 44/44、双语 CLI 通过。
+- **验收通过（2026-12-29）**：BUG-DRD-001..012 全部 `fixed_verified`（其中 007 归母口径标签、008 派生期间/口径归一、009 `source_path` 记录日期全字段扫描、010 跨期派生期间匹配、011 `低开/高开` 方向词、012 收紧「计算」类派生标记）；44/44 反例矩阵、flow selftest 11/11、pytest 380 passed、i18n 754/754 对齐；四只全新真实 run 全部通过报告审计且 `rejected=0`（300308 `20261228_113750_b33b0a`、600392 `20261228_151509_88f7b7`、002011 `20261229_015408_dc45f9`、AAPL 英文 `20261228_131648_8365a3`）。程序层独立只读回归报告见 `docs/test-reports/v1.0/data-refs-direction/program-regression-20261229.md`；非阻断观察项（AAPL 英文报告免责声明模板硬编码中文、`走低/走高` 与英文方向词、`计算方式` 标记、300308 表格行 `元/股` 裸数字路径）记录在 `docs/test-reports/v1.0/data-refs-direction/README.md`。用户文档与开发文档已同步更新；旧 run 丢弃不迁移。
+- 关联：§6.7（报告数值审核/派生值重算）、§6.8.3~§6.8.8、§6.9（发版后校验机制重构与规则框架整合专项）、V-005/V-072、`docs/test-reports/v1.0/round-12/verification/round12-report-evidence-audit.md`。
+
+### 6.9 发版后重点攻坚专项：校验机制重新抽象 + validation rule 框架整合
+
+> 2026-12-28 记录，**用户指定的 v1.0 发版后首个重点攻坚专项**。原则：发版后不再在现有 `data_refs.py` 上继续零散打补丁，而是结合已有 validation rule 框架重新抽象出一套校验机制，并评估 `data_refs` 内部逻辑与独立校验规则两种机制的整合方式。  
+> 背景：§6.8.9 的发版前调整把直接引用/派生校验统一进了 `data_refs.py`（单一入口 + 流水线 + `derived_refs.py`），短期解决了真实 run 误报，但也让 `data_refs.py` 同时承担分类、匹配、阈值、方向、路径恢复、量纲求值、失败分级与修正建议，体量继续膨胀；与此同时 `tradingagents/validation/` 已有独立规则框架（`RuleEngine`、`config/validation_rules/` 预置规则如 `report_numeric_scale`、`news_fund_flow_scale`、`profit_attribution`、`period_label`、`narrative_amount_scale`、`holder_concentration`）与 `data_ref_validation` 聚合结果。两套机制边界模糊，已出现重复校验、同一事实双报错、阻断归属不清的风险，且 §6.6/§6.7/§6.8 的零散规则演进难以持续。
+
+#### 6.9.1 要解决的问题
+
+1. **职责混杂**：`data_refs` 是规则框架注册的第一个内置规则（`tradingagents/validation/builtin/data_refs.py`，`stage=analyst_output`），但内部实现了完整校验引擎；其他独立规则又各自重新扫描 `data_refs`/报告文本，缺少共享能力。
+2. **两种机制并存**：
+   - 机制 A：`RuleEngine` 规则（`priority`/`stage`/`roles`/`severity`/`blocking`/`fields`，声明式 YAML 或 Python `check()`），结果进 `fields["rule_validation"]`；
+   - 机制 B：`validate_output_data_refs()` / `validate_data_ref()` 在 `RoleRunner` 直接产出 `data_ref_validation`（`verified/partial/rejected/exempted`、`downstream_allowed`），并被 `adjust`、V-005 豁免、`--suggest-corrections`、`report_numeric_scale._collect_refs`、skills 和下游阻断消费。
+   - 两者都在 `analyst_output` 阶段运行，`builtin/data_refs.py` 只是把 B 的 rejected 包成 A 的 issue，存在“B 先判定、A 再复述/补充规则再判一次”的双层结构。
+3. **重复与矛盾风险**：同一 ref 可能被多条规则检查（`data_refs`、`news_fund_flow_scale`、`profit_attribution`、`period_label`、`report_numeric_scale`），可能出现同一 failure 两条 issue、不同规则给出不同严重级、阻断由谁负责不明确；规则顺序目前“冲突不自动消解，由作用域/开关/severity 逐案处理”。
+4. **缺少统一策略对象**：`docs/flow-architecture.zh-CN.md` §9 缺口 9“校验门禁分散在 RoleRunner、PM review、finalize，缺少统一策略对象”；阻断阈值、失败分类、豁免范围、单位注册表、启发式 warning→blocking 升级条件散落在代码、`units.yaml`、配置、i18n 与提示词中。
+5. **共享能力重复实现**：日期归一化、单位/量纲、数值匹配、公式求值、近似/阈值锚点、路径解析在 `data_refs.py`、`derived_refs.py`、`record_dates.py`、`report_numeric_scale.py`、各预置规则、`skills/derived-value-audit/scripts/audit_derived.py` 中各自实现或半复用，仍有漂移风险；§6.7 报告数字抽取/两级对账、§6.8.8 单位分域注册表都将接入同一组能力。
+
+#### 6.9.2 目标原则：共享内核 + 子规则 + 统一仲裁
+
+- **共享内核（单一实现，只被调用不重复写）**：
+  - 日期/期间归一化（复用 `record_dates.py` 并统一入口）；
+  - 单位/量纲注册表与换算（吸收 §6.8.8 分域 core/domains/aliases 设计，run 级快照可审计）；
+  - 数值/文本匹配（字面相邻、等价换算、近似/阈值锚点、方向符号、路径解析与语义冲突检测）；
+  - 公式 AST 解析、量纲代数与求值、容差（复用 `derived_refs.py`）；
+  - 证据记录定位与视图排序（`read` 视图与校验器全量视图索引一致）。
+- **子规则单一职责**：把“一个 ref 怎么判”拆成若干只做一件事的子规则，例如
+  - `binding`（evidence_id 存在/可用/未知证据）；
+  - `direct`（直接引用匹配：quote → source_path → 全文 → 阈值/近似 → 等价/方向）；
+  - `derived`（派生求值、输入可追溯、量纲/期间/口径、精度）；
+  - `report_*`（报告侧规则：`report_numeric_scale`、`narrative_amount_scale`、报告数字抽取与两级对账）；
+  - 领域口径规则（`news_fund_flow_scale`、`profit_attribution`、`holder_concentration`、`period_label` 等）。
+- **统一仲裁**：
+  - 同一 ref 同一时刻仅有一个“主判定”（direct 或 derived 或 binding 失败），其余子规则只产出诊断/建议，不改变主状态；
+  - 同一 failure 只由一个规则产出正式 issue（明确 owner 规则，其他规则不得重复报同一 fact）；
+  - 规则声明优先级、作用域（stage/roles/fields/evidence_types）、输入输出合同（消费哪个内核结果、输出什么 issue 类型）；
+  - 冲突检测告警（同 fact 多规则判定不一致、重复 failure、严重级冲突）而不是静默覆盖；
+  - `data_ref_validation` 对外聚合合同保持稳定（`verified/partial/rejected/exempted`、`downstream_allowed`、`failure_kind`/`reason_code`、`suggestion_adjustment`），确保 RoleRunner/adjust/V-005/`--suggest-corrections`/报告终检不需要随内部分拆改动；
+  - 集中配置：单位注册表、失败分类、阻断阈值、豁免范围、启发式 warning→blocking 升级条件、各子规则启停与 severity。
+
+#### 6.9.3 两种机制的整合方案（待评估，不预设结论）
+
+- **方案 1：内核 + 规则框架统一承载**（倾向候选）：把直接/派生等子规则做成 `RuleEngine` 规则（或规则组），由统一仲裁器合并为一份 `data_ref_validation` 聚合结果；`builtin/data_refs.py` 退化为聚合适配器；`--suggest-corrections`/adjust 从仲裁结果生成。
+- **方案 2：保留 `data_refs` 聚合器，独立规则只做增量**：`data_refs` 继续作为 ref 主校验唯一入口，独立规则通过共享内核只消费其判定结果并只负责报告侧/领域口径，禁止重新扫描 ref 做重复判定；风险是聚合器仍然偏大。
+- **方案 3：完全并入规则框架**：取消 `data_ref_validation` 独立聚合，全部以 issue 表达、由框架统一阻断；需要评估对 RoleRunner 阻断合同、V-005 豁免、`downstream_allowed`、`adjust`/skills/CLI 的破坏性，迁移成本最高。
+- 评估维度：与现有 `RuleEngine`/`RuleContext`、`config/validation_rules/` 与插件 `plugins/validation_rules/` 兼容性；对 `data_ref_validation` 聚合合同和下游消费点的改动量；冲突/重复检测能力；可测试性与正反例矩阵覆盖；性能（全量证据扫描次数）；单位分域注册表（§6.8.8）与报告数值审核（§6.7）的接入方式。
+
+#### 6.9.4 实施前准备与验收标准
+
+- **先建回归资产再动结构**：把 §6.8.9 的分类反例矩阵（`docs/test-reports/v1.0/data-refs-direction/`、`.planning/archive/tests-pre-normalization-20261229/manual/data-refs-direction/counterexamples.json`）扩展为长期回归集，覆盖正例/反例/边界（10x、跨维度、公式错、期间/口径冲突、方向相反、精度造假、路径恢复、阈值/近似、未知单位、跨语言、报告 10x、领域口径），新旧路径对同一回归集结果一致或有明确审批的差异。
+- **分阶段**：① 抽取共享内核并对齐 `derived_refs.py`/`record_dates.py`/`data_refs.py`/`audit_derived.py` 实现；② 子规则拆分与统一仲裁；③ 评估并落地两种机制整合（默认遵守 §6.9.3 方案评估结论）；④ 单位分域注册表（§6.8.8）与报告数值审核（§6.7）接入内核；⑤ 文档/skills/i18n/测试与真实 run 回归。
+- **验收**：同一 ref 不再出现重复/矛盾 issue（冲突检测有测试）；`data_ref_validation` 外部合同与 adjust/V-005/skills 行为兼容；正反例矩阵全部符合预期；`selftest --suite flow`、双语 CLI、真实 run 回归通过；默认阻断原则不变，仍禁止用 `TRADINGAGENTS_VALIDATION_BLOCKING=0` 作为方案。
+- **边界**：不改 `data_refs` 外部字段合同（不强制 `kind`）；不把 LLM 判定作为阻断门禁；不引入重型 NLP 依赖作为阻断路径；本专项是 v1.0 发版后工作，不进入 v1.0 范围。
+- 关联：§6.6（表达归一与规则演进）、§6.7（报告数值审核，接入共享内核）、§6.8.5~§6.8.8（B 方案与单位分域注册表）、`tradingagents/validation/`、`config/validation_rules/`、`docs/flow-architecture.zh-CN.md` §7/§9、`docs/validation-guide.zh-CN.md`、`skills/derived-value-audit/scripts/audit_derived.py`。
+
 ## 7. 非目标
 
 本阶段暂不做：
@@ -540,13 +616,14 @@ team:
 
 ## 8. 建议推进顺序
 
-1. **校验逻辑纠偏收尾**：保留已修复的 data_refs / finalize 行为，后续只按专项补期间标签、关键指标 partial 策略和 PM replacement 重试，不继续扩大范围
-2. **真实样本扩展与规则演进**：每轮增加不同行业/市场的标的，按 §6.6 补齐精度容差、单位与表达归一；metric-aware 金额匹配与「更包容的单位/量词处理（含开源单位库评估）」作为候选方案先记录，视样本误报/漏报分布再决定是否排期。**发版后优先评估 §6.8 的校验严格度反思**：已做三方案比较（§6.8.5），倾向以 **B（共享核心 + 中英文语言层）** 为目标，但需先完成 §6.8.7 细化设计（含 §6.8.8 的按业务域拆分配置 + 运行时合并注册表），并把 A 的未知单位降级限定为严格兜底；不默认建设完整双语单位/NLP 引擎（C）
-3. **流程平台化专项**：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
-4. **AKShare 数据补充**：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环；Tavily 作为发版后备选信息源候选（见 §6.1），先小样本评估覆盖与成本
-5. **分析精雕**：提示词、辩论质量、报告结构与数据缺口披露
-6. **估值/行业/政策分析师**：先角色和提示词，再补 provider
-7. **v1.x 报告数值审核专项**（发版后）：先建反例回归集，再评估报告数字抽取、两级对账、派生值重算与解析库引入（见 §6.7）
+1. **v1.0 发版收尾（已完成 §6.8.9）**：§6.8.9 校验方向调整（直接引用绑定证据、派生计算严格复算、默认同语言报告组合）已于 2026-12-29 验收通过并同步用户文档；下一步提交工作区并由用户确认 `v1.0.0` tag / GitHub Release
+2. **发版后首个重点攻坚专项（§6.9）**：不再在现有 `data_refs.py` 上继续零星打补丁，而是结合已有 validation rule 框架重新抽象出一套校验机制——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测、集中配置），并评估两种机制的整合方案（内核+规则框架统一承载 / 保留聚合器+增量规则 / 完全并入规则框架）。具体待解决问题、原则、三种整合方案与验收标准见 §6.9。
+3. **真实样本扩展与规则演进**：每轮增加不同行业/市场的标的，按 §6.6 补齐精度容差、单位与表达归一；metric-aware 金额匹配与「更包容的单位/量词处理（含开源单位库评估）」作为候选方案先记录，视样本误报/漏报分布再决定是否排期。§6.9 落地时一并吸收 §6.8 的 B 方案（共享核心 + 中英文语言层）与 §6.8.8 单位分域注册表（作为共享内核的单位子系统，run 级快照可审计）；不默认建设完整双语单位/NLP 引擎（C）
+4. **流程平台化专项**：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流
+5. **AKShare 数据补充**：限流/缓存/备用源、A 股新闻/政策/行业/情绪覆盖、data_feedback 闭环；Tavily 作为发版后备选信息源候选（见 §6.1），先小样本评估覆盖与成本
+6. **分析精雕**：提示词、辩论质量、报告结构与数据缺口披露
+7. **估值/行业/政策分析师**：先角色和提示词，再补 provider
+8. **报告数值审核（§6.7，发版后）**：作为 §6.9 专项的报告文本侧子项，先建反例回归集，复用共享内核评估报告数字抽取、两级对账与解析库引入（见 §6.7）
 
 Risk Manager 三方辩论已作为 `debate.py` 的第二个使用方完成验证；Research Manager 多轮辩论已实现默认 2 轮。后续新增辩论式角色继续复用该模块。
 
@@ -572,8 +649,7 @@ v1.0 定位为**核心分析稳定版**，冻结新分析能力，集中稳定�
 - examples 由浅入深：最小 provider、自定义 role、validation rule、简单完整团队（从 legacy 复制/清理，mock 数据）
 - 当前 examples 01-04 已提供，使用 `RoleBase` + `.j2` + plain LLM message；`legacy_plugin_architecture` 保留为历史参考
 - 产品完整代码作为最深化参考，不再复制一套 LangChain 全链路示例
-- 完整 `tests/` 暂不纳入 Git；正式回归入口为 `tradingagents selftest --suite flow` 和 examples smoke
-- 若后续启用 Git 跟踪 tests，先清理为 unit/integration/smoke 分层，并移除本地临时资产
+- 正式回归入口为 `tradingagents selftest --suite flow`、`tests/` 规范 pytest 测试集与 examples smoke（2026-12-29 起 `tests/` 已归档清理并纳入 Git 跟踪，原本地 `tests/` 整体归档至 `.planning/archive/tests-pre-normalization-20261229/`；手动证据与历史 run 夹具不进入仓库）
 
 **默认校验策略**：
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Audit derived data_refs for formula/value/dependency inconsistencies.
+"""Audit derived data_refs with the shared strict derived evaluator.
 
 This script is intentionally standalone and read-only. It builds a per-role
-data_ref dependency graph, evaluates only simple arithmetic formulas, and
-reports values whose stored ``value`` does not match the recomputed result.
-It never writes role outputs.
+data_ref dependency graph, evaluates formulas through
+``tradingagents.evidence.derived_refs`` (the same AST/unit/period/basis
+evaluator used by runtime ``data_refs`` validation), and reports values whose
+stored ``value`` does not match the recomputed result or whose formula cannot
+be strictly evaluated. It never writes role outputs.
 
 The companion skill uses the JSON report to ask an LLM to inspect narrative
 restatements and generate an ``adjust`` correction file for human review.
@@ -13,93 +15,19 @@ restatements and generate an ``adjust`` correction file for human review.
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import math
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-UNITS_PATH = REPO_ROOT / "config" / "validation" / "units.yaml"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-_BUILTIN_MULTIPLIERS = {
-    "元": 1.0,
-    "cny": 1.0,
-    "rmb": 1.0,
-    "usd": 1.0,
-    "千元": 1_000.0,
-    "万元": 10_000.0,
-    "万": 10_000.0,
-    "百万元": 1_000_000.0,
-    "亿元": 100_000_000.0,
-    "亿": 100_000_000.0,
-    "十亿元": 1_000_000_000.0,
-    "十亿": 1_000_000_000.0,
-    "股": 1.0,
-    "万股": 10_000.0,
-    "亿股": 100_000_000.0,
-}
-_BUILTIN_DIMENSIONS = {
-    **{key: "amount" for key in _BUILTIN_MULTIPLIERS},
-    "%": "ratio",
-    "％": "ratio",
-    "percent": "ratio",
-    "pct": "ratio",
-    "倍": "ratio",
-    "x": "ratio",
-    "ratio": "ratio",
-}
-
-_ALLOWED_AST = (
-    ast.Expression,
-    ast.BinOp,
-    ast.UnaryOp,
-    ast.Constant,
-    ast.Name,
-    ast.Load,
-    ast.Add,
-    ast.Sub,
-    ast.Mult,
-    ast.Div,
-    ast.USub,
-    ast.UAdd,
-)
-
-
-def _unit_key(unit: Any) -> str:
-    text = re.sub(r"[（(][^）)]*[）)]", "", str(unit or "")).strip().casefold()
-    return re.sub(r"[\s_\-]+", "", text)
-
-
-def _load_units() -> tuple[dict[str, float], dict[str, str]]:
-    multipliers = dict(_BUILTIN_MULTIPLIERS)
-    dimensions = dict(_BUILTIN_DIMENSIONS)
-    if not UNITS_PATH.is_file():
-        return multipliers, dimensions
-    try:
-        import yaml
-
-        data = yaml.safe_load(UNITS_PATH.read_text(encoding="utf-8")) or {}
-    except Exception:
-        return multipliers, dimensions
-    for dimension, spec in (data.get("dimensions") or {}).items():
-        if not isinstance(spec, dict):
-            continue
-        units = spec.get("units") or {}
-        if isinstance(units, dict):
-            for unit, multiplier in units.items():
-                key = _unit_key(unit)
-                dimensions.setdefault(key, str(dimension))
-                try:
-                    multipliers.setdefault(key, float(multiplier))
-                except (TypeError, ValueError):
-                    pass
-        elif isinstance(units, (list, tuple)):
-            for unit in units:
-                dimensions.setdefault(_unit_key(unit), str(dimension))
-    return multipliers, dimensions
+from tradingagents.evidence import derived_refs  # noqa: E402
 
 
 def _to_float(value: Any) -> float | None:
@@ -117,96 +45,9 @@ def _relative_diff(left: float, right: float) -> float:
     return abs(left - right) / scale
 
 
-def _evaluate_formula(
-    formula: str,
-    refs: dict[str, dict[str, Any]],
-    multipliers: dict[str, float],
-    dimensions: dict[str, str],
-    stack: tuple[str, ...] = (),
-) -> tuple[float, list[str]]:
-    """Evaluate a simple arithmetic formula using ref values."""
-    if not formula or any(char in formula for char in ("=", "，", "。", "（", "）")):
-        raise ValueError("formula is not simple arithmetic")
-    tree = ast.parse(formula, mode="eval")
-    for node in ast.walk(tree):
-        if not isinstance(node, _ALLOWED_AST):
-            raise ValueError(f"unsupported formula node: {type(node).__name__}")
-
-    used: list[str] = []
-
-    def resolve(name: str) -> float:
-        ref = refs.get(name)
-        if ref is None:
-            raise ValueError(f"missing input ref: {name}")
-        if name in stack:
-            raise ValueError(f"cyclic formula dependency: {' -> '.join(stack + (name,))}")
-        nested = str(ref.get("formula") or "").strip()
-        if nested:
-            value, nested_used = _evaluate_formula(
-                nested, refs, multipliers, dimensions, stack + (name,)
-            )
-            used.extend(nested_used)
-            used.append(name)
-            return value
-        value = _to_float(ref.get("value"))
-        if value is None:
-            raise ValueError(f"input ref {name} has no numeric value")
-        used.append(name)
-        return value
-
-    def walk(node: ast.AST) -> float:
-        if isinstance(node, ast.Expression):
-            return walk(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return float(node.value)
-        if isinstance(node, ast.Name):
-            return resolve(node.id)
-        if isinstance(node, ast.UnaryOp):
-            value = walk(node.operand)
-            if isinstance(node.op, ast.USub):
-                return -value
-            if isinstance(node.op, ast.UAdd):
-                return value
-            raise ValueError("unsupported unary operator")
-        if isinstance(node, ast.BinOp):
-            left = walk(node.left)
-            right = walk(node.right)
-            if isinstance(node.op, ast.Add):
-                return left + right
-            if isinstance(node.op, ast.Sub):
-                return left - right
-            if isinstance(node.op, ast.Mult):
-                return left * right
-            if isinstance(node.op, ast.Div):
-                if right == 0:
-                    raise ValueError("division by zero")
-                return left / right
-        raise ValueError(f"unsupported formula node: {type(node).__name__}")
-
-    return walk(tree), list(dict.fromkeys(used))
-
-
-def _formula_units_compatible(
-    refs: dict[str, dict[str, Any]],
-    inputs: list[str],
-    target_unit: str,
-    dimensions: dict[str, str],
-) -> bool:
-    """Return whether a formula can be evaluated without unit conversion.
-
-    Amount formulas must use the target unit throughout. Ratio formulas may
-    divide amounts and still produce a ratio/percent result.
-    """
-    target_dimension = dimensions.get(_unit_key(target_unit), "")
-    for name in inputs:
-        input_unit = str(refs.get(name, {}).get("unit") or "")
-        if not input_unit or not target_unit:
-            continue
-        if target_dimension == "ratio":
-            continue
-        if _unit_key(input_unit) != _unit_key(target_unit):
-            return False
-    return True
+def _unit_key(unit: Any) -> str:
+    text = re.sub(r"[（(][^）)]*[）)]", "", str(unit or "")).strip().casefold()
+    return re.sub(r"[\s_\-]+", "", text)
 
 
 def _value_hints(value: float, unit: str) -> list[str]:
@@ -276,12 +117,122 @@ def _dependents(refs: dict[str, dict[str, Any]], target: str) -> list[str]:
     return sorted(found)
 
 
+class _Resolver:
+    """Resolve refs recursively using the shared derived evaluator."""
+
+    def __init__(self, refs: dict[str, dict[str, Any]]) -> None:
+        self.refs = refs
+        self.cache: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+
+    def resolve(
+        self, ref_id: str, stack: tuple[str, ...] = ()
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        if ref_id in self.cache:
+            return self.cache[ref_id]
+        ref = self.refs.get(ref_id)
+        if ref is None:
+            failure = {
+                "ok": False,
+                "status": "rejected",
+                "reason_code": derived_refs.REASON_INPUT_MISSING,
+                "detail": "missing_ref",
+                "context": {"missing_refs": [ref_id]},
+                "warnings": [],
+            }
+            return failure, self._meta(ref_id, ref, "rejected", False)
+        if ref_id in stack:
+            failure = {
+                "ok": False,
+                "status": "rejected",
+                "reason_code": derived_refs.REASON_INPUT_MISSING,
+                "detail": "cycle",
+                "context": {"ref_id": ref_id},
+                "warnings": [],
+            }
+            return failure, self._meta(ref_id, ref, "rejected", False)
+
+        formula = str(ref.get("formula") or "").strip()
+        inputs = list(ref.get("inputs") or [])
+        if not formula and not inputs:
+            approximate = bool(derived_refs._ref_looks_approximate(ref))
+            stored = _to_float(ref.get("value"))
+            status = "partial" if approximate else "verified"
+            if stored is None:
+                status = "rejected"
+            meta = self._meta(ref_id, ref, status, approximate)
+            ev = {
+                "ok": stored is not None,
+                "status": status,
+                "reason_code": "" if stored is not None else derived_refs.REASON_INPUT_MISSING,
+                "detail": "" if stored is not None else "non_numeric_input",
+                "context": {"input": ref_id},
+                "warnings": ["approximate_input"] if approximate else [],
+                "inputs": [],
+            }
+            self.cache[ref_id] = (ev, meta)
+            return ev, meta
+
+        spec = derived_refs.parse_derived_spec(ref)
+        resolved_inputs: dict[str, dict[str, Any]] = {}
+        next_stack = stack + (ref_id,)
+        for name in spec.get("input_ref_names") or []:
+            if name not in self.refs:
+                continue
+            child_ev, child_meta = self.resolve(name, next_stack)
+            resolved_inputs[name] = {
+                "value": child_meta.get("value", 0.0),
+                "unit": child_meta.get("unit", ""),
+                "period": child_meta.get("period", ""),
+                "basis": child_meta.get("basis", ""),
+                "status": child_meta.get("status"),
+                "approximate": bool(child_meta.get("approximate")),
+            }
+        ev = derived_refs.evaluate_derived_ref(ref, spec, resolved_inputs)
+        if ev.get("ok"):
+            warnings = list(ev.get("warnings") or [])
+            approximate = "approximate_input" in warnings
+            status = str(ev.get("status") or "verified")
+            meta = self._meta(ref_id, ref, status, approximate)
+        else:
+            meta = self._meta(ref_id, ref, "rejected", False)
+        self.cache[ref_id] = (ev, meta)
+        return ev, meta
+
+    @staticmethod
+    def _meta(
+        ref_id: str,
+        ref: dict[str, Any] | None,
+        status: str,
+        approximate: bool,
+    ) -> dict[str, Any]:
+        stored = _to_float((ref or {}).get("value"))
+        return {
+            "ref_id": ref_id,
+            "value": stored if stored is not None else 0.0,
+            "unit": str((ref or {}).get("unit") or ""),
+            "period": str((ref or {}).get("period") or ""),
+            "basis": str((ref or {}).get("basis") or ""),
+            "status": status,
+            "approximate": approximate,
+        }
+
+
+def _failure_reason(reason_code: str, detail: str, context: dict[str, Any]) -> str:
+    suffix = f" ({detail})" if detail else ""
+    if context:
+        try:
+            rendered = json.dumps(context, ensure_ascii=False, sort_keys=True, default=str)
+        except Exception:
+            rendered = str(context)
+        return f"{reason_code}{suffix}: {rendered}"
+    return f"{reason_code}{suffix}"
+
+
 def audit_run(run_dir: Path, roles: list[str] | None, tolerance: float) -> dict[str, Any]:
     run_dir = Path(run_dir)
     outputs_dir = run_dir / "outputs"
     if not outputs_dir.is_dir():
         raise FileNotFoundError(f"outputs directory not found: {outputs_dir}")
-    multipliers, dimensions = _load_units()
     findings: list[dict[str, Any]] = []
     unevaluable: list[dict[str, Any]] = []
     checked = 0
@@ -298,6 +249,7 @@ def audit_run(run_dir: Path, roles: list[str] | None, tolerance: float) -> dict[
             for ref in fields.get("data_refs") or []
             if isinstance(ref, dict) and ref.get("ref_id")
         }
+        resolver = _Resolver(refs)
         for ref_id, ref in refs.items():
             formula = str(ref.get("formula") or "").strip()
             if not formula:
@@ -305,27 +257,12 @@ def audit_run(run_dir: Path, roles: list[str] | None, tolerance: float) -> dict[
             checked += 1
             unit = str(ref.get("unit") or "")
             stored = _to_float(ref.get("value"))
-            try:
-                computed, inputs = _evaluate_formula(
-                    formula, refs, multipliers, dimensions
-                )
-                if not _formula_units_compatible(
-                    refs, inputs, unit, dimensions
-                ):
-                    raise ValueError(
-                        "formula mixes units; manual review required"
-                    )
-            except ValueError as exc:
-                unevaluable.append(
-                    {
-                        "role": role,
-                        "ref_id": ref_id,
-                        "formula": formula,
-                        "unit": unit,
-                        "reason": str(exc),
-                    }
-                )
+            ev, _meta = resolver.resolve(ref_id, ())
+            if ev.get("ok"):
                 continue
+            reason_code = str(ev.get("reason_code") or "")
+            detail = str(ev.get("detail") or "")
+            context = dict(ev.get("context") or {})
             if stored is None:
                 unevaluable.append(
                     {
@@ -333,40 +270,55 @@ def audit_run(run_dir: Path, roles: list[str] | None, tolerance: float) -> dict[
                         "ref_id": ref_id,
                         "formula": formula,
                         "unit": unit,
+                        "reason_code": derived_refs.REASON_INPUT_MISSING,
+                        "detail": "non_numeric_input",
                         "reason": "stored value is not numeric",
                     }
                 )
                 continue
-
-            key = _unit_key(unit)
-            candidates_to_compare = [computed]
-            if key in {"%", "％", "percent", "pct"} and abs(computed) <= 1.0:
-                candidates_to_compare.append(computed * 100.0)
-            best_diff = min(
-                _relative_diff(stored, candidate)
-                for candidate in candidates_to_compare
-            )
-            absolute_best = min(
-                abs(stored - candidate) for candidate in candidates_to_compare
-            )
-            limit = max(abs(stored) * tolerance, 0.0005 if key in {"%", "％", "percent", "pct"} else 0.01)
-            if absolute_best <= limit:
+            if reason_code == derived_refs.REASON_VALUE_MISMATCH:
+                computed = _to_float(context.get("computed"))
+                if computed is None:
+                    computed = 0.0
+                candidates_to_compare = [
+                    float(item)
+                    for item in (context.get("candidates") or [computed])
+                    if _to_float(item) is not None
+                ] or [computed]
+                best_diff = min(
+                    _relative_diff(stored, candidate)
+                    for candidate in candidates_to_compare
+                )
+                findings.append(
+                    {
+                        "role": role,
+                        "ref_id": ref_id,
+                        "metric": ref.get("metric"),
+                        "formula": formula,
+                        "stored_value": stored,
+                        "computed_value": computed,
+                        "computed_candidates": candidates_to_compare,
+                        "unit": unit,
+                        "relative_diff": best_diff,
+                        "reason_code": reason_code,
+                        "detail": detail,
+                        "inputs": list(ev.get("inputs") or context.get("inputs") or []),
+                        "dependents": _dependents(refs, ref_id),
+                        "evidence_ids": list(ref.get("evidence_ids") or []),
+                        "narrative_hits": _narrative_hits(payload, stored, unit),
+                    }
+                )
                 continue
-            findings.append(
+            unevaluable.append(
                 {
                     "role": role,
                     "ref_id": ref_id,
-                    "metric": ref.get("metric"),
                     "formula": formula,
-                    "stored_value": stored,
-                    "computed_value": computed,
-                    "computed_candidates": candidates_to_compare,
                     "unit": unit,
-                    "relative_diff": best_diff,
-                    "inputs": inputs,
-                    "dependents": _dependents(refs, ref_id),
-                    "evidence_ids": list(ref.get("evidence_ids") or []),
-                    "narrative_hits": _narrative_hits(payload, stored, unit),
+                    "reason_code": reason_code,
+                    "detail": detail,
+                    "context": context,
+                    "reason": _failure_reason(reason_code, detail, context),
                 }
             )
 
@@ -375,6 +327,7 @@ def audit_run(run_dir: Path, roles: list[str] | None, tolerance: float) -> dict[
         "run_dir": str(run_dir),
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "tolerance": tolerance,
+        "evaluator": "tradingagents.evidence.derived_refs",
         "checked_derived_refs": checked,
         "findings": findings,
         "unevaluable": unevaluable,
@@ -398,7 +351,7 @@ def main() -> int:
         "--tolerance",
         type=float,
         default=0.01,
-        help="Relative tolerance (default: 0.01)",
+        help="Relative tolerance recorded in the report (strict evaluator uses 1%%)",
     )
     parser.add_argument(
         "--output",

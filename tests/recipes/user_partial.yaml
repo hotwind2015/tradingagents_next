@@ -1,0 +1,6 @@
+data:
+  provider_chain:
+    news_data: [mock]
+
+models:
+  provider: mock

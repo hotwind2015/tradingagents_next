@@ -172,6 +172,8 @@ models:
 
 报告使用目标输出语言，因此语言能力也值得考虑：英文报告（`--lang en-US`）建议使用对英文理解和写作能力更强的模型，如 ChatGPT / Claude；中文报告（`--lang zh-CN`，默认）建议使用对中文能力更强的模型，如 Qwen / DeepSeek。请与上面的长上下文、指令遵循和数字稳定性建议结合考虑；没有单一模型在所有语言和 provider 上都最优。
 
+**默认推荐的数据源 + 报告语言组合**：AKShare 分析 A 股 → 中文报告（`zh-CN`，`config/default_cn.yaml` 默认）；Yahoo / yfinance + FRED 分析美股 → 英文报告（`--lang en-US`）。不推荐跨语言报告（例如 A 股英文报告）：单位、量词和术语转换无法穷举，容易产生表达偏差。详见 [`docs/configuration.zh-CN.md`](docs/configuration.zh-CN.md) §4.1。
+
 > **测试提示**：本项目测试中观察到 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告任务里出现过数值放大（如把 17.32 亿写成 173.2 亿）、单位/期间抄写偏差和引用简写（如 `ev-0002/03`）；该观察仅针对本项目的长报告场景，不代表模型在其他任务上的整体表现。平台的 `data_refs`、`report_numeric_scale` 和引用校验会拦截这些问题，但会增加人工复核和修正成本。若使用该模型或同类模型，建议把 `deep` 档位换成更强的模型，并保留默认阻断模式；出报告后重点抽查金额、单位和证据引用。
 
 ### 自定义配置和插件
@@ -182,7 +184,7 @@ models:
 tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir=./my_plugins
 ```
 
-完整的 provider、LLM、role 插件实现、Jinja2 模板和 Mock 配方示例见[插件开发参考](docs/plugin-development.zh-CN.md)。项目本地的 `tests/` 与 `plugins/` 示例目录不会发布到 GitHub，因此指南中包含了可自行复制的示例。
+完整的 provider、LLM、role 插件实现、Jinja2 模板和 Mock 配方示例见[插件开发参考](docs/plugin-development.zh-CN.md)。`tests/` 中的测试套件（不随发行包分发）与 `plugins/` 示例目录不在 PyPI 包内，因此指南中包含了可自行复制的示例。
 
 后续分析能力演进方向见[分析能力演进路线图](docs/analysis-roadmap.zh-CN.md)：Research Manager 多轮辩论、专业分析师扩展和校验逻辑纠偏。
 

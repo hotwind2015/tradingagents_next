@@ -1,0 +1,65 @@
+id: BUG-DRD-004
+title: Threshold claims in non-currency units (超百家) are parsed but never accepted
+  as partial in the direct pipeline
+status: fixed_verified
+severity: fixable
+run_id: '20261226_121526_669300'
+ticker: '300308'
+lang: zh-CN
+preset: default
+phase: analysts / validation
+symptom: "`_threshold_claims()` / `_matching_threshold_claim()` parse threshold expressions\
+  \ such as\n\"超百家\" (bound 100, unit 家) and `_THRESHOLD_AMOUNT_PATTERN` explicitly\
+  \ lists 家/户/个/笔/条/次,\nbut `_matching_threshold_claim` has no caller in the direct\
+  \ evaluation path. The quote path\nuses `_approximation_claims_in_text`, which only\
+  \ handles currency/%/成/手 approximations\nand does not parse 家 (or other count units).\
+  \ As a result valid threshold-bound refs in\nnon-currency units fall through to\
+  \ value_not_found rejection.\nExample: 300308 sentiment ref_10:\n  metric \"电话会议参会机构家数（超百家的表述下界）\"\
+  , value 100.0, unit \"家\",\n  quote \"12月23日晚间，公司召开电话会议，超百家机构参会\", source_path articles[9].summary\n\
+  Revalidation rejects with value_not_found; direct check:\n  _threshold_claims(ref)\
+  \ -> [{'expression': '超百家', 'semantics': 'lower', 'bound': 100.0, 'quote_unit':\
+  \ '家', 'ref_unit': '家'}]\n  _matching_threshold_claim(ref) -> same claim\n  _approximation_claims_in_text(100.0,\
+  \ '家', quote) -> []\n"
+expected: 'When quote contains a parseable threshold/approximation expression (including
+  non-currency
+
+  count units such as 超百家/至少3家/近千家) and the ref value equals the parsed anchor bound
+
+  in the ref unit, the direct pipeline must return partial with warn_approximate_claim
+  and
+
+  threshold_claims (not rejected value_not_found). Non-anchor values must still be
+  rejected
+
+  (precision_unverified or value_not_found per existing rules).
+
+  Related: `_build_rejection` currently attaches `_threshold_claims(ref)[0]` regardless
+  of
+
+  whether its bound matches the ref value (e.g. 300308 R08 value 73% quote contains
+  both
+
+  "跌超6%" and "回撤超73%" -> threshold_bound reported as 6.0), and `_build_suggestions`
+
+  prefills manual_review value with that bound. It should use `_matching_threshold_claim(ref)`
+
+  (or only attach a claim whose bound matches the value) so prefill is 73 (or absent),
+  never 6.0.
+
+  '
+reproduction:
+- Revalidate runs/20261226_121526_669300 outputs/sentiment_analyst.json (read-only).
+- .venv/Scripts/python.exe -X utf8 -c "import json; from tradingagents.evidence import
+  data_refs as d; o=json.load(open('runs/20261226_121526_669300/outputs/sentiment_analyst.json',encoding='utf-8'));
+  r=[x for x in o['fields']['data_refs'] if x['ref_id']=='ref_10'][0]; print(d._threshold_claims(r),
+  d._approximation_claims_in_text(r['value'],r['unit'],r['quote']))"
+evidence:
+  log: ''
+  report: runs/20261226_121526_669300/outputs/sentiment_analyst.json
+  review: tests/manual/data-refs-direction/out/_revalidate_old_details.txt
+suspected_area: tradingagents/evidence/data_refs.py::_match_direct_in_text / _approximation_claims_in_text
+impact: analysis
+owner: program
+created_at: '2026-12-28T16:19:22+08:00'
+verified_at: '2026-12-28'
+verification: 复测通过：44/44 反例矩阵；旧 run 只读回放误拒消除；C1/C2/C3/C4/C5 通过（详见 docs/test-reports/v1.0/data-refs-direction/README.md）

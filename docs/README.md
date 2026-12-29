@@ -1,7 +1,7 @@
 # 项目文档索引
 
 > 新会话或新成员从本页开始建立项目上下文。  
-> 更新日期：2026-12-23
+> 更新日期：2026-12-29  
 
 ## 当前阶段
 
@@ -9,23 +9,33 @@
 
 v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。
 
-当前进展（2026-12-19）：
+当前进展（2026-12-29）：
 
+- **§6.8.9 校验方向调整已验收通过（2026-12-29）**：`record_dates.py`（日期归一化与视图排序）、`derived_refs.py`（严格派生求值器：AST 白名单、量纲代数、期间/口径、近似输入精度、容差）、`data_refs.py`（单一入口：绑定 → 情景假设 → 派生 → 直接引用；直接引用移除 `_unit_supported()` 门禁、未知单位字面匹配、近似/阈值/方向/路径恢复 `partial`、跨维度/精度/10x 拒绝、`reason_code` 与 `suggestion_adjustment`）、i18n 双语（`validation.data_refs.*` 41→69 key，全套 754/754 对齐）、CLI/内置规则/skills（`derived-value-audit` 复用 `derived_refs.py`）、5 个分析师模板与 Reporter/PM 提示词、`flow_selftest`（11 场景）均已同步；`report_numeric_scale._collect_refs` 保持仅 `verified`，无新增报告终检阻断规则。验证资产：`docs/test-reports/v1.0/data-refs-direction/`（分类验证矩阵 A/B/C、程序层回归报告）与 44 条正反例矩阵（归档前位于 `tests/manual/data-refs-direction/counterexamples.json`，现归档于 `.planning/archive/tests-pre-normalization-20261229/`）。验收结果：BUG-DRD-001..012 全部 `fixed_verified`；44/44 反例、flow selftest 11/11、pytest 380 passed、i18n 754/754 对齐；四只全新真实 run 全部通过报告审计且 `rejected=0`（300308 `20261228_113750_b33b0a`、600392 `20261228_151509_88f7b7`、002011 `20261229_015408_dc45f9`、AAPL 英文 `20261228_131648_8365a3`）。旧 run 丢弃不做迁移。非阻断观察项（AAPL 英文报告免责声明模板硬编码中文、`走低/走高` 与英文方向词、`计算方式` 标记、300308 表格行 `元/股` 裸数字路径）记录在 `docs/test-reports/v1.0/data-refs-direction/README.md`。用户文档（`README.zh-CN.md`、`README.md`、`docs/user-guide.zh-CN.md`、`docs/configuration.zh-CN.md`、`docs/user-faq.zh-CN.md`、`docs/manual-review.zh-CN.md`）已同步校验方向说明与默认同语言报告组合。
+- **tests 规范化与纳入 Git（2026-12-29）**：原 `tests/` 整体归档至 `.planning/archive/tests-pre-normalization-20261229/`（独立仓库，不入主仓库）；主仓库重建规范 pytest 测试集并通过 `.gitignore` 取消整目录忽略，详见 `AGENTS.md` §6。规范化后 `pytest -q tests` 全量 **584 passed**；全部测试文件按语义命名（无版本号/BUG 编号文件名）并有模块级中文 docstring。
+- **东财数据源修复（工作区）**：`tradingagents/providers/akshare/_em_client.py`（curl_cffi 直连、缓存与节流重试）及 `kline.py` / `news.py` / `fundamentals.py` 适配；新增依赖 `curl-cffi>=0.17.1`。
+- **Round 11（2026-12-23~24）NVIDIA 模型 13/13 美股 `en-US` 真实 run 全部通过**：XOM 全新重跑 `20261224_114410_784e65` 定稿、V-064 引用幻觉未复发；BUG-R11-001..003 已修复（`e5249c4` 流式传输 + `request_timeout` 默认 600s、`01cba73` `assess_resume.py` 陈旧审核摘要检查、`fc915ff` 测试报告与文档）；失败样本 `20261224_085903_cacfc4` 原样保留；详见 [`test-reports/v1.0/round-11/README.md`](test-reports/v1.0/round-11/README.md)。
+- **发版后重点攻坚专项已写入路线图 §6.9（2026-12-28 用户指定）**：**校验机制重新抽象 + validation rule 框架整合**——不再在 `data_refs.py` 上零星打补丁，以“共享内核 + 子规则 + 统一仲裁”重新抽象校验机制，并评估 `data_refs` 与独立 validation rule 两种机制的整合方案（内核+规则框架统一承载 / 保留聚合器+增量规则 / 完全并入规则框架）；同时把 §6.6/§6.7/§6.8 的零散校验内容（表达归一、报告数值审核、B 方案单位分域注册表）收敛为专项输入。
+- **Round 12（2026-12-25~26）九只 A 股真实 run 全部通过（9/9 `passed`）**：Qwen 批 2 只（600519、300750）、混元批 4 只（600036、601138、300432、002959）、deepseek 批 3 只（301018、000973、000908）；过程中登记并修复 BUG-R12-001~004（V-066/V-070/V-071/V-072），审计独立发现 B-01/V-067、B-02/V-068 与 D-01/V-069（部分改进）；修复与文档已提交 `4bc6c00`、`5f6c27d`、`5b81731`、`1421cc4`。九只标的独立只读报告审计终版已落盘（合计 73 项：blocking 0 / analysis 2 / text_only 15 / low 56），见 [`test-reports/v1.0/round-12/`](test-reports/v1.0/round-12/README.md) 与 [`verification/round12-report-evidence-audit.md`](test-reports/v1.0/round-12/verification/round12-report-evidence-audit.md)。
+- **2026-12-26 晚间用户线下新跑 3 只仅 1 只通过（1/3）**：`002645` 通过；`300308`（`value_not_found` 涨跌幅 `-6.38%`）、`600392`（`unsupported_unit` `万手`）、`002011`（`value_not_found` “千万级订单”、`source_path_mismatch` CPI/PPI）均在分析师阶段被校验阻断。用户决定**在 v1.0 发版前调整 `data_refs` 校验重点**：直接引用证据数据时报告值与单位只要能确认与证据内容一致即接受（不再要求单位进全局注册表）；派生计算继续由程序严格校验公式/量纲/结果；使用上推荐 AKShare+A 股→中文报告、Yahoo+美股→英文报告，不推荐跨语言报告（用户文档已同步更新）。详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.8.9。
 - 真实 run 测试矩阵 Round 01–08 已完成并通过（含 `--lang en-US`、交叉语言、V-005 逐项人工确认豁免、i18n 输出一致性复查和 XOM 新标的），0 open bug；HK/Yahoo 数据缺口记为 known limitation（`unsupported`）；详见 [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md)。
 - Round 09（ORCL 提示词数值规则加固效果验证）因网络中断（Connection error）停止，不属于程序 bug；用户 2026-12-19 决定放弃本次 run（不续跑、不标记通过），run `20261218_084016_af7fa7` 保留供复盘；Round 01–08 已通过，发版门禁不受影响。
 - Round 10（followup5 V-011/V-012 + followup6 V-006/V-014 合并测试）阶段 A 离线复核与阶段 B AMZN `en-US` 真实 run 均通过，0 程序 bug；详见 [`test-reports/v1.0/round-10/README.md`](test-reports/v1.0/round-10/README.md)。
 - 文档一致性审计、双语 `1.0.0` 正式发版说明（[`release-notes/1.0.0.md`](release-notes/1.0.0.md) / [`1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md)）和 [`release-notes/README.md`](release-notes/README.md) 索引已落盘；`v1.0.0` tag 与 GitHub Release 由用户确认后创建。
 - i18n 输出一致性审计见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)。
-- 12-22 真实 run 暴露的校验误报 V-043（`report_numeric_scale` 千分位/股价/阈值引用误报阻断 finalize）与 V-044（多日 `low=4.41` 重复观察 quote 被误判派生值）已修复并提交 `4e21e2d`，待用户续跑验证；针对“几乎每个标的都遇单位问题”的反思、三方案比较（倾向 B：共享核心 + 中英文语言层）、降级校验不利影响及 B 的细化清单已记录在 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.8，v1.0 发版前不改相关代码。
+- 12-22 真实 run 暴露的校验误报 V-043（`report_numeric_scale` 千分位/股价/阈值引用误报阻断 finalize）与 V-044（多日 `low=4.41` 重复观察 quote 被误判派生值）已修复并提交 `4e21e2d`；针对“几乎每个标的都遇单位问题”的反思、三方案比较（倾向 B：共享核心 + 中英文语言层）、降级校验不利影响及 B 的细化清单作为历史记录保留在 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.8；其中“发版前不改相关代码”已被 §6.8.9 替代（v1.0 发版前直接引用不再要求单位注册表），B 方案与单位分域配置归入 §6.9 发版后专项。
 
 推进顺序：
 
-1. 真实样本扩展与校验规则演进：按真实表达差异小幅迭代（新启发式先 warning）；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）；发版后按 §6.8 三方案比较，倾向 **B（共享核心 + 中英文语言层单位注册表）**，但需先完成 §6.8.7 细化设计并内嵌受限的未知单位兜底；A 仅作边界策略/临时止血，C 归入独立专项
-2. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流（v1.0 已稳定）
-3. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
-4. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
+1. **v1.0 发版前校验调整（§6.8.9）已完成**：设计实现、反例矩阵、四只全新真实 run 报告审计与用户文档更新均已通过（2026-12-29）
+2. **v1.0 正式发版收尾**：工作区提交、创建 `v1.0` 分支/打 `v1.0.0` tag 与正式 GitHub Release（待用户确认）
+3. **发版后首个重点攻坚专项（§6.9）**：校验机制重新抽象 + validation rule 框架整合——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测告警、集中配置），并评估 `data_refs` 聚合器与独立规则框架两种机制的整合方案；B 方案单位分域注册表（§6.8.8）与报告数值审核（§6.7）作为该专项的子系统/文本侧子项接入
+4. 真实样本扩展：每轮增加不同行业/市场的标的；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）
+5. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流（v1.0 已稳定）
+6. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
+7. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：RM 多轮辩论已实现并完成一次真实对照；data_refs 误判、日期单位、大额数值容差和 finalize validation-only 已修复核心问题。当前处于 v1.0 发版准备收尾；validation 规则按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论实现统一收敛在 `tradingagents/roles/debate.py`，新增辩论式角色复用它。PM 编排已支持 `sequential / parallel / auto`，默认保持 `sequential`。发版核验已覆盖中英文真实 run 和交叉语言报告；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（报告数字抽取、两级对账、派生值重算与反例回归，见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.7），v1.0 发版前不实施。
+当前优先级：v1.0 发版准备收尾。Round 12 九只 A 股真实 run 已 9/9 通过并完成独立报告审计（73 项：blocking 0 / analysis 2 / text_only 15 / low 56）；晚间 3 只新标的仅 1/3 通过后，用户要求**发版前先改校验方向**（§6.8.9：直接引用绑定证据、派生计算严格校验，默认同语言报告组合）——该调整已于 2026-12-29 完成设计实现、BUG-DRD-001..012 全部修复复验、四只全新真实 run（300308/600392/002011/AAPL 英文）报告审计通过并更新用户文档；接下来提交工作区并由用户确认 `v1.0.0` tag/Release。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。RM 多轮辩论、Risk 三方辩论与 PM 编排（`sequential / parallel / auto`）已稳定；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（§6.7）并入发版后首个重点攻坚专项——校验机制重构与 validation rule 框架整合（§6.9：共享内核 + 子规则 + 统一仲裁，并评估两种机制整合）。
 
 ## 推荐阅读顺序
 
@@ -69,7 +79,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 | [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md) | v1.0 多语言输出一致性（i18n）审计记录 | 核对 CLI/日志/异常文案 i18n 覆盖时 |
 | [`../examples/README.md`](../examples/README.md) | 可运行的 provider/role/validation rule/完整团队示例 | 学习插件开发或验证示例时 |
 | [`flow-architecture.zh-CN.md`](flow-architecture.zh-CN.md) | 端到端流程、run 状态、缓存、resume、校验门禁和失败重试 | 修改 run/resume/PM workflow 或设计自动化测试前 |
-| [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展的长期路线 | 开始分析/编排相关任务前 |
+| [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) | PM 编排、Researcher 辩论、专业分析师扩展与校验机制的长期路线（含 §6.9 发版后校验机制重构/规则框架整合专项） | 开始分析/编排/校验相关任务前 |
 | [`plugin-development.zh-CN.md`](plugin-development.zh-CN.md) | provider / role / LLM 插件开发，YAML 提示词和 review 模板 | 新增或修改插件时 |
 | [`plugin-development.md`](plugin-development.md) | 插件开发英文版 | 英文读者或对外文档维护时 |
 | [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) | 校验失败时的定位、raw 证据排查、adjust/resume 流程 | 出现 validation rejected 或需要理解 suggestions.json 时 |
@@ -102,8 +112,10 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - 报告审核质量闸门：PM 审核 + 结构化补丁 + 字面替换 + 最终确定性校验
 - 报告审核兼容摘要 `outputs/report_review.json` 与不可变审核历史 `report/attempts/<NNN>/`
 - 校验失败 -> validation -> adjust -> resume 的修正闭环
+- `data_refs` 新校验方向（§6.8.9）：直接引用按证据内容与单位一致接受、派生计算严格复算（`derived_refs.py`），`partial` 来源明确且不阻断，跨维度/10x/精度造假/派生错误仍阻断
 - V-005 逐项人工确认豁免（`confirmed: true` + `allow_unverified: true`，仅作用于对应 `data_refs`，状态 `partial`，`unknown_evidence` 不可豁免）
 - 最终报告默认追加由代码生成的“附：报告修订记录”表格（`report/adjustment_log.md` 与 `report_review.json.adjustment_log` 同步）
+- 默认同语言报告组合：AKShare + A 股 → 中文报告（`zh-CN`）；Yahoo/yfinance + FRED 美股 → 英文报告（`--lang en-US`）；不推荐跨语言报告
 - 报告关键证据类型的 canonical payload 归一化（kline、indicators、snapshot、news、macro）
 - 有界工具循环使用 `trim_messages` 裁剪历史、确定性截断过大工具结果，并支持 provider 级 TPM 限流
 - CLI/日志/异常用户可见文案 i18n（`zh-CN` / `en-US` key 对齐，见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)）
@@ -169,10 +181,13 @@ report/
 
 平台会对 `data_refs` 做确定性校验，结果写入角色输出的 `data_ref_validation`：
 
-- `verified`：数值能在引用证据中找到，且 quote/source_path 可核对
-- `partial`：数值找到，但期间或口径未独立核对
-- `rejected`：数值、证据 ID 或 quote 不成立
+- `verified`：直接引用精确匹配（按证据内容与单位一致接受，不查全局单位注册表；同维度已注册单位可等价换算）或派生计算严格求值通过
+- `partial`：近似/阈值/量级锚点、方向词推断符号、证据全文兜底、`source_path` 视图内唯一恢复、情景假设、近似输入派生或人工确认豁免；不阻断下游
+- `rejected`：绑定失败、跨维度/10x/精度造假/路径或口径冲突，或派生公式/输入/量纲/期间/结果错误（`derived_unverified` + `reason_code`）
+- `exempted`：V-005 逐项人工确认豁免的项（角色状态为 `partial`，不冒充 `verified`）
 - `missing`：角色没有输出 `data_refs`
+
+直接引用的匹配顺序为：逐字/映射 `quote` → `source_path`（含字符串字段检索）→ 证据全文兜底（`partial`）→ 近似/阈值/方向锚点 → 跨维度/10x/精度拒绝。派生值由 `tradingagents/evidence/derived_refs.py` 严格复算（四则算式、输入 `ref_id`、量纲代数、期间/口径、近似输入精度与容差）。
 
 需要人工修正时使用：
 
@@ -251,8 +266,8 @@ tradingagents validation --run-id <run_id> \
 
 建议文件包含：
 
-- `adjustments`：可以自动修正的项，例如 10x 数值错误
-- `manual_review`：需要人工判断的项，例如单位不识别、派生值缺少公式、多个候选值
+- `adjustments`：可以自动修正的项，例如 10x 数值错误、带 `suggestion_adjustment` 的派生重算结果
+- `manual_review`：需要人工判断的项，例如无唯一解的派生失败、多个候选值、正文与证据的近似/量级差异
 
 `manual_review` 项默认带有空白的 `field`、`new_value`、`reason`，以及 `required_fields`、`recommended_field`、`alternative_fields` 提示。例如派生值缺公式时：
 
@@ -381,8 +396,10 @@ tradingagents plan --config config/default.yaml
 - 港股（HK/Yahoo）数据缺口：v1.0 标记为 `unsupported` / 已知限制，运行时提前中止留到 v1.x
 - `narrative_amount_scale` 仍为启发式 warning（非阻断、`requires_confirmation=true`），只识别中文 `亿元/亿`，英文 narrative 需人工抽查
 - `data_refs.value` 合同要求单个数字；原生区间 schema（`value_max`）未实现，区间/文本由提示词和 output_repair 约束
-- 派生值写了 `formula` 目前只标 `partial`、不自动复算（v1.x 报告数值审核专项）
-- 报告非结构化数值审核（报告数字抽取、两级对账、派生值重算与反例回归）为 v1.x 专项（§6.7），v1.0 发版前不实施
+- `data_refs` 校验方向已按 §6.8.9 切换：直接引用按证据内容与单位一致接受（不查全局单位注册表），派生计算由程序严格校验公式/量纲/期间/口径/结果（`derived_refs.py`，失败 `derived_unverified` + `reason_code`）
+- 跨语言报告（如 A 股英文报告）单位/量词转换不可穷举，使用上不推荐；默认推荐 AKShare+A 股→中文报告、Yahoo+美股→英文报告（用户文档已更新）
+- 报告非结构化数值审核（报告数字抽取、两级对账与反例回归）为 v1.x 专项（§6.7），并入发版后校验机制重构与规则框架整合专项（§6.9）作为报告文本侧子项
+- **发版后重点攻坚专项（§6.9）**：校验机制重新抽象为“共享内核 + 子规则 + 统一仲裁”，并评估 `data_refs` 聚合器与 validation rule 框架两种机制的整合；v1.0 发版前不实施
 - metric-aware 金额匹配作为候选方案记录、暂不排期（§6.6）
 - AKShare 东方财富接口限流、缓存和备用源策略：已实现进程级 TTL 缓存与限流/网络失败冷却；备用源与跨进程退避仍待办
 - A 股新闻、政策、行业和社交情绪数据覆盖

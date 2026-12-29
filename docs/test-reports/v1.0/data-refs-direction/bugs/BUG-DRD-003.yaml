@@ -1,0 +1,74 @@
+id: BUG-DRD-003
+title: Direction-word opposite-sign check falsely rejects magnitude metrics and non-signed
+  duration/count units
+status: fixed_verified
+severity: fixable
+run_id: 20261226_121526_669300 / 20261226_131233_8781b7 / 20261226_021308_ebf58c /
+  20261226_104932_431dfa
+ticker: 300308 / 002011 / 300432 / 002645
+lang: zh-CN
+preset: default
+phase: analysts / validation
+symptom: "`_match_direct_in_text` calls `_opposite_direction_mentions` before approximation/exact\n\
+  matching, and `_opposite_direction_mentions` treats any negative direction word\n\
+  (including 回撤 and 下降) as a sign marker for every positive value whose unit is not\n\
+  an unsigned amount. This rejects valid positive magnitude metrics and counts:\n\
+  1) 300308 news R08: metric \"较历史高点回撤（超）\", value 73.0 %, quote\n   \"…较历史高点回撤超73%。\"\
+  \ -> rejected value_not_found / opposite_direction\n   (\"73.0 % 与引用片段的方向表述相反\"\
+  ). It should be partial with approximate_claim\n   (anchor 73%, \"超73%\") or verified\
+  \ for exact \"回撤73%\".\n2) 300308 sentiment ref_04: same quote, metric \"较历史高点回撤（超73%的表述下界）\"\
+  ,\n   value 73.0 % -> rejected opposite_direction.\n3) 002011 news R029: metric\
+  \ \"德国工业产出预计下降幅度\", value 1.5 %, quote\n   \"…2026年德国工业产出将下降1.5%。\" -> rejected\
+  \ opposite_direction.\n4) 300308 sentiment ref_11: metric \"股价翻红前连续下跌天数\", value\
+  \ 4.0 天, quote\n   \"股价连跌4天后翻红\" -> rejected opposite_direction because unit 天 has\n\
+  \   dimension=duration and the clause contains 跌.\n5) 300432 sentiment r11: metric\
+  \ \"前十大机构持股比例合计下降幅度\", value 3.11\n   个百分点, quote \"…合计下跌3.11个百分点\" -> rejected\
+  \ opposite_direction\n   (magnitude metric, same class as 回撤/下降幅度).\n6) 300432 sentiment\
+  \ r31: metric \"电力设备行业净流出超5000万元的个股数\", value 11.0\n   股, quote \"宁德时代等11股净流出资金超5000万元\"\
+  \ -> rejected opposite_direction\n   because unit 股 has dimension=quantity and clause\
+  \ contains 净流出; a stock-count\n   metric must not be sign-checked.\n7) 002645 news\
+  \ r22: metric \"社会融资规模累计同比\", value -26.44 %, quote\n   \"2026年11月份 累计-同比增长 -26.43645835\"\
+  \ -> rejected opposite_direction because\n   the clause contains 增长 (positive pattern)\
+  \ while value < 0. The matched number\n   in the quote is already negative (-26.436...),\
+  \ so the sign agrees with the ref;\n   `_opposite_direction_mentions` currently\
+  \ compares abs(number) and ignores the\n   quote number's own sign.\nFor a negative\
+  \ signed change metric (e.g. 300308 news R07 metric 涨跌幅, value -6.38 %,\nquote \"\
+  跌6.38%\"), sign inference and opposite-sign rejection must continue to work.\n"
+expected: 'Direction words should only infer/conflict sign for signed change metrics/units
+
+  (e.g. 涨跌幅/涨跌/change/return/percent change, or units where sign is meaningful).
+
+  Positive values with magnitude metrics such as 回撤/回撤幅度/跌幅/下降幅度, and
+
+  non-signed count/duration/quantity refs such as 连跌4天/11股净流出/超百家机构, must not be
+
+  rejected as opposite_direction; they should be matched (verified/partial) normally.
+
+  When the matched number in the quote already carries a sign (e.g. "-26.43645835"
+
+  with value -26.44), the direction word (增长) must not flip it into an opposite-sign
+
+  conflict. Explicit opposite-sign signed refs (positive value vs 跌/下降 on a 涨跌幅
+
+  metric, negative value vs 涨/上升) must still be rejected.
+
+  '
+reproduction:
+- Revalidate runs/20261226_121526_669300 outputs/news_analyst.json and outputs/sentiment_analyst.json
+  (read-only).
+- Revalidate runs/20261226_131233_8781b7 outputs/news_analyst.json (read-only).
+- Revalidate runs/20261226_021308_ebf58c outputs/sentiment_analyst.json and runs/20261226_104932_431dfa
+  outputs/news_analyst.json (read-only).
+- .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence import data_refs
+  as d; print(d._match_direct_in_text(73.0,'%','较历史高点回撤超73%'))" -> opposite set
+evidence:
+  log: ''
+  report: runs/20261226_121526_669300/outputs/news_analyst.json
+  review: tests/manual/data-refs-direction/out/_revalidate_old_details.txt
+suspected_area: tradingagents/evidence/data_refs.py::_opposite_direction_mentions
+  / _match_direct_in_text
+impact: analysis
+owner: program
+created_at: '2026-12-28T16:19:22+08:00'
+verified_at: '2026-12-28'
+verification: 复测通过：44/44 反例矩阵；旧 run 只读回放误拒消除；C1/C2/C3/C4/C5 通过（详见 docs/test-reports/v1.0/data-refs-direction/README.md）

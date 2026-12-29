@@ -148,7 +148,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 
 | 阶段 | 执行者 | 结果字段 | 默认行为 |
 |---|---|---|---|
-| 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游；人工确认豁免的 `data_refs` 进入 `exempted`，状态 `partial` |
+| 角色输出 | `RoleRunner` | `data_ref_validation` / `rule_validation` | `downstream_allowed=false` 阻断下游；`partial`（近似/阈值/方向推断/路径唯一恢复/情景假设/近似输入派生/人工确认豁免）不阻断；人工确认豁免的 `data_refs` 进入 `exempted`，状态 `partial` |
 | PM 审核 | `ProjectManager.review_report` | `issues` / `impact` | 未解决的 high / analysis 问题阻断定稿 |
 | 最终定稿 | `ProjectManager.finalize_report` | 章节、引用、禁用词、披露项、字面替换、章节补丁破坏性 | 失败则抛 `ReportValidationError` |
 | 仅报告模式 | `TRADINGAGENTS_VALIDATION_BLOCKING=0` | `validation.suppressed` / `suppressed_errors` | 记录 warning，允许继续 |
@@ -158,6 +158,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 - 基础分析师之间不互相阻断
 - 下游阻塞应只检查**实际上游依赖**，不检查无关角色
 - validation-only 是本地调试开关，不写入默认配置
+- 校验机制现状：`data_refs` 产出 `data_ref_validation` 聚合结果（单一入口：绑定 → 直接引用 → 严格派生，见 `docs/validation-guide.zh-CN.md` §1/§5.2），`tradingagents/validation` 规则框架产出 `rule_validation`（`builtin/data_refs.py` 只是把 rejected 转成 issue 并带 `failure_kind [reason_code]`）；两者的边界与发版后整合方向见 `docs/analysis-roadmap.zh-CN.md` §6.9
 
 ## 8. 失败与重试
 
@@ -165,7 +166,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 |---|---|---|---|
 | 证据采集 | `DataFetchError` | 中止 run；resume 补采 | 保持 |
 | 角色执行 | JSON/格式错误 | 一次有界修复；仍失败则中止 | 保持，错误写入角色状态 |
-| 角色校验 | rejected / blocking | 阻断下游；`adjust` 后 resume；逐项人工确认豁免仅解除目标 `data_refs` 阻断 | 保持 |
+| 角色校验 | rejected / blocking | 阻断下游；`adjust` 后 resume（派生失败按 `reason_code`/`suggestion_adjustment` 改 `formula`/`inputs`/`value`/`unit`）；逐项人工确认豁免仅解除目标 `data_refs` 阻断 | 保持 |
 | PM review | 格式/审核失败 | 记录 attempt，中止；resume 重跑 review | 明确区分“review 失败”和“finalize 失败” |
 | finalize | 补丁/替换/引用错误 | 记录 attempt，中止；resume 复用 review 重新 finalize | 对不可应用错误给出明确下一步；避免相同 attempt 重复 |
 | 报告已存在 | 再次 resume | 可能重复 finalize | 默认直接返回，重新定稿需显式 flag |
@@ -187,7 +188,7 @@ tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
 6. `outputs/project_manager.json` 保存 review 而非 finalize 输出，命名与直觉不一致
 7. 多 Reporter 场景下只审核第一份草稿
 8. sequential / auto / parallel 有三套执行路径，和 `plan` 的推导逻辑可能漂移
-9. 校验门禁分散在 RoleRunner、PM review、finalize，缺少统一策略对象
+9. 校验门禁分散在 RoleRunner、PM review、finalize，缺少统一策略对象；`data_refs` 内部校验与 `tradingagents/validation` 规则框架两套机制并存（`data_ref_validation` 与 `rule_validation`），存在重复校验/同一 failure 双报错/阻断归属不清的风险——发版后由 `docs/analysis-roadmap.zh-CN.md` §6.9“共享内核 + 子规则 + 统一仲裁”专项整合
 10. 失败定位依赖日志，缺少结构化 `last_error` / `phase`（已由只读状态模型部分补齐）
 
 ## 10. 目标状态模型（待实现）

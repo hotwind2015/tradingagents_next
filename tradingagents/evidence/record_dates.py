@@ -14,6 +14,7 @@ from typing import Any
 # 按优先级排列（小写形式）；保留 akshare 现有高优先级列，并补充 yfinance 常见列名。
 RECORD_DATE_KEYS: tuple[str, ...] = (
     "报告日期",
+    "报告日",
     "报告期",
     "report_date",
     "截至日期",
@@ -43,7 +44,16 @@ RECORD_DATE_KEYS: tuple[str, ...] = (
 # 供 _TIME_SERIES_KEYS 等既有集合复用，保持向后兼容。
 TIME_SERIES_KEYS: frozenset[str] = frozenset(RECORD_DATE_KEYS)
 
-_DATE_RE = re.compile(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})")
+_DATE_RE = re.compile(r"(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)")
+_CN_DATE_RE = re.compile(r"(?<!\d)(\d{4})年(\d{1,2})月(?:(\d{1,2})[日号]?)?")
+_COMPACT_DATE_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
+_YEAR_MONTH_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})$")
+_QUARTER_RE = re.compile(
+    r"^(?<!\d)(\d{4})\s*(?:[Qq]\s*([1-4])|年第?([一二三四1-4])季度?)\s*$"
+)
+_COMPACT_QUARTER_RE = re.compile(r"^(\d{4})[Qq]([1-4])$")
+_CN_DIGIT_QUARTER = {"一": 1, "二": 2, "三": 3, "四": 4}
+_QUARTER_END = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}
 
 
 def record_date_key(rows: list[dict[str, Any]]) -> str:
@@ -58,15 +68,73 @@ def record_date_key(rows: list[dict[str, Any]]) -> str:
     return ""
 
 
+def _parse_date_parts(value: Any) -> tuple[int, int, int, int] | None:
+    """Parse common Chinese/ISO date spellings.
+
+    Returns ``(year, month, day, precision)`` where precision is 8 for a full
+    date and 6 for a year-month value (day defaults to 1). Supports
+    ``YYYY-MM-DD`` / ``YYYY/MM/DD`` / ``YYYY.MM.DD`` / ISO timestamps,
+    ``YYYYMMDD``, ``YYYY年M月D日``, ``YYYY年M月`` / ``YYYY年M月份``,
+    ``YYYY-MM`` / ``YYYY/M`` / ``YYYY.M`` and quarters (``2026Q3`` or
+    ``2026年第三季度`` mapped to quarter end).
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    quarter_match = _QUARTER_RE.match(raw) or _COMPACT_QUARTER_RE.match(raw)
+    if quarter_match:
+        groups = quarter_match.groups()
+        year = int(groups[0])
+        quarter_text = groups[1] if len(groups) > 1 and groups[1] else groups[-1]
+        quarter = int(_CN_DIGIT_QUARTER.get(quarter_text, quarter_text))
+        month, day = _QUARTER_END[quarter]
+        return year, month, day, 8
+    year_month = _YEAR_MONTH_RE.match(raw)
+    if year_month:
+        year, month = int(year_month.group(1)), int(year_month.group(2))
+        if 1 <= month <= 12:
+            return year, month, 1, 6
+        return None
+    compact = _COMPACT_DATE_RE.match(raw)
+    if compact:
+        year, month, day = (int(part) for part in compact.groups())
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return year, month, day, 8
+        return None
+    match = _DATE_RE.search(raw)
+    if match:
+        year, month, day = (int(part) for part in match.groups())
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return year, month, day, 8
+        return None
+    cn_match = _CN_DATE_RE.search(raw)
+    if cn_match:
+        year = int(cn_match.group(1))
+        month = int(cn_match.group(2))
+        day_text = cn_match.group(3)
+        day = int(day_text) if day_text else 1
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return year, month, day, 8 if day_text else 6
+        return None
+    return None
+
+
 def normalize_date(value: Any) -> str | None:
-    """把日期值归一为 ``YYYYMMDD`` 用于排序/比较；无法解析返回 ``None``。"""
-    match = _DATE_RE.search(str(value or ""))
-    if not match:
+    """把日期值归一为 ``YYYYMMDD`` 用于排序/比较；无法解析返回 ``None``。
+
+    仅到年月精度的值把日补为 ``01``；季度映射到期末日期。
+    """
+    parts = _parse_date_parts(value)
+    if parts is None:
         return None
-    year, month, day = match.groups()
-    if not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
-        return None
-    return f"{year}{month}{day}"
+    year, month, day, _precision = parts
+    return f"{year:04d}{month:02d}{day:02d}"
+
+
+def date_precision(value: Any) -> int | None:
+    """Return 8 for day precision, 6 for year-month precision, else None."""
+    parts = _parse_date_parts(value)
+    return parts[3] if parts is not None else None
 
 
 def is_time_series_records(rows: list[dict[str, Any]]) -> bool:

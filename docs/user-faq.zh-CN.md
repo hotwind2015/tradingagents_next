@@ -33,6 +33,7 @@ tradingagents run --ticker AAPL --set models.deep.model=gpt-4o
 - `quick`：分析师、辩论方等轻量调用，可用较小模型；
 - `deep`：研究裁决、风险裁决和 Reporter，建议使用旗舰或次旗舰通用模型（OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等）。
 - 语言匹配：英文报告（`--lang en-US`）建议使用对英文理解和写作更强的模型（如 ChatGPT / Claude）；中文报告（`--lang zh-CN`，默认）建议使用对中文能力更强的模型（如 Qwen / DeepSeek）。请与长上下文、指令遵循和数字稳定性结合考虑。
+- 报告语言建议与数据源匹配：AKShare + A 股 → 中文报告（`zh-CN`），Yahoo / yfinance + 美股 → 英文报告（`--lang en-US`）。不推荐跨语言报告，因为单位、量词和术语转换无法穷举，容易出现中英文单位混用或表达偏差。
 
 测试中 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告里出现过数值放大（17.32 亿 → 173.2 亿）、单位/期间抄写偏差和 `ev-0002/03` 这类引用简写；该观察仅针对本项目的长报告场景，不代表模型整体能力。平台会拦截，但会增加修正成本。若使用同类模型，建议把 `deep` 换成更强的模型，并保留默认阻断模式。
 
@@ -42,6 +43,8 @@ tradingagents run --ticker AAPL --set models.deep.model=gpt-4o
 tradingagents run --ticker AAPL --lang en-US
 tradingagents run --ticker 300432 --config ./config/default_cn.yaml --lang zh-CN
 ```
+
+`config/default_cn.yaml` 默认输出 `zh-CN`；`config/default.yaml` 默认输出 `zh-CN`，分析美股时建议显式指定 `--lang en-US`。推荐组合为 A 股（AKShare）→ 中文报告、美股（Yahoo/yfinance）→ 英文报告，不推荐跨语言报告（单位、量词和术语转换无法穷举，容易产生表达偏差；若报告沿用证据原文单位，只要证据绑定正确仍可通过事实校验，但语言一致性会受影响）。
 
 ### Q5：可以只用本地或 mock 数据吗？
 
@@ -98,7 +101,7 @@ A 股快照会尽量从东方财富补充 PE/PB、市值、行业和股本；实
     enrich_valuation: false
     enrich_company_info: false
   ```
-- 限流、缓存和备用源策略是后续专项
+- 平台已内置进程级 TTL 缓存与网络失败冷却，并对东方财富请求做节流重试；备用源与跨进程退避仍在后续专项
 
 ## 校验与修正
 
@@ -118,14 +121,23 @@ tradingagents run --resume <run_id> --config <原配置>
 
 逐步说明和 `suggestions.json` 示例见 [`manual-review.zh-CN.md`](manual-review.zh-CN.md)。
 
+### Q10.1：`data_refs` 校验现在按什么口径判断？
+
+分两条路径：
+
+- **直接引用证据数据**：报告值与单位只要能与证据内容一致（同值、同语言原文或可确认的等价单位表达）即接受，不再要求单位必须进全局单位注册表。跨维度冲突（如把股数写成金额、把百分比写成股数）、可确认的 10x 量级错误和精度造假仍会被拒绝。
+- **派生计算值**：带 `formula` / `inputs` 或计算标记的引用由程序严格校验公式、输入引用、量纲与单位换算、计算结果以及期间/口径一致性；公式错误、量纲不一致、期间不符或结果偏差会判 `rejected`（`derived_unverified` + `reason_code`）并给出重算建议。
+
 ### Q11：`partial` 和 `rejected` 有什么区别？
 
-- `partial`：数值找到了，但 period/basis 或 quote 没有完全核实；默认允许继续并保留 warning
-- `rejected`：数值、证据 ID 或口径不成立；默认阻断
+- `partial`：数值找到或已接受，但属于以下情形之一，默认允许继续并保留 warning：证据原文是近似/阈值表达（如“近九成”“千万级”“近52万手”“超千万元”）且报告沿用原文；方向词推断符号（如“下跌 6.38%”）；`source_path` 通过当前视图唯一恢复；情景假设；派生输入近似；或人工确认豁免（V-005）
+- `rejected`：数值、证据 ID 或口径不成立（包括直接引用的跨维度/10x/精度造假，派生公式/量纲/期间错误）；默认阻断
 
 ### Q12：`suggestions.json` 里的 `manual_review` 要全部处理吗？
 
-不一定。它是需要人工判断的项，例如单位不识别、派生值缺公式、多个候选值。确认后填写 `field`、`new_value`、`reason`，设 `confirmed: true`，再交给 `adjust --file`。
+不一定。它是需要人工判断的项，例如派生值缺少公式或输入、证据中存在多个候选值、直接引用无法自动定位。确认后填写 `field`、`new_value`、`reason`，设 `confirmed: true`，再交给 `adjust --file`。
+
+> 提示：直接引用阶段已不再因为“单位未注册”而阻断；如果只是未知单位且证据原文与数值一致，现在会直接通过。若机器仍无法验证而人工确认原值正确，可按 Q12.1 逐项豁免。
 
 ### Q12.1：证据原值确实正确，但机器无法验证，怎么豁免？
 
@@ -137,23 +149,17 @@ tradingagents run --resume <run_id> --config <原配置>
 
 ### Q13.1：派生字段的 value 和公式不一致怎么办？
 
-这是比较典型、也容易被漏掉的一类错误：派生字段的 `formula` / `inputs` 看起来是对的，但 `value` 是旧的；后面的派生字段又引用了这个错误结果，narrative 还把它写进了结论。
+派生字段带 `formula` / `inputs` 或计算标记时，平台会严格校验：解析四则算式、核对 `inputs` 的 `ref_id`、检查量纲/单位换算、期间/口径与近似输入精度，并复算结果。若 `value` 与公式结果不一致，会在 fundamentals 阶段直接判 `rejected`（`derived_unverified` + `reason_code`，例如 `value_mismatch`、`formula_invalid`、`dimension_mismatch`、`period_mismatch`、`basis_mismatch`），并给出 `suggestion_adjustment` 重算建议。下游派生字段若引用了错误结果，也会按递归求值失败被拦截。
 
 例如：
 
-- `interest_bearing_debt = 短借 + 长借 + 租赁负债`，三项实际合计 43.28 亿，但 `value` 还是 25.36 亿；
-- `net_cash = 现金 - interest_bearing_debt`，于是净现金也按 25.36 亿算成了 80.87 亿；
-- narrative 写成“有息负债仅25.4亿元……净现金80.8亿元”。
-
-为什么没在 fundamentals 阶段被拦截：
-
-- 带 `formula` 的派生值目前只标记为 `partial`，校验器不会自动复算公式；
-- `warning` 里的 `derived fact was not independently recomputed` 就是在提示“这个派生值没有独立复算”；
-- 它可能一路传到 research/report，最后由 PM 审核发现。
+- `interest_bearing_debt = 短借 + 长借 + 租赁负债`，三项实际合计 43.28 亿，但 `value` 还是 25.36 亿 → `value_mismatch`；
+- `net_cash = 现金 - interest_bearing_debt` 的上游 `inputs` 引用的是错误的 `interest_bearing_debt`，需先修上游 ref 再重算；
+- narrative 写成“有息负债仅25.4亿元……净现金80.8亿元” → 上游修正后需同步修正 narrative 或按建议文件处理。
 
 修正顺序：
 
-1. **先修最基础的派生字段**：如果公式或 inputs 错了，改 `formula` / `inputs`；如果公式正确但 value 是旧值，只改 `value`；
+1. **先修最基础的派生字段**：如果公式或 inputs 错了，改 `formula` / `inputs`；如果公式正确但 value 是旧值，按 `suggestion_adjustment` 的 `new_value` 改 `value`；
 2. **再修依赖它的派生字段**，例如 `net_cash`；
 3. **最后修 narrative 中复述这些数字的句子**；
 4. `adjust --dry-run` 预览，确认后应用，再 `resume`。
@@ -202,7 +208,7 @@ tradingagents run --resume <run_id> --config <原配置>
 - 不要只修报告文字。上游派生值仍然是错的，下次 run 还会复现；
 - `adjust` 会保留原始 output 并追加 `manual_adjustments` 审计记录；
 - 修正 fundamentals 会失效 research、trader、risk、report 的下游缓存，报告会重新生成；
-- `data_ref_validation` 对派生值通常仍是 `partial`，重点确认 `rejected` 为空、公式和值一致。
+- 派生值通过校验后为 `verified`（不再只是 `partial`）；若输入为近似值则可能为 `partial`，重点确认 `rejected` 为空、公式和值一致。
 
 ## 报告与定稿
 

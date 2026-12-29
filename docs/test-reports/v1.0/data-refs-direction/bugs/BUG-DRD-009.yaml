@@ -1,0 +1,75 @@
+id: BUG-DRD-009
+title: source_path date check false-rejects transaction records whose period matches 变动期间
+status: fixed_verified
+severity: fixable
+run_id: 20261228_151509_88f7b7
+ticker: 600392
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: |
+  600392 运行 20261228_151509_88f7b7（2026-12-28 23:15 启动，证据采集与四位分析师完成）
+  在分析师校验阶段被 3 条 rejected 阻断下游。其中 fundamentals_analyst 的 r072/r073
+  为 source_path 记录日期检查误拒：
+  - r072：metric 胡泽松增持数量，value 2.0 万股，period 2022-03-18，basis transaction，
+    source_path `fields.transactions[4]['变动数量']`（ev-0007）。该记录为：
+    公告日期=2022-03-19，变动股东=胡泽松，变动数量=增持2.00万，
+    变动期间=2022.03.18-2022.03.18。ref period 取的是变动期间（交易日期），
+    与记录内容、字段值完全一致。
+  - r073：metric 郭晓雷增持数量，value 2.29 万股，period 2022-03-16，basis transaction，
+    source_path `fields.transactions[5]['变动数量']`（ev-0007）。该记录为：
+    公告日期=2022-03-17，变动股东=郭晓雷，变动数量=增持2.29万，
+    变动期间=2022.03.16-2022.03.16。
+  两条报错均为：`source_path 指向的记录日期 2022-03-19/2022-03-17 与 data_ref 期间
+  2022-03-18/2022-03-16 不一致`（source_path_mismatch）。
+  单条复验：
+  - 保持 period=变动期间 时两条 rejected；
+  - 仅把 period 改为公告日期（2022-03-19 / 2022-03-17）后两条 verified；
+  - 或补充逐字 quote（`增持2.00万` / `增持2.29万`）后两条 verified；
+  - 仅把 basis 改为 consolidated 仍 rejected（与 basis 无关）。
+expected: |
+  `_source_path_date_mismatch` 对已解析记录做日期一致性检查时，应识别记录中所有日期字段，
+  而不是只看 record_date_key 选出的主日期键（公告日期）：
+  - 当 ref.period 匹配记录中任一日期/日期区间字段（例如 变动期间 `2022.03.18-2022.03.18`
+    对应 period 2022-03-18；区间包含该日）时，不应报 source_path_mismatch；
+  - 保留真实错配拦截：period 与该记录所有日期字段都不匹配时仍应拒绝；
+  - 记录同时含 公告日期 与 变动期间 时，模型用交易日期（变动期间）或公告日期作 period
+    都应视为与该记录一致，不应要求模型猜测校验器的主日期键优先级。
+reproduction:
+- 'runs/20261228_151509_88f7b7/outputs/fundamentals_analyst.json：r072、r073。'
+- 'runs/20261228_151509_88f7b7/raw/ev-0007.json：raw transactions[49]（胡泽松，公告日期
+  2022-03-19，变动期间 2022.03.18-2022.03.18，增持2.00万）、transactions[44]（郭晓雷，
+  公告日期 2022-03-17，变动期间 2022.03.16-2022.03.16，增持2.29万）；读取视图按公告日期
+  降序排列后对应索引 4/5。'
+- 'read-only 复验：tests/manual/data-refs-direction/out/_600392_151509_reject_probe.txt
+  （原 period rejected；改公告日期 verified；补 quote verified；input unit 相关另见该文件）。'
+evidence:
+  log: runs/20261228_151509_88f7b7/run.log
+  report: runs/20261228_151509_88f7b7/outputs/fundamentals_analyst.json
+  review: tests/manual/data-refs-direction/out/_600392_151509_reject_probe.txt
+suspected_area: |
+  tradingagents/evidence/data_refs.py::_source_path_date_mismatch（只取 record_date_key 的
+  主日期键 公告日期 与 period 比较，忽略记录内 变动期间 等其它日期/区间字段）；
+  tradingagents/evidence/record_dates.py::record_date_key（单一优先级日期键）。
+impact: analysis
+owner: program
+created_at: '2026-12-29T00:55:00+08:00'
+notes: |
+  同 run 另 1 条 market_analyst rf_turnover_pct rejected derived_unverified [unknown_unit]：
+  输入 ref rf_turnover_raw unit=`比例`（未注册；units.yaml ratio 注册了 ratio/无量纲/% 等，
+  metric_hints 有 比例），公式 rf_turnover_raw * 100。按模板「派生公式仅使用已注册单位」，
+  归为模型输出单位标签问题（非程序 bug），测试侧将把 rf_turnover_raw.unit 调整为 ratio 后
+  复验（已验证改 ratio 后两条 verified）。顺带：错误文案「使用了未注册或不可用的单位：%」
+  展示的是输出单位，derived_context.unknown_units 才是 unknown:比例，可考虑后续让文案显示
+  实际未知输入单位（不阻塞）。
+  BUG-DRD-007/008 已在本 run 复测通过：20261228_143906_3cbadf fundamentals 72/72 verified；
+  20261228_151509_88f7b7 的 5 条派生 output_basis_mismatch 已消除。
+verified_at: '2026-12-29'
+verification: 复测通过：[PROGRAM_FIXED] ho-20261229-091207（新版代码 session）后，
+  _source_path_date_mismatch 改为扫描 parent 记录全部日期/区间字段并按可用精度匹配
+  （公告日期、变动期间等均接受）。只读复验 runs/20261228_151509_88f7b7 fundamentals
+  39 verified / 34 partial / 0 rejected（r072/r073 verified，全部 23 条 source_path_mismatch
+  回归消除）；runs/20261228_143906_3cbadf fundamentals 72/72 verified、0 rejected；
+  44/44 反例矩阵与 selftest flow 11/11 通过。补充：修复刚落地时曾短暂出现
+  csv_records 报告日 20260930 与 period 2026-09-30 误拒（23 条），代码 session 于
+  09:13:48 补丁后消失，最终复验为 0 rejected。

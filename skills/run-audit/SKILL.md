@@ -31,7 +31,11 @@ Use this skill when the user asks "where is this run stuck", "why did it fail",
 
    Read `resume_allowed`, `recommended_action`, `reasons`, and
    `evidence.missing_required`. Do not run `run --resume` when
-   `resume_allowed=false`.
+   `resume_allowed=false`. Also check `data_ref_validation`: `partial` items
+   are non-blocking (approximate/threshold wording, direction-inferred sign,
+   equivalent units, recovered `source_path`, derived inputs that are partial,
+   or human-confirmed exemptions) and keep their warnings; `exempted` items
+   are human-confirmed, not machine-verified; only `rejected` blocks.
 
 4. Only read `outputs/`, `report/`, `raw/`, and `run.log` when the status is
    insufficient. Do not edit the run.

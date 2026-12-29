@@ -311,7 +311,7 @@ tradingagents plan --config examples/02_custom_role/config.yaml --plugin-dir exa
 | Importing mock implementations from production modules | Load test/example plugins via `--plugin-dir` |
 | Shipping mock code in the PyPI package | Keep `tests/` and `examples/` out of the distribution |
 
-`examples/` places plugins by type directly under the example directory (for example `providers/`, `roles/`, `templates/`, `rules/`); `tests/` is ignored by Git and used for local validation only.
+`examples/` places plugins by type directly under the example directory (for example `providers/`, `roles/`, `templates/`, `rules/`); `tests/` holds the tracked pytest suite and its minimal test plugins/fixtures (local run evidence and manual scripts are archived outside the repository and are not tracked).
 
 > **Mock evolves with logic** — When you change orchestration, context, or plugin contracts, update the corresponding mock plugins in `examples/` **in the same change**. This keeps offline examples accurate regression guards.
 

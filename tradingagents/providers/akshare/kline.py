@@ -39,7 +39,7 @@ from tradingagents.providers.akshare._common import (
     validate_kline_data,
 )
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
-from tradingagents.providers.akshare import _cache
+from tradingagents.providers.akshare import _cache, _em_client
 from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
@@ -166,6 +166,15 @@ class AKShareKlineProvider:
         self.snapshot_sources = kwargs.get("snapshot_sources", SNAPSHOT_SOURCES)
         self.enrich_valuation = kwargs.get("enrich_valuation", True)
         self.enrich_company_info = kwargs.get("enrich_company_info", True)
+        self.em_impersonate = kwargs.get(
+            "em_impersonate", _em_client.DEFAULT_IMPERSONATE
+        )
+        self.em_host_attempts = int(
+            kwargs.get("em_host_attempts", _em_client.DEFAULT_HOST_ATTEMPTS)
+        )
+        self.em_request_delay = float(
+            kwargs.get("em_request_delay", _em_client.DEFAULT_REQUEST_DELAY)
+        )
 
     def fetch(self, req: DataRequest) -> list[RawEvidence]:
         i18n = get_i18n()
@@ -238,12 +247,15 @@ class AKShareKlineProvider:
 
         def _load() -> pd.DataFrame | None:
             if source == "em":
-                return ak.stock_zh_a_hist_em(
-                    symbol=ak_symbol,
+                return _em_client.fetch_kline(
+                    ak_symbol,
                     period=period,
                     start_date=to_akshare_date(start_date),
                     end_date=to_akshare_date(end_date),
-                    adjust=adjust
+                    adjust=adjust,
+                    impersonate=self.em_impersonate,
+                    attempts=self.em_host_attempts,
+                    delay=self.em_request_delay,
                 )
             elif source == "sina":
                 return ak.stock_zh_a_hist_sina(
@@ -397,7 +409,8 @@ class AKShareKlineProvider:
                 }
                 turnover = _as_float(snapshot.get("turnover_rate"))
                 if turnover is not None:
-                    row["turnover"] = turnover / 100 if turnover > 1 else turnover
+                    # 快照接口的换手率是百分数，K 线 turnover 统一为比例（新浪口径）。
+                    row["turnover"] = turnover / 100
 
                 df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
                 df = (
@@ -472,22 +485,30 @@ class AKShareKlineProvider:
         raise AKShareDataUnavailableError(f"No snapshot data available for {symbol}")
 
     def _fetch_snapshot_from_source(self, source: str, symbol: str) -> pd.DataFrame | None:
-        """Fetch snapshot from specific source, sharing one market-wide download.
+        """Fetch snapshot from specific source.
 
-        东方财富 / 新浪的全市场快照接口一次返回约 5000 行，重复调用很容易触发
-        限流。这里按数据源缓存整张快照表，指标、K 线补 bar 和 verified
-        snapshot 复用同一次下载。
+        新浪全市场快照接口一次返回约 5000 行，重复调用容易触发限流，这里按数据源
+        缓存整张快照表；东方财富改用单票快照接口（编号 push2 子域），不再翻全市场
+        分页，并按标的缓存，供指标、K 线补 bar 和 verified snapshot 复用。
         """
         import akshare as ak
 
         code = symbol.split(".")[0] if "." in symbol else symbol
         if source == "em":
-            market_df = _cache.cached_source_call(
-                "em", "spot:em", _cache.SPOT_CACHE_TTL, ak.stock_zh_a_spot_em
+            def _load_em() -> pd.DataFrame:
+                return _em_client.fetch_quote(
+                    code,
+                    impersonate=self.em_impersonate,
+                    attempts=self.em_host_attempts,
+                    delay=self.em_request_delay,
+                )
+
+            quote_df = _cache.cached_source_call(
+                "em", f"spot:em:{code}", _cache.SPOT_CACHE_TTL, _load_em
             )
-            if market_df is None or market_df.empty:
+            if quote_df is None or quote_df.empty:
                 return None
-            return market_df[market_df["代码"] == code]
+            return quote_df.copy()
         elif source == "sina":
             market_df = _cache.cached_source_call(
                 "sina", "spot:sina", _cache.SPOT_CACHE_TTL, ak.stock_zh_a_spot_sina
@@ -544,10 +565,19 @@ class AKShareKlineProvider:
             )
             return snapshot_data
         try:
-            import akshare as ak
-
             code = symbol.split(".")[0]
-            df = ak.stock_individual_info_em(symbol=code)
+
+            def _load_info() -> pd.DataFrame:
+                return _em_client.fetch_company_info(
+                    code,
+                    impersonate=self.em_impersonate,
+                    attempts=self.em_host_attempts,
+                    delay=self.em_request_delay,
+                )
+
+            df = _cache.cached_source_call(
+                "em", f"info:em:{code}", _cache.KLINE_CACHE_TTL, _load_info
+            )
             if df is None or df.empty:
                 return snapshot_data
             info = dict(zip(df["item"].astype(str), df["value"]))
@@ -578,8 +608,26 @@ class AKShareKlineProvider:
         row = df.iloc[0]
         data = {}
 
-        # Map Chinese column names to English
+        # 快照字段统一映射为英文（新浪原始列为中文列名，东财快照已直接返回英文列）。
         col_map = {
+            "symbol": "symbol",
+            "name": "name",
+            "price": "price",
+            "pct_change": "pct_change",
+            "change": "change",
+            "volume": "volume",
+            "amount": "amount",
+            "amplitude": "amplitude",
+            "high": "high",
+            "low": "low",
+            "open": "open",
+            "prev_close": "prev_close",
+            "volume_ratio": "volume_ratio",
+            "turnover_rate": "turnover_rate",
+            "pe_ttm": "pe_ttm",
+            "pb": "pb",
+            "total_market_cap": "total_market_cap",
+            "circulating_market_cap": "circulating_market_cap",
             "代码": "symbol",
             "名称": "name",
             "最新价": "price",
@@ -600,9 +648,9 @@ class AKShareKlineProvider:
             "流通市值": "circulating_market_cap",
         }
 
-        for cn, en in col_map.items():
-            if cn in row.index:
-                data[en] = row[cn]
+        for source_key, en in col_map.items():
+            if source_key in row.index and en not in data:
+                data[en] = row[source_key]
 
         data["symbol"] = symbol
         return data

@@ -1,0 +1,68 @@
+id: BUG-DRD-002
+title: record_dates.RECORD_DATE_KEYS lacks 报告日, so CSV records fall back to 公告日期 and
+  trigger false source_path_mismatch
+status: fixed_verified
+severity: blocker
+run_id: '20261226_121526_669300'
+ticker: '300308'
+lang: zh-CN
+preset: default
+phase: analysts / validation
+symptom: 'akshare_financial_report_sina balance-sheet CSV payloads (ev-0001 etc.)
+  use the
+
+  period column name `报告日` (e.g. "报告日": "20260930", plus "公告日期": "20261030").
+
+  `tradingagents/evidence/record_dates.py` RECORD_DATE_KEYS includes 报告日期/报告期/...
+
+  but not 报告日, so `record_date_key([record])` returns `公告日期` instead of `报告日`.
+
+  `_source_path_date_mismatch()` then compares ref.period (2025-12-31 or 2026-09-30)
+
+  against the announcement date 20261030 and rejects valid CSV source_path refs with
+
+  failure_kind=source_path_mismatch ("source_path 指向的记录日期 20261030 与 data_ref 期间
+
+  2025-12-31 不一致").
+
+  Revalidating runs/20261226_121526_669300 outputs/fundamentals_analyst.json (read-only)
+
+  produces 20 source_path_mismatch rejects, e.g.:
+
+  - R_ASSETS_2026Q3 source_path fields.csv_records[0].资产总计, period 2026-09-30
+
+  - R_ASSETS_2025Q4 source_path fields.csv_records[3].资产总计, period 2025-12-31
+
+  - R_CASH_2026Q3 / R_AR_2026Q3 / R_LIAB_2026Q3 / R_SHARE_CAPITAL_2026Q3 ...
+
+  Direct check: record_date_key([{"报告日": "20260930", "公告日期": "20261030"}]) -> "公告日期".
+
+  '
+expected: 'RECORD_DATE_KEYS must include `报告日` with higher priority than `公告日期`
+
+  (e.g. after `报告日期`), so wide/CSV statement records use the report period
+
+  date for date matching and sorting. Valid refs whose period equals 报告日 must
+
+  validate as verified; refs whose period genuinely differs from 报告日 must still
+
+  be rejected with source_path_mismatch.
+
+  '
+reproduction:
+- Open tradingagents/evidence/record_dates.py lines 15-41 (RECORD_DATE_KEYS).
+- .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.record_dates import
+  record_date_key; print(record_date_key([{'报告日':'20260930','公告日期':'20261030'}]))"
+  -> 公告日期
+- Revalidate runs/20261226_121526_669300 outputs/fundamentals_analyst.json (read-only)
+  -> 20 source_path_mismatch rejects on fields.csv_records paths.
+evidence:
+  log: ''
+  report: runs/20261226_121526_669300/raw/ev-0001.json
+  review: tests/manual/data-refs-direction/out/_revalidate_old_details.txt
+suspected_area: tradingagents/evidence/record_dates.py::RECORD_DATE_KEYS
+impact: analysis
+owner: program
+created_at: '2026-12-28T16:19:22+08:00'
+verified_at: '2026-12-28'
+verification: 复测通过：44/44 反例矩阵；旧 run 只读回放误拒消除；C1/C2/C3/C4/C5 通过（详见 docs/test-reports/v1.0/data-refs-direction/README.md）

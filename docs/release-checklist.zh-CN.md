@@ -1,6 +1,6 @@
 # v1.0 发版检查清单
 
-> 状态：正式版 `1.0.0` 发版准备（功能冻结，文档与 release notes 已正式化）；tag 与 GitHub Release 待用户确认后创建。
+> 状态：正式版 `1.0.0` 发版准备（2026-12-29 更新：§6.8.9 校验方向调整已验收、Round 11/12 已通过、`tests/` 已规范化并纳入 Git、用户/项目/发版文档已同步）；工作区提交后由用户确认 `v1.0.0` tag 与 GitHub Release。
 
 ## 1. 代码与版本
 
@@ -13,7 +13,10 @@
 
 ## 2. 质量验证
 
-- [ ] `tradingagents selftest --suite flow` 全绿
+- [x] `pytest -q tests` 全绿（2026-12-29 主 session 复核：584 passed；纳入 Git 的规范化 `tests/`）
+- [ ] `tradingagents selftest --suite flow` 全绿（含 `data_refs_direct`、`data_refs_derived_strict` 等 11 个场景；2026-12-29 文档 session 复核：all 11 scenario(s) passed）
+- [ ] `i18n/zh-CN.yaml` 与 `i18n/en-US.yaml` key/占位符对齐（754/754；相对已提交 HEAD 的 726 个新增 28 个，`validation.data_refs.*` 由 41 个扩展为 69 个，覆盖 §6.8.9 的 warning/`reason_code`/suggestion 文案）
+- [ ] 新增依赖 `curl-cffi>=0.17.1` 已通过 `uv add` 写入 `pyproject.toml`，`uv sync` 后东财直连客户端可用（`tradingagents/providers/akshare/_em_client.py`）
 - [ ] `tradingagents status` 在成功 run 和失败 run 上输出正确
 - [ ] `examples/01_minimal_provider/smoke.py` 通过
 - [ ] `examples/03_validation_rule/smoke.py` 通过
@@ -49,6 +52,19 @@
 - [ ] 修订记录附录不触发引用/数字/禁用词校验；`report/adjustment_log.md` 与 `report_review.json.adjustment_log` 一致
 - [ ] 至少一个包含阈值引用或引用占位符的真实 run 完成人工复核并定稿
 
+### 2.1.1 §6.8.9 校验方向调整专项验证（2026-12-29 已验收）
+
+- [x] 直接引用按证据内容与单位一致接受（不再查全局单位注册表；未知单位仅字面匹配；已注册同维度单位可等价换算）；`units.yaml` 仅用于等价换算与派生量纲
+- [x] 派生计算严格复算（`tradingagents/evidence/derived_refs.py`：AST 白名单、`inputs` 递归、量纲代数、期间/口径、近似输入精度、容差；失败 `derived_unverified` + `reason_code` + `suggestion_adjustment`）
+- [x] 近似/阈值/量级锚点、方向词推断（含 `低开/高开`）、证据全文兜底、`source_path` 唯一恢复、情景假设、近似输入派生、V-005 豁免均为 `partial` 且不阻断，不冒充 `verified`
+- [x] 跨维度、10x/0.1x、精度造假、路径/口径冲突、派生失败仍阻断
+- [x] 44/44 反例矩阵、flow selftest 11/11、pytest 380 passed、i18n 754/754；BUG-DRD-001..012 全部 `fixed_verified`
+- [x] 四只全新真实 run 报告审计通过且 `rejected=0`：300308（`20261228_113750_b33b0a`）、600392（`20261228_151509_88f7b7`）、002011（`20261229_015408_dc45f9`）、AAPL 英文（`20261228_131648_8365a3`）
+- [x] 非阻断观察项已记录（英文报告模板免责声明硬编码中文、`走低/走高` 与英文方向词、`计算方式` 派生标记、300308 表格行 `元/股` 裸数字路径；见 `docs/test-reports/v1.0/data-refs-direction/README.md`）
+- [x] 用户文档已同步校验方向说明与默认同语言报告组合（AKShare + A 股 → 中文报告；Yahoo + 美股 → 英文报告 `--lang en-US`；不推荐跨语言报告）
+- [x] 旧 `tests/` 已归档至 `.planning/archive/tests-pre-normalization-20261229/`（独立仓库，不进主仓库）；主仓库 `tests/` 语义命名 pytest 测试集已纳入 Git；`tradingagents/run/flow_selftest.py` 保留原位
+- [x] 东财直连客户端 `_em_client.py` 与 `kline.py` / `news.py` / `fundamentals.py` 适配、`curl-cffi>=0.17.1` 依赖随本次工作区提交
+
 ### 2.2 多语言输出一致性（i18n）
 
 - [x] CLI 帮助、错误、状态和用户可见提示统一通过 `i18n.t()`；CLI 命令显式传入 `i18n`，不在命令内部调用 `get_i18n()`；库层按现有模块模式使用 `get_i18n().t()` / 注入的 `i18n.t()`（主 session 2026-12-19 确认，Round 06/07/08 复核）
@@ -67,14 +83,17 @@
 - [x] 开发文档中的命令、配置和插件 API 与 v1.0 一致（`status` / `selftest` / `validation` / `adjust` / V-005 / 报告修订记录已核对）
 - [x] `examples/README.md` 的版本说明和运行命令可用（`01`/`03` smoke 通过，`02`/`04` 离线 run 通过；`02`/`04` `plan` 命令退出码 0）
 - [x] `README` / `README.zh-CN` 的安装、运行、项目结构一致（补充 uv + pip 兼容、`pyproject.toml` 唯一依赖来源、无 `requirements.txt`、语言模型建议、日志截断说明；修正 resume 示例、CLI 分组、项目结构、重复 License 标题）
-- [x] `AGENTS.md` 的阶段、命令和架构边界同步（v1.0 发版准备阶段、已知延后项、§6.1 uv 依赖管理规范、§7 依赖变更检查项）
+- [x] `AGENTS.md` 的阶段、命令和架构边界同步（v1.0 发版准备阶段、已知延后项、§6.1 uv 依赖管理规范、§7 依赖变更检查项；§6/§7 已改为 `tests/` 纳入 Git 的规范，§0 已同步 §6.8.9 验收与当前优先级）
+- [x] 用户文档校验方向说明（`README.zh-CN.md`、`README.md`、`docs/user-guide.zh-CN.md`、`docs/configuration.zh-CN.md`、`docs/user-faq.zh-CN.md`、`docs/manual-review.zh-CN.md`、`docs/validation-guide.zh-CN.md`）已同步；默认同语言报告组合（AKShare + A 股 → 中文；Yahoo + 美股 → 英文 `--lang en-US`；不推荐跨语言）
+- [x] 项目状态文档（`docs/README.md`、`docs/analysis-roadmap.zh-CN.md`、`docs/test-reports/README.md`、`docs/test-reports/v1.0/README.md`、`docs/test-reports/v1.0/data-refs-direction/README.md`）已同步至 2026-12-29 状态
 
 ## 4. 发版说明
 
 - [x] 中英文 release notes 成对存在（`docs/release-notes/1.0.0.md` / `1.0.0.zh-CN.md` 正式版；索引 `docs/release-notes/README.md`）
-- [x] 章节、统计口径、命令和数字一致（基线 `0.4.0` `e024875` → `07f3f8b`：67 commits / 199 files / +18,287 −1,361；双语章节与数字已核对）
+- [x] 章节、统计口径、命令和数字一致（2026-12-29 已按当前范围刷新并双语对齐：基线 `0.4.0` `e024875` → `1421cc4` 已提交范围 84 commits / 250 files / +37,400 −1,430；增删含仓库内测试报告；未提交工作区与发版提交由打 tag 时按最终提交刷新统计；双语章节与数字已核对）
+- [x] 已补齐 Round 11（13/13 美股 NVIDIA `en-US`）、Round 12（9/9 A 股 Qwen/混元/deepseek `zh-CN`）、§6.8.9 校验方向调整、派生求值器 `derived_refs.py`、`_em_client.py` 东财直连、`curl-cffi>=0.17.1` 依赖、流式传输与 `request_timeout=600s` 默认值、`tests/` 规范化纳入 Git
 - [x] 明确预览版/正式版状态（正式发布 `1.0.0`；tag 与 GitHub Release 待用户确认后创建）
-- [x] 已知限制与 roadmap 延后项一致（HK unsupported、`narrative_amount_scale` 启发式、metric-aware、V-004 区间 schema、period 绑定缺口、§6.7 报告数值审核、AKShare 备用源、A 股数据覆盖、超时默认值等）
+- [x] 已知限制与 roadmap 延后项一致（HK unsupported、`narrative_amount_scale` 启发式、metric-aware、V-004 区间 schema、period 绑定缺口、§6.7 报告数值审核、§6.9 发版后校验机制重构、§6.8.9 非阻断观察项、AKShare 备用源、A 股数据覆盖、流式传输与超时默认值、`tests/` 纳入 Git 的边界等）
 - [x] 迁移/配置变更说明完整（如 V-005 `confirmed` + `allow_unverified`、RM `max_rounds` 默认 1→2、修订记录默认开启、run 锁、日志本地化、uv/pip 安装）
 - [ ] release body 使用英文，附中文说明链接（英文版顶部已提供中文导航链接；GitHub Release 创建在 §5 待用户确认后执行）
 
@@ -86,7 +105,17 @@
 - [ ] 发布后核对 tag、Release body、文档链接和安装命令
 - [ ] 记录发布结果和后续修复计划
 
-## 当前已知状态（2026-12-19）
+## 当前已知状态（2026-12-29）
+
+- §6.8.9 校验方向调整（直接引用绑定证据、派生计算严格校验）已验收通过：BUG-DRD-001..012 全部 `fixed_verified`，四只全新真实 run 报告审计通过；用户文档已同步
+- Round 11（NVIDIA 美股 `en-US`）13/13 通过；Round 12（Qwen/混元/deepseek A 股 `zh-CN`）9/9 通过；BUG-R11-001..003、BUG-R12-001..004 已修复（`e5249c4`、`01cba73`、`4bc6c00` 等）
+- `tests/` 已规范化并纳入 Git：原 `tests/` 归档到 `.planning/archive/tests-pre-normalization-20261229/`；主仓库 `tests/` 为语义命名 pytest 测试集；`.gitignore` 取消 `tests/` 整目录忽略；`pyproject.toml` 新增 `[tool.pytest.ini_options]`
+- 东财直连客户端 `tradingagents/providers/akshare/_em_client.py`（`curl_cffi`）及 `kline.py` / `news.py` / `fundamentals.py` 适配、`curl-cffi>=0.17.1` 依赖待随工作区提交
+- i18n parity 754/754；`docs/README.md`、`docs/analysis-roadmap.zh-CN.md`、`AGENTS.md`、`docs/release-notes/*` 已同步到当前状态
+- 发版后重点攻坚专项已写入路线图 §6.9（校验机制重新抽象 + validation rule 框架整合）
+- 待办（2026-12-29 观察，非阻断）：英文报告模板免责声明硬编码中文、`走低/走高` 及英文方向词、`计算方式` 派生标记、300308 表格行 `元/股` 裸数字路径（见 `docs/test-reports/v1.0/data-refs-direction/README.md`）
+
+## 历史状态（2026-12-19）
 
 - 真实 run 测试矩阵 Round 01–08 已完成并通过（Round 01–04 核心/交叉语言，Round 05 V-005，Round 06 代码检查 + ORCL，Round 07 i18n 日志复查，Round 08 XOM 新标的），0 open bug；详见 [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md)
 - Round 09（ORCL 提示词数值规则加固效果验证）因网络中断（Connection error）停止，非程序 bug；用户 2026-12-19 决定放弃本次 run（不续跑、不标记通过），run `20261218_084016_af7fa7` 保留在 `runs/` 供复盘；Round 01–08 发版门禁不受影响

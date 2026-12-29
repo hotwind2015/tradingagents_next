@@ -1,0 +1,51 @@
+id: BUG-DRD-012
+title: Plain Chinese word 「计算」 in quote misroutes direct refs to derived path and rejects them
+status: fixed_verified
+severity: fixable
+run_id: 20261226_014104_5e033d
+ticker: 601138
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: |
+  旧 run 601138（20261226_014104_5e033d）news_analyst 的 2 条直接引用在新规则下
+  verified → rejected，failure_kind=derived_unverified / reason_code=formula_invalid
+  (missing_formula)：
+  1) R32：metric「DeepSeek目标估值」，value 2500.0 亿美元，formula=""、inputs=[]，
+     quote「一家年化收入约10亿美元、正以2500亿美元目标估值冲刺科创板IPO的公司，
+     开始向普通用户收取按Token计算的“奶茶钱”。」
+  2) R33：metric「DeepSeek年化收入（约）」，value 10.0 亿美元，同一 quote。
+  原因：quote 含「计算」子串 → `quote_derived_marker` 命中 → `is_derived=True`
+  （在 `_direct_evaluate` 之前判定）→ `parse_derived_spec` 无 formula →
+  derived_unverified / formula_invalid。
+  实际 `_match_direct_in_text(2500.0, '亿美元', quote)` 返回 matched=True, exact=True，
+  10.0 同样可匹配。
+expected: |
+  `is_derived` 的「计算」判定应限定为公式上下文（如 quote 同时含 = / + / - / * / / 等
+  运算符，或 `Derived:` / `公式` / `推算` / `推导` 等前缀），不应仅因普通中文词
+  「计算」（如「按Token计算」「计算方式」）就把直接引用路由到派生路径；
+  或将 `is_derived` 判定延后到直接匹配失败之后（与旧逻辑一致）。
+  本用例 R32/R33 应恢复为 verified（直接匹配成功）。
+reproduction:
+- '只读回放 runs/20261226_014104_5e033d（601138）outputs/news_analyst.json，R32/R33 均为 rejected derived_unverified/formula_invalid。'
+- '.venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence import data_refs as d; r={''metric'':''DeepSeek目标估值'',''value'':2500.0,''unit'':''亿美元'',''period'':''2026-12-26'',''basis'':''板块'',''evidence_ids'':[''ev-0005''],''quote'':''…按Token计算的“奶茶钱”。''}; print(d._looks_derived(r))" -> True；去掉「计算」二字 -> False。'
+evidence:
+  log: runs/20261226_014104_5e033d/run.log
+  report: runs/20261226_014104_5e033d/outputs/news_analyst.json
+  review: docs/test-reports/v1.0/data-refs-direction/program-regression-20261229.md §3.3 / §5.2
+suspected_area: tradingagents/evidence/data_refs.py::_looks_derived（L2261-2284）/ is_derived 判定（L4406-4412）
+impact: analysis
+owner: program
+created_at: '2026-12-29T11:10:00+08:00'
+notes: |
+  程序层回归验证（2026-12-29）在只读回放中发现的 2 类新回归候选之一。
+  该误路由会误伤直接引用（新 run 中 quote 引用含普通中文「计算」的新闻文本也会被拒）；
+  `tests/evidence/test_data_refs.py::test_looks_derived_recognizes_ratio_metrics_and_derived_quotes`
+  只覆盖了 `Derived:` 前缀，未覆盖「计算」子串误判。未改生产代码。
+verified_at: '2026-12-29'
+verification: 复测通过：新代码 session `[PROGRAM_FIXED]`（ho-20261229-1015）后，
+  601138 `20261226_014104_5e033d` news 回放 27 verified / 9 partial / 0 rejected，
+  R32 verified、R33 partial（非逐字匹配）；`按Token计算`/`根据财报计算`/`用公式计算`
+  不再判派生，`Derived:`/`公式：`/`计算结果` 仍为派生；44/44 反例矩阵、
+  flow selftest 11/11、pytest tests/evidence 85 passed。残留：`计算方式` 仍被
+  `_quote_has_derived_marker` 命中（未在本轮反例集，后续按需再议）。

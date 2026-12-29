@@ -1,0 +1,48 @@
+id: BUG-DRD-011
+title: 低开/高开 direction words missing from negative/positive patterns, signed 涨跌幅 refs falsely rejected
+status: fixed_verified
+severity: fixable
+run_id: 20261225_014202_18aa91
+ticker: 600519
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: |
+  旧 run 600519（20261225_014202_18aa91）news_analyst 的 3 条 signed 涨跌幅直接引用
+  在新规则下 verified → rejected，failure_kind=value_not_found：
+  1) r41：metric「上证指数开盘涨跌幅」，value -0.16 %，quote
+     「上证指数低开0.16%，深证成指低开0.29%，创业板指低开0.54%」，period 2026-12-25。
+  2) r42：metric「深证成指开盘涨跌幅」，value -0.29 %，同一 quote。
+  3) r43：metric「创业板指开盘涨跌幅」，value -0.54 %，同一 quote。
+  原因：`低开` 不在 `_NEGATIVE_DIRECTION_PATTERN` 中，`涨跌幅` 属 signed 类指标，
+  quote 中 0.16/0.29/0.54 无负号且无「跌/下降」等已知方向词，故无符号推断、
+  无 opposite 判定 → value_not_found。
+  把 quote 换成「上证指数跌0.16%」则 matched=True 且 sign_inferred=True。
+expected: |
+  对 signed 类涨跌幅指标，`低开`/`高开`（以及 `走低`/`走高`、英文 `open lower`/`open higher`）
+  应被识别为负向/正向方向词：负值 -0.16 % 与「低开0.16%」应匹配为
+  verified/partial（带 sign_inferred 提示），不再判 value_not_found。
+  同时保留显式反号拒绝：正值 +0.16 % 对「跌0.16%」等反向表述仍须 rejected（opposite_direction）。
+reproduction:
+- '只读回放 runs/20261225_014202_18aa91（600519）outputs/news_analyst.json，r41/r42/r43 均为 rejected value_not_found。'
+- '.venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence import data_refs as d; print(d._match_direct_in_text(-0.16,''%'',''上证指数低开0.16%'',metric=''上证指数开盘涨跌幅''))"
+  -> matched=False；把 quote 换成「上证指数跌0.16%」-> matched=True, sign_inferred=True。'
+evidence:
+  log: runs/20261225_014202_18aa91/run.log
+  report: runs/20261225_014202_18aa91/outputs/news_analyst.json
+  review: docs/test-reports/v1.0/data-refs-direction/program-regression-20261229.md §3.3 / §5.1
+suspected_area: tradingagents/evidence/data_refs.py::_NEGATIVE_DIRECTION_PATTERN / _POSITIVE_DIRECTION_PATTERN
+impact: analysis
+owner: program
+created_at: '2026-12-29T11:10:00+08:00'
+notes: |
+  程序层回归验证（2026-12-29）在只读回放中发现的 2 类新回归候选之一；
+  仅影响旧 run 输出（旧 run 按 README 政策不要求兼容），但属真实方向词缺口，
+  新 run 中模型写「低开/高开」也可能被误拒。未改生产代码。
+verified_at: '2026-12-29'
+verification: 复测通过：新代码 session `[PROGRAM_FIXED]`（ho-20261229-1015）后，
+  600519 `20261225_014202_18aa91` news 回放 28 verified / 15 partial / 0 rejected，
+  r41/r42/r43 均为 partial 且 `_match_direct_in_text(-0.16,'%','上证指数低开0.16%',...)`
+  matched=True/sign_inferred=True；正值对低开、负值对高开仍 opposite 拒绝；
+  44/44 反例矩阵、flow selftest 11/11、pytest tests/evidence 85 passed。残留：`走低/走高`
+  与英文 `open lower/higher` 未加入方向词表（已有同向词可拦截等价表述）。

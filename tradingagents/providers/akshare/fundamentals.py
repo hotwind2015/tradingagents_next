@@ -14,6 +14,7 @@ from typing import Any
 
 import pandas as pd
 
+from tradingagents.providers.akshare import _cache, _em_client
 from tradingagents.providers.akshare._common import (
     classify_akshare_error,
     get_provider_i18n_key,
@@ -195,6 +196,15 @@ class AKShareFundamentalsProvider:
 
     def __init__(self, **kwargs):
         self.freq = "quarterly"  # quarterly or annual
+        self.em_impersonate = kwargs.get(
+            "em_impersonate", _em_client.DEFAULT_IMPERSONATE
+        )
+        self.em_host_attempts = int(
+            kwargs.get("em_host_attempts", _em_client.DEFAULT_HOST_ATTEMPTS)
+        )
+        self.em_request_delay = float(
+            kwargs.get("em_request_delay", _em_client.DEFAULT_REQUEST_DELAY)
+        )
 
     def _serialize_records(self, records: list) -> list:
         """Convert datetime/date objects in records to ISO format strings for JSON serialization."""
@@ -260,10 +270,19 @@ class AKShareFundamentalsProvider:
             last_error = e
             logger.warning(f"Overview (sina) fetch failed for {symbol}: {e}")
 
-        # 2. 东方财富个股信息（备用）
+        # 2. 东方财富个股信息（备用，走 curl_cffi 直连客户端）
         try:
-            import akshare as ak
-            df = ak.stock_individual_info_em(symbol=symbol)
+            def _load_info() -> pd.DataFrame:
+                return _em_client.fetch_company_info(
+                    symbol,
+                    impersonate=self.em_impersonate,
+                    attempts=self.em_host_attempts,
+                    delay=self.em_request_delay,
+                )
+
+            df = _cache.cached_source_call(
+                "em", f"info:em:{symbol}", _cache.KLINE_CACHE_TTL, _load_info
+            )
 
             if df is None or df.empty:
                 raise Exception(f"No overview data for {symbol}")

@@ -1,0 +1,63 @@
+id: BUG-DRD-008
+title: Derived validation rejects equivalent quarter/date periods and mixed source-category basis labels
+status: fixed_verified
+severity: fixable
+run_id: 20261228_143906_3cbadf
+ticker: 600392
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: |
+  全新 600392 运行 fundamentals_analyst 的 r_top3_concentration（前三大股东集中度 25.254228 %，
+  formula `(r_holder1_shares+r_wang_shares_20260930+r_huang_shares_20260930)/r_total_shares*100`）
+  被拒绝 derived_unverified [period_mismatch]：
+  `派生输出期间 2026-09-30 与输入期间 2026-09-30, 2026Q3 不一致`。
+  实际输入：
+  - r_holder1_shares / r_wang_shares_20260930 / r_huang_shares_20260930：period=2026-09-30，
+    basis=major_holders，来源 ev-0006 holders 表；
+  - r_total_shares：period=2026Q3，basis=share_capital，来源 ev-0001 资产负债表
+    fields.csv_records[0]["实收资本(或股本)"]。
+  单条复验：
+  - period_key("2026Q3") -> "2026Q3"，period_key("2026-09-30") -> "20260930"，两者不等；
+  - 仅把 r_total_shares.period 改为 2026-09-30 后，校验继续以 basis_mismatch
+    [input_basis_mismatch] 拒绝，报输入口径 major_holders x3 与 share_capital 不一致；
+  - 把 5 条相关 refs（3 个 holder、r_total_shares、r_top3_concentration）basis 统一为
+    consolidated 后才通过（rejected=None）；仅把输出 basis 改为 derived 仍因 input_basis_mismatch 被拒。
+expected: |
+  派生校验的期间/口径比较应识别语义等价，而非纯字符串差异：
+  1) period_key 应把季度标签与对应季度末日期归一为同一期间 token（例如 2026Q3 与
+     2026-09-30 / 20260930 等价；2026年9月30日 与 2026-09-30 等价），同时保持真实期间不一致
+     （如 2026Q3 vs 2026Q2、2026-09-30 vs 2025-12-31）继续拒绝。
+  2) basis 比较应区分会计口径（consolidated / attributable）与来源类别标签
+     （major_holders / share_capital / holder_record / consolidated 等）。对于持股数 / 总股本
+     这类同一期间、同一股本口径的比率，来源类别标签不同不应触发 input_basis_mismatch；
+     真实口径冲突（如 attributable 净利润与 consolidated 净利润混用、归母 vs 合并）仍应拒绝。
+  3) 若设计上仍要求模型统一 period/basis 字面值，请明确允许/规范值并给出可操作的
+     suggest-corrections 建议，避免新 run 因同义标签被直接阻断。
+reproduction:
+- 'runs/20261228_143906_3cbadf/outputs/fundamentals_analyst.json：r_top3_concentration 及
+  r_holder1_shares/r_wang_shares_20260930/r_huang_shares_20260930/r_total_shares。'
+- 'read-only 复验：tests/manual/data-refs-direction/out/_600392_new_reject_probe.txt
+  （period_key 对照、period 修正后 input_basis_mismatch、统一 consolidated 后通过）。'
+evidence:
+  log: runs/20261228_143906_3cbadf/run.log
+  report: runs/20261228_143906_3cbadf/outputs/fundamentals_analyst.json
+  review: tests/manual/data-refs-direction/out/_600392_new_reject_probe.txt
+suspected_area: |
+  tradingagents/evidence/derived_refs.py::period_key（季度标签与季度末日期未归一）；
+  tradingagents/evidence/derived_refs.py 中 input_basis_mismatch 对任意不同 basis 字符串一律拒绝，
+  未区分会计口径与来源类别标签。
+impact: analysis
+owner: program
+created_at: '2026-12-28T22:56:00+08:00'
+notes: |
+  该问题与 300308 新跑 r_top10_concentration 的 major_holders/consolidated 混用同类；上次按模型输出
+  口径标注问题人工调整 basis 通过，但 600392 新跑再次出现 major_holders/share_capital 组合，说明
+  仅靠提示词要求字面一致不足以避免误拒。请在修复 BUG-DRD-007 时一并评估规则归一方案。
+verified_at: '2026-12-29'
+verification: 复测通过：[PROGRAM_FIXED] ho-20261228-2258 后，period_key 将 2026Q3 与
+  2026-09-30/20260930/2026年9月30日 归一为 2026Q3，派生口径比较区分会计口径与来源类别标签；
+  只读复验 runs/20261228_143906_3cbadf fundamentals_analyst 72/72 verified、0 rejected
+  （r_top3_concentration 及 holder/总股本 refs 均通过）；真实期间/会计口径冲突反例仍拒绝
+  （44/44 反例矩阵通过）；selftest flow 11/11 通过。另 20261228_151509_88f7b7 中 5 条派生
+  output_basis_mismatch 同步消除。

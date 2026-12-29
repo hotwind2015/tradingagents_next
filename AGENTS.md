@@ -16,16 +16,17 @@
 
 当前阶段：**v1.0 稳定化（发版准备，功能冻结）**
 
-v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。当前真实 run 测试矩阵 Round 01–08 已通过（Round 09 因网络中断停止，非程序 bug，用户 2026-12-19 决定放弃本次 run；Round 10 合并测试通过；见 `docs/test-reports/v1.0/README.md`），双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认（见 `docs/release-checklist.zh-CN.md`）。
+v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定性、测试、文档和发版；专业分析师、A 股社交情绪等进入 v1.x。当前真实 run 测试矩阵 Round 01–08、10、11、12 均已通过（Round 09 因网络中断停止，非程序 bug，用户 2026-12-19 决定放弃本次 run；Round 10 合并测试通过；Round 11 NVIDIA 模型 13/13 美股 `en-US` 通过；Round 12 九只 A 股 2026-12-26 全部通过并完成独立报告审计，见 `docs/test-reports/v1.0/README.md` 与 `docs/test-reports/v1.0/round-11/`、`round-12/`），双语 `1.0.0` 正式发版说明已更新至 2026-12-29 状态。2026-12-26 晚间用户线下新跑 3 只仅 1 只通过（1/3），用户决定**在 v1.0 发版前调整 `data_refs` 校验重点**：直接引用证据数据按证据内容与单位一致即接受（不再要求单位进全局注册表），派生计算继续严格校验公式/量纲/结果；默认推荐 AKShare+A 股→中文报告、Yahoo+美股→英文报告，不推荐跨语言报告（2026-12-29 已验收通过并同步更新用户文档）。详见 `docs/analysis-roadmap.zh-CN.md` §6.8.9。**发版后首个重点攻坚专项为校验机制重构与 validation rule 框架整合**（`docs/analysis-roadmap.zh-CN.md` §6.9）：不再在现有 `data_refs.py` 上零星折腾，而是以“共享内核 + 子规则 + 统一仲裁”重新抽象校验机制，并评估 `data_refs` 聚合器与独立规则框架两种机制的整合。§6.8.9 调整已于 2026-12-29 完成设计实现、BUG-DRD-001..012 全部修复复验、四只全新真实 run（300308/600392/002011/AAPL 英文）报告审计通过并更新用户文档；`v1.0.0` tag 与 GitHub Release 待工作区提交后由用户确认（见 `docs/release-checklist.zh-CN.md`）。
 
 推进顺序：
 
-1. v1.0 正式发版收尾：创建 `v1.0` 分支、打 `v1.0.0` tag 与正式 GitHub Release；Round 01–08 已通过，Round 09 已放弃（不标记通过），Round 10 合并测试已通过
-2. v1.x 规划：真实样本扩展与校验规则小幅迭代（metric-aware 匹配作为候选方案记录，暂不排期；详见 `docs/analysis-roadmap.zh-CN.md` §6.6）
-3. 报告非结构化数值审核（v1.x 专项，发版后实施；见 `docs/analysis-roadmap.zh-CN.md` §6.7）
-4. AKShare 备用源/跨进程退避与 A 股新闻、政策、行业、社交情绪数据覆盖
+1. v1.0 发版前校验调整（§6.8.9）：已于 2026-12-29 验收通过（直接引用绑定证据、派生计算严格校验），用户文档已同步
+2. v1.0 正式发版收尾：提交工作区、创建 `v1.0` 分支、打 `v1.0.0` tag 与正式 GitHub Release（待用户确认）
+3. **发版后首个重点攻坚专项（§6.9）**：校验机制重新抽象 + validation rule 框架整合——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测、集中配置），并评估两种机制的整合方案；报告数值审核（§6.7）与 B 方案单位分域注册表（§6.8.8）作为该专项的文本侧子项/单位子系统接入
+4. v1.x 规划：真实样本扩展与校验规则小幅迭代（metric-aware 匹配作为候选方案记录，暂不排期；详见 `docs/analysis-roadmap.zh-CN.md` §6.6）
+5. AKShare 备用源/跨进程退避与 A 股新闻、政策、行业、社交情绪数据覆盖
 
-当前优先级：当前处于 v1.0 正式发版收尾（功能冻结）；Round 01–08 真实 run 测试已通过，Round 09 因网络中断停止、非程序 bug 且已放弃本次 run，Round 10 合并测试已通过；双语 `1.0.0` 正式发版说明已落盘，`v1.0.0` tag 与 GitHub Release 待用户确认。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
+当前优先级：v1.0 发版准备收尾。§6.8.9 的校验方向调整（直接引用绑定证据、派生计算严格校验）已于 2026-12-29 验收通过并同步更新用户文档；下一步提交工作区并由用户确认 `v1.0.0` tag / GitHub Release；发版后按 §6.9 启动校验机制重构与规则框架整合专项。Round 01–08、Round 10、Round 12 九只已通过；晚间 3 只新标的曾仅 1/3 通过，暴露直接引用单位/量词/近似表达/路径口径过严，已由 §6.8.9 调整解决（BUG-DRD-001..012 全部 `fixed_verified`，四只全新真实 run 报告审计通过）。validation 规则其余仍只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。
 
 当前已稳定：
 
@@ -34,6 +35,8 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - YAML + Jinja2 分析师提示词
 - Reporter 草稿 + PM 审核 + 确定性校验
 - data_refs + 可插拔校验规则的"校验 → adjust → resume"闭环
+- §6.8.9 校验方向（直接引用按证据内容与单位一致接受；派生计算由 `derived_refs.py` 严格复算；近似/阈值/方向/路径恢复/情景假设 `partial` 不阻断；跨维度/10x/精度造假/派生错误阻断）
+- §6.9 发版后专项入口已记录：校验机制重构（共享内核 + 子规则 + 统一仲裁）与 validation rule 框架整合评估；`tests/` 已规范化并纳入 Git（语义命名 pytest 测试集，旧本地测试归档于 `.planning/archive/tests-pre-normalization-20261229/`）；东财直连客户端 `_em_client.py`（`curl-cffi`）
 - canonical payload 归一化与 provider schema 校验
 - 上下文预算、工具结果截断与 provider 级 TPM 限流
 - Research Manager 多轮多空辩论（默认 2 轮，bull/bear 独立 + rebuttal + judge 综合）
@@ -48,10 +51,11 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 
 - 港股（HK/Yahoo）数据缺口：v1.0 标记为 `unsupported` / 已知限制，运行时提前中止留到 v1.x
 - `narrative_amount_scale` 仍为启发式 warning（非阻断、`requires_confirmation=true`），只识别中文 `亿元/亿`，英文 narrative 需人工抽查；metric-aware 金额匹配候选暂不排期（§6.6）
-- `data_refs.value` 合同要求单个数字；原生区间 schema（`value_max`）未实现，区间/文本由提示词和 output_repair 约束；派生值 `formula` 只标 `partial`、不自动复算
-- `partial` 的 period/basis 未独立核验不阻断，非逐字 `quote` 匹配未严格绑定 period/最新行（§6.7 v1.x 目标）
-- 报告非结构化数值审核（v1.x 专项，发版后实施；见 `docs/analysis-roadmap.zh-CN.md` §6.7）
-- AKShare 东方财富接口限流、缓存和备用源策略（已实现进程级 TTL 缓存与限流/网络失败冷却；备用源与跨进程退避仍待办）
+- `data_refs.value` 合同要求单个数字；原生区间 schema（`value_max`）未实现，区间/文本由提示词和 output_repair 约束；派生值已按 §6.8.9 严格校验（`tradingagents/evidence/derived_refs.py`：四则算式、inputs ref_id、量纲代数、期间/口径、近似输入精度、容差，统一 `derived_unverified` + `reason_code`），`skills/derived-value-audit` 复用同一求值器；`report_numeric_scale._collect_refs` 仍只收 `verified` refs
+- 直接引用按证据内容与单位一致即接受（不查单位注册表；`units.yaml` 仅用于已注册同维度等价换算与派生量纲），近似/阈值锚点/方向推断/全文兜底/路径唯一恢复为 `partial + warning`（不冒充 `verified`）；`partial` 的 period/basis 未独立核验不阻断；非逐字 `quote` 匹配未严格绑定 period/最新行（§6.7/§6.9 v1.x 目标）；已知非阻断观察项（`走低/走高` 与英文方向词、`计算方式` 派生标记、`元/股` 表格行裸数字路径、英文报告免责声明模板硬编码中文）记录在 `docs/test-reports/v1.0/data-refs-direction/README.md`，发版后按需处理
+- 用户文档（`README.zh-CN.md`、`README.md`、`docs/user-guide.zh-CN.md`、`docs/configuration.zh-CN.md`、`docs/user-faq.zh-CN.md`、`docs/manual-review.zh-CN.md`）已同步 §6.8.9 校验方向说明与默认同语言报告组合（AKShare+A 股→中文报告、Yahoo+美股→英文报告，不推荐跨语言报告）
+- **发版后重点攻坚专项（§6.9）**：校验机制重新抽象为“共享内核 + 子规则 + 统一仲裁”，并评估 `data_refs` 聚合器与 validation rule 框架两种机制的整合；报告非结构化数值审核（§6.7，报告数字抽取/两级对账）与 B 方案单位分域注册表（§6.8.8）并入该专项，v1.0 发版前不实施
+- AKShare 东方财富接口限流、缓存和备用源策略（已实现进程级 TTL 缓存、限流/网络失败冷却与 `_em_client.py` 东财直连客户端（`curl_cffi` Chrome 指纹、会话预热、子域轮换、随机延时）；备用源与跨进程退避仍待办）
 - A 股新闻、政策、行业和社交情绪数据覆盖
 - 固定报告头部格式（暂不强制）
 - 慢速 provider 默认 `models.deep.request_timeout` 为 600s（可通过 `--set` 覆盖）
@@ -290,7 +294,9 @@ Closes #123
 | 语法检查 | py_compile | `.venv/Scripts/python.exe -m py_compile <修改的 Python 文件>` |
 | CLI 集成 | 直接调用 CLI | `.venv/Scripts/python.exe -m tradingagents.cli.main --lang zh-CN evidence ...` |
 
-优先运行覆盖改动的最小测试集；只有定向测试暴露问题或改动范围较大时再扩大验证范围。独立 smoke 脚本应指定具体文件，不要把通配符路径直接传给 Python。`tests/` 在本项目中被 Git 忽略，里面的测试可用于本地验证，但 Agent 不得为提交测试而修改忽略策略或强制添加测试文件；确需调整测试资产管理方式时应先与用户确认。
+优先运行覆盖改动的最小测试集；只有定向测试暴露问题或改动范围较大时再扩大验证范围。独立 smoke 脚本应指定具体文件，不要把通配符路径直接传给 Python。
+
+**测试资产纳管（2026-12-29 用户确认）**：主仓库 `tests/` 已取消整目录忽略并纳入 Git 跟踪，仅保留规范 pytest 测试集、最小测试插件与夹具（`tests/mock`、`tests/plugins`、`tests/recipes`、`tests/report_configs` 等），文件按语义命名（不再使用内部版本号/BUG 编号作为文件名）。原本地 `tests/`（含 `tests/manual/` 轮次脚本、历史 run 夹具与临时产物）整体归档于 `.planning/archive/tests-pre-normalization-20261229/`（嵌套独立仓库，**不进入主仓库**，不得 `git add -f`）。`pytest` 配置位于 `pyproject.toml` 的 `[tool.pytest.ini_options]`（`testpaths = ["tests"]`、`python_files = ["test_*.py"]`）。所有新建/修改的测试文件需有模块级中文 docstring；不要把真实 run 产物、密钥、大体积夹具或手工测试脚本加入 `tests/`。
 
 ### 6.1 依赖管理规范（uv）
 
@@ -318,7 +324,7 @@ Closes #123
 - [ ] 新增 i18n key 已同步添加到 `zh-CN.yaml` 和 `en-US.yaml`
 - [ ] 新文件有模块级 docstring（中文）
 - [ ] 新命令遵循 `commands/` 目录结构和注册模式
-- [ ] 不擅自修改 `.gitignore` 中对 `tests/` 的忽略，也不强制添加该目录文件
+- [ ] `tests/` 变更仅包含规范 pytest 测试与最小夹具，不带入真实 run 产物、手工脚本或 `.planning/` 归档内容；不得 `git add -f` 强制添加被忽略路径
 - [ ] 依赖变更通过 uv 管理（`uv add` / `uv remove`，不手改 `pyproject.toml` 依赖清单，不新建 `requirements.txt`）
 
 ---
@@ -518,12 +524,13 @@ evidence_types:
 - 若 Analyst 的最终结构化输出无法解析，最多执行一次 YAML/Jinja 配置的无工具格式修复；仍不符合合同必须显式失败，不得用空字段或默认结论伪装成功。
 - Analyst 的 YAML/Jinja 模板应同时作为 RoleRunner 校验和持久化的 `role.template`，`analyze()` 使用同一份渲染配置生成实际消息；不得在 Python 中维护另一套提示正文。配置至少拆分 system/user，并对工具轮次等运行边界进行校验。
 - `tradingagents/run/role_runner.py` 负责角色插件实例化与配置、模型层级选择、提示词校验/持久化、上下文注入、run-local 缓存和输出落盘。新增角色执行入口优先复用 `RoleRunner`，避免在 Orchestrator 中复制执行闭包。
-- 分析师输出在 narrative 之外应提供 `data_refs`：每条包含 `ref_id`、`metric`、`value`、`unit`、`period`、`basis`、`evidence_ids`，并尽量提供 `quote` 或 `source_path`；派生指标提供 `formula` 和 `inputs`。`quote` 支持映射条目写法（如 `values["2026-12-08"]: 51.19`），校验器会解析路径并核对键和值，不能只靠文本包含匹配。
-- 数值校验按基础单位比较：`17.3 亿元` 与 `1,730,000,000 RMB` 等价，但 `17.3 RMB` 不等价；合法的单位表达形式应被接受，不能把单位差异误判为篡改。`3007372026年`、`30073711月` 等 ticker+日期拼接串不参与数值扫描和 closest_matches。阈值/近似表述（“超千万元”“近千万”“至少 N 家”）从 quote 解析出边界值；当 `data_ref.value` 等于该边界时标记 `partial` 并写入 `threshold_claims` warning，不阻断；数值与边界不一致才 `rejected`。`RoleRunner` 通过 `tradingagents/evidence/data_refs.py` 做确定性校验，结果写入 `fields["data_ref_validation"]`（`verified` / `partial` / `rejected` / `missing`，以及人工确认豁免列表 `exempted`）。`quote` 不是逐字匹配时降级为 warning/partial，只有数值找不到或 `source_path` 的数值/字段口径不匹配才 `rejected`；负号可以由 `下跌/减少` 等上下文推断，但必须记录 warning。缓存角色输出在 resume 时会重新执行 data_refs 校验。
+- 分析师输出在 narrative 之外应提供 `data_refs`：每条包含 `ref_id`、`metric`、`value`、`unit`、`period`、`basis`、`evidence_ids`，并尽量提供 `quote` 或 `source_path`；派生指标提供 `formula` 和 `inputs`。`quote` 支持映射条目写法（如 `values["2026-12-08"]: 51.19`），校验器会解析路径并核对键和值，不能只靠文本包含匹配。验证器不要求也不写入默认 `kind` 字段；通过 `formula`/`inputs`/quote 计算标记自动区分直接引用与派生计算。
+- `validate_data_refs()` 是单一入口流水线：绑定检查（`unknown_evidence`/`evidence_unavailable`）→ 情景假设 `partial` → 派生（`parse_derived_spec`/`evaluate_derived_ref`，递归求值与环检测，失败 `derived_unverified` + `reason_code`/`suggestion_adjustment`）→ 直接引用（`quote` 逐字/映射 → `source_path` 含字符串字段检索 → 证据全文兜底 `partial` → 近似/阈值锚点 → 跨维度/10x/精度/方向拒绝）。`source_path` 恢复仅限当前读取视图内按 period + 字段/basis + 值唯一确认，降级 `partial + source_path_recovered`；原路径指向语义冲突字段（同比 vs 环比、归母 vs 合并、当月 vs 累计）仍拒绝，不做模糊全文恢复。
+- 直接引用按基础单位比较但不查全局注册表：同值同单位字面一致即接受（含 `万手`/`手` 等未注册量词与字符串字段内数值）；已注册同维度单位（`17.3 亿元` 与 `1,730,000,000 RMB` 等价、`ratio↔%`、`成↔%`）可等价换算判 `verified`；未知单位只认字面，不做跨单位换算；`units.yaml` 仅用于等价换算与派生量纲（v1.0 冻结）。`3007372026年`、`30073711月` 等 ticker+日期拼接串不参与数值扫描和 closest_matches。近似/阈值/量级锚点（“超千万元”“近千万”“近52万手”“近九成”“千万级”）取锚点值并标 `partial + warn_approximate_claim`/`threshold_claims`，不阻断；改写成无依据精确值（89.3%、52.3 万手）判 `precision_unverified` 拒绝。负号可由“跌/下跌/减少”等方向词推断并记 `sign_inferred` warning；与原文方向相反拒绝。明确 10x/0.1x（`value_scale_mismatch`/`value_scale_ambiguous`）、跨维度（`unit_dimension_mismatch`）、路径/口径冲突（`source_path_mismatch`/`basis_mismatch`）仍阻断。`RoleRunner` 通过 `tradingagents/evidence/data_refs.py` 做确定性校验，结果写入 `fields["data_ref_validation"]`（`verified` / `partial` / `rejected` / `missing`，以及人工确认豁免列表 `exempted`）。缓存角色输出在 resume 时会重新执行 data_refs 校验，且统一按新规则严格校验（不做旧版宽松兼容）。
 - 人工修正通过 `tradingagents adjust` 追加 `manual_adjustments`，不覆盖原始输出；修正必须重新通过证据校验，默认拒绝未验证值，只有 `--allow-unverified` 才保存为 `manual_override`。修正后删除下游 `outputs/<role>.json` 缓存，强制后续角色重跑，避免继续使用旧结论。`adjust` 同时支持 `narrative` / `research_conclusion` / `bull_case` / `bear_case` / `risk_assessment` 等文本字段的修正，并重新执行 data_refs 校验；支持 `--file` 批量 JSON 修正，每条记录写入 `source`（`cli` / `file`）、`source_file` 和 `confirmed`。`manual_review` 项只有 `confirmed: true` 且补充具体 `field`/`new_value`/`reason` 后才会被 `adjust --file` 执行；需要同时改数值和单位时可在同一条修正里提供 `new_unit`（例如 `value: 17.3` + `new_unit: 亿元`）。
 - 逐项人工确认豁免（V-005）：`adjust --file` 的 `manual_review` / `adjustments` 条目若要对单条 `data_refs` 拒绝项做人工豁免，必须同时设置 `confirmed: true` 与 `allow_unverified: true`（只写 `allow_unverified` 显式报错）；CLI 单项 `--allow-unverified` 视为对该条 ref 的显式确认。豁免记录保存 `allow_unverified`、规范化完整快照 `ref_after` 和原始拒绝 `original_rejection`；`validate_output_data_refs` 仅对 `status=manual_override`、`allow_unverified` 与 `confirmed` 均为真、且当前 ref 与 `ref_after` 完全一致的记录生效，任何后续字段修改都会使豁免失效、需重新确认；旧的无快照 `manual_override` 记录不自动豁免。`unknown_evidence` 不可豁免（必须修正 `evidence_ids`），其余 `data_refs` 失败类型可人工确认豁免；豁免项从 `rejected` 移入 `exempted`，角色状态为 `partial`（不冒充 `verified`）、`downstream_allowed=true`，仅作用于 `data_refs`，不影响其他 `rule_validation` 规则、PM 审核或 finalize 校验。`--suggest-corrections` 生成的 `manual_review` 默认 `allow_unverified: false`；`validation` 文本/JSON 展示 `exempted` 明细；报告修订附录对 `manual_override` 即使 `old == new` 也列为“人工确认豁免”并带原拒绝类型与人工理由。
 - `data_ref_validation.downstream_allowed=false` 时，`RoleRunner` 在运行非基础分析师角色前必须阻断并明确提示；修复上游事实或叙述后重新校验，才能继续下游。
-- `data_ref_validation.rejected` 必须包含 `failure_kind`、`report`、`closest_matches`、`suggestion`，必要时包含 `suggestion_adjustment`；日志按角色分组，直接显示报告值、证据值、quote 和修正建议。`tradingagents validation --run-id <run_id>` 汇总本次 run 的 data_refs/规则校验，并读取最新（或 `--attempt` 指定）报告审核 attempt，输出报告阶段校验结果与 `report_fixes`；`--suggest-corrections <path>` 生成 `adjustments` + `manual_review` + `report_fixes` 建议文件，供用户判断后交给 `tradingagents adjust --file`。规则级文本错误（如 `narrative_amount_scale`）在 `adjustments` 中以 `field` + `old_text` + `new_value` 出现；启发式规则候选（`details.requires_confirmation=true`，例如 `narrative_amount_scale`）只写入 `manual_review`，必须由用户确认后才可应用；阈值引用若数值等于解析出的边界会被标记 `partial`，不生成删除建议。`report_fixes` 复用 PM `literal_replacements` schema（`scope` / `old` / `new` / `expected_occurrences` / `evidence_ids`），`report_numeric_scale` 等报告规则通过 `details` 提供上述字段。`manual_review` 项必须包含 `required_fields`、`recommended_field`、`alternative_fields` 和空白的 `field`/`new_value`/`reason`；`recommended_field` 只是修正方向提示，不能替代用户填写具体值。排查 raw 证据、failure_kind 和 adjust/resume 的完整流程见 `docs/validation-guide.zh-CN.md`。
+- `data_ref_validation.rejected` 必须包含 `failure_kind`、`reason_code`、`report`、`closest_matches`、`suggestion`，必要时包含 `suggestion_adjustment`；日志按角色分组，直接显示报告值、证据值、quote 和修正建议。`tradingagents validation --run-id <run_id>` 汇总本次 run 的 data_refs/规则校验，并读取最新（或 `--attempt` 指定）报告审核 attempt，输出报告阶段校验结果与 `report_fixes`；`--suggest-corrections <path>` 生成 `adjustments` + `manual_review` + `report_fixes` 建议文件，供用户判断后交给 `tradingagents adjust --file`。规则级文本错误（如 `narrative_amount_scale`）在 `adjustments` 中以 `field` + `old_text` + `new_value` 出现；启发式规则候选（`details.requires_confirmation=true`，例如 `narrative_amount_scale`）只写入 `manual_review`，必须由用户确认后才可应用；阈值引用若数值等于解析出的边界会被标记 `partial`，不生成删除建议。`report_fixes` 复用 PM `literal_replacements` schema（`scope` / `old` / `new` / `expected_occurrences` / `evidence_ids`），`report_numeric_scale` 等报告规则通过 `details` 提供上述字段。`manual_review` 项必须包含 `required_fields`、`recommended_field`、`alternative_fields` 和空白的 `field`/`new_value`/`reason`；`recommended_field` 只是修正方向提示，不能替代用户填写具体值。排查 raw 证据、failure_kind 和 adjust/resume 的完整流程见 `docs/validation-guide.zh-CN.md`。
 - 校验不通过时当前 run 必须停止，不能带 rejected 数据继续下游；推荐流程是 `validation` 查看原因 -> 用户检查/修改建议 -> `adjust` 修正 -> `--resume` 从受影响角色之后继续。`adjust` 后下游缓存失效，原始角色输出只追加 `manual_adjustments`，不覆盖。
 - 同一 run 目录使用进程锁 `.run.lock` 保护：`run` / `run --resume` 启动时获取，`adjust` 获取失败时拒绝执行并提示先停止运行。锁基于操作系统文件锁，进程退出自动释放；诊断信息写入 `.run.lock.info`。不要在 run 执行期间并发 adjust。
 - 项目级 skills 在 `run --resume` 前必须运行 `skills/run-audit/scripts/assess_resume.py`；`resume_allowed=false` 时不得续跑。必需证据无法获取（例如 HK/Yahoo 数据缺口）时报告缺失类型并停止，不得循环 resume。skills 不得设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`、修改 `.env` 或用 validation-only 绕过校验门禁。

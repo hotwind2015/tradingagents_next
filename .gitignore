@@ -222,8 +222,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-tests/
-plugins/
+/plugins/
 runs/
 
 .zed/

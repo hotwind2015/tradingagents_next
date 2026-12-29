@@ -3,8 +3,9 @@
 > 用于 v1.0 发版前的真实 run 测试。测试 session 和实现 session 通过
 > `session-bridge` 交互；本目录保存可提交的测试结论、bug 记录和发版证据。
 >
-> 当前轮次：[`v1.0/README.md`](v1.0/README.md)（Round 01–05 已完成；Round 05
-> V-005 逐项人工确认豁免专项通过，2/2 passed，0 open bug）
+> 当前轮次：[`v1.0/README.md`](v1.0/README.md)（Round 01–08、10、11、12 均已通过；
+> Round 09 因网络中断放弃；Round 11 13/13 美股 `en-US` 通过；Round 12 九只 A 股
+> 9/9 通过；§6.8.9 校验方向调整验收见 [`v1.0/data-refs-direction/README.md`](v1.0/data-refs-direction/README.md)）
 
 ## 1. 目录约定
 
@@ -36,7 +37,7 @@ docs/test-reports/
 
 ```text
 runs/<run_id>/                   # 证据、报告、日志、attempt（本地保留）
-tests/manual/round-01/           # 测试脚本（tests/ 不纳入 Git）
+tests/manual/round-01/           # 测试脚本（2026-12-29 起归档至 .planning/archive/tests-pre-normalization-20261229/，tests/manual 不纳入 Git）
 ```
 
 规则：

@@ -1,0 +1,60 @@
+id: BUG-DRD-010
+title: Cross-period derived formulas (YoY growth / cross-date sum) rejected period_mismatch unless output period is a text range
+status: fixed_verified
+severity: question
+run_id: 20261229_015408_dc45f9
+ticker: 002011
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: |
+  002011 全新运行 20261229_015408_dc45f9（2026-12-29 09:54 启动，证据 28 条 + 四位分析师完成）
+  在分析师校验阶段被 fundamentals_analyst 4 条 rejected 阻断下游，全部是合法跨期派生的
+  period_mismatch：
+  - r_revenue_yoy 营业总收入同比增速 10.735 %，formula
+    `(r_rev_2026Q3-r_rev_2025Q3)/r_rev_2025Q3*100`，inputs 为 2026Q3 与 2025Q3，
+    output period=2026Q3；报错“派生输出期间 2026Q3 与输入期间 2025Q3, 2026Q3 不一致”。
+  - r_attr_np_yoy 归母净利润同比增速 -5.283 %，formula 同上，inputs 2026Q3/2025Q3。
+  - r_ocf_yoy 经营现金流量净额同比增速 -18.894 %，formula 同上，inputs 2026Q3/2025Q3。
+  - r_zijin_cut_total_2025 紫金矿业投资(上海)有限公司可见公告减持合计 2109.98 万股，
+    formula `(r_zijin_cut_jan_2025+r_zijin_cut_dec9_2025+r_zijin_cut_dec13_2025)`，
+    inputs period 2025-01-21 / 2025-12-09 / 2025-12-13，output period=2025年；
+    报错“派生输出期间 2025年 与输入期间 2025-01-21, 2025-12-09, 2025-12-13 不一致”。
+  公式、输入 refs、量纲与数值本身都通过（校验在 period 检查处才失败）；仅把 4 条 period
+  改成区间文本（`2025Q3~2026Q3`、`2025-01-21~2025-12-13` 或 `至` 分隔）后全部 verified。
+expected: |
+  讨论并确认跨期派生公式的 period 合同（当前实现要求输出 period 与所有输入 period 完全
+  一致，否则拒绝；仅 `~`/`至`/`to`/TTM 文本可绕过）：
+  1) 同比增速、跨日期加总等合法派生，输出期间天然只等于其中一个输入或覆盖多个输入；
+     模板仅写“the output period and basis must match the inputs”，未说明跨期须写成区间文本，
+     模型首轮普遍会写 2026Q3 / 2025年，导致每只标的都要人工 adjust period。
+  2) 可选方向（供代码/产品确认）：
+     a. 规则侧：允许输出 period 匹配至少一个输入 period（或为年份时覆盖年内所有输入日期），
+        同时对真正冲突（输出 period 与所有输入都不匹配，如输出 2025Q3 输入 2026Q3）继续拒绝；
+     b. 提示词侧：在 fundamentals_spec / validation-guide 明确要求同比/跨期加总的 period
+        使用区间文本（例如 `2025Q3~2026Q3`、`2025-01-21~2025-12-13`），并在错误文案中直接提示。
+  3) 保留现有严格性：不匹配的期间仍拒绝，不恢复旧宽松兼容。
+reproduction:
+- 'runs/20261229_015408_dc45f9/outputs/fundamentals_analyst.json：r_revenue_yoy、r_attr_np_yoy、r_ocf_yoy、r_zijin_cut_total_2025 及各自 inputs。'
+- '只读复验 tests/manual/data-refs-direction/out/_002011_new_reject_probe.txt：原 period 4 条 period_mismatch；改区间文本后 72 verified / 4 partial / 0 rejected。'
+evidence:
+  log: runs/20261229_015408_dc45f9/run.log
+  report: runs/20261229_015408_dc45f9/outputs/fundamentals_analyst.json
+  review: tests/manual/data-refs-direction/out/_002011_new_reject_probe.txt
+suspected_area: |
+  tradingagents/evidence/derived_refs.py::evaluate_derived_ref 期间检查（所有输入 period 必须等于
+  output period，range_like_output 仅识别 ~/至/to/TTM）；templates/analysts/fundamentals_spec.yaml
+  第 32 行派生说明未覆盖同比/跨期加总的 period 写法。
+impact: analysis
+owner: program
+created_at: '2026-12-29T10:15:00+08:00'
+notes: |
+  测试侧当前按文档合同将 4 条 period 改为区间文本后 adjust --file 并 resume，先完成 002011 报告
+  验收；若代码侧决定改规则或改提示词，请回复处理结论。非阻断：本 run 数值/公式/量纲均正确。
+verified_at: '2026-12-29'
+verification: 复测通过：新代码 session 修复 [PROGRAM_FIXED]（ho-20261229-101354，Option a）后，
+  输出 period 匹配至少一个输入 period 或年份覆盖输入日期即可通过。只读复验
+  runs/20261229_015408_dc45f9：原始模型 period（2026Q3 / 2025年）与当前区间文本均
+  72 verified / 4 partial / 0 rejected（4 条目标全部 verified）；真冲突反例仍拒绝
+  （r_revenue_yoy period=2024Q3、r_zijin_cut_total_2025 period=2024年 均 period_mismatch）；
+  44/44 反例矩阵（含 CX-DERIV-PERIOD-MISMATCH）与 selftest flow 11/11 通过。

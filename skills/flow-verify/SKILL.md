@@ -42,3 +42,8 @@ finalize, or `tradingagents status`.
 - It must not require provider credentials or network access.
 - Do not modify validation rules or report content just to make a scenario pass.
 - Add new scenarios when a new flow phase or resume path becomes supported.
+- The suite covers both direct-reference validation (including approximate,
+  direction-inferred sign, and source_path recovery) and strict derived
+  validation (correct formula and rejected formula/input/dimension/period
+  errors); a failure there means the offline flow regression is no longer
+  compatible with the current `data_refs` contract.

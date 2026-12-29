@@ -46,7 +46,13 @@
 > 无豁免）后 resume1 exit=0，报告定稿（英文正文 0 CJK、披露齐全、文件名/HTML lang canonical、PM attempt 1
 > approved）；真实证据记录列表最新在前/日期范围/coverage 契约通过（`analyze_phase_b.py` 78/78）。0 程序 bug /
 > 0 open bug；2 项非阻断观察（resume 补齐 ev-0029 未被缓存分析师引用；`report_generator.json.narrative` 硬编码
-> 中文短摘要）+ V-016 已知延后项/测试 reason 中文说明已记录，交主 session 判断。
+> 中文短摘要）+ V-016 已知延后项/测试 reason 中文说明已记录，交主 session 判断。Round 11 NVIDIA 模型
+> 美股 `en-US` 回归（2026-12-23~24）13/13 passed，XOM 全新重跑定稿、V-064 引用幻觉未复发；BUG-R11-001/002/003
+> 已修复；失败样本 `20261224_085903_cacfc4` 原样保留。Round 12 Qwen/混元/deepseek 模型 A 股 `zh-CN`
+> 回归（2026-12-25~26）9 只全部通过（9/9），BUG-R12-001~004 已修复，独立审计发现 B-01/V-067、
+> B-02/V-068、D-01/V-069（部分改进），修复提交 `4bc6c00`、`5f6c27d`、`5b81731`、`1421cc4`。2026-12-29
+> §6.8.9 校验方向调整验收通过：BUG-DRD-001..012 全部 `fixed_verified`，四只全新真实 run（300308、600392、
+> 002011、AAPL 英文）报告审计通过且 `rejected=0`；详见 [`data-refs-direction/README.md`](data-refs-direction/README.md)。
 
 ## 轮次索引
 
@@ -62,6 +68,9 @@
 | [round-08](round-08/README.md) | XOM 新标的端到端真实测试（美股能源） | XOM（zh-CN，`20261218_041222_f59982`） | 已完成（端到端 passed / 22 项证据修订 / 1 轻量 i18n 覆盖遗漏交接 / 0 open bug） |
 | [round-09](round-09/README.md) | 提示词数值单位规则加固效果验证 | ORCL（zh-CN，`20261218_084016_af7fa7`） | abandoned（网络中断 Connection error；3 分析师已完成，首轮 7 scale+3 not_found；0 程序 bug；用户 2026-12-19 决定放弃该 run，不续跑、不标记通过） |
 | [round-10](round-10/README.md) | followup5 语言注册表/漂移 + followup6 记录列表排序/日期覆盖合并测试 | 阶段 A 离线复核 + AMZN（en-US，`20261219_120121_3daf43`） | 已完成（阶段 A 65/65；AMZN en-US run 经 3 项证据修订 + resume 通过、报告定稿、78/78 检查；0 open bug；2 项观察待主 session 判断） |
+| [round-11](round-11/README.md) | NVIDIA 模型美股 `en-US` 回归（金额 10x 观察） | 13 只美股：AAPL、AMZN、DRI、FUTU、GS、INTC、JNJ、JPM、NVDA、ORCL、SPCX、TSLA、XOM | 已完成（13/13 passed；XOM 全新重跑 `20261224_114410_784e65` 定稿、V-064 引用幻觉未复发；BUG-R11-001/002/003 已修复；失败样本 `20261224_085903_cacfc4` 原样保留） |
+| [round-12](round-12/README.md) | Qwen/混元/deepseek 模型 A 股 `zh-CN` 回归 | 9 只 A 股：600519、300750、600036、601138、300432、002959、301018、000973、000908 | 已完成（9/9 passed；BUG-R12-001~004 修复，审计发现 B-01/V-067、B-02/V-068、D-01/V-069 部分改进；修复提交 `4bc6c00`、`5f6c27d`、`5b81731`、`1421cc4`） |
+| [data-refs-direction](data-refs-direction/README.md) | §6.8.9 校验方向调整（直接引用绑定证据、派生严格复算）分类矩阵 + 全新真实重跑与报告审计 | 300308、600392、002011（zh-CN）+ AAPL（en-US） | 已验收通过（2026-12-29）：BUG-DRD-001..012 全部 `fixed_verified`；44/44 反例、flow selftest 11/11、pytest 380 passed、i18n 754/754；四只新 run `rejected=0` 报告审计通过（`20261228_113750_b33b0a`、`20261228_151509_88f7b7`、`20261229_015408_dc45f9`、`20261228_131648_8365a3`）；非阻断观察项已记录 |
 
 ## 执行规则
 
@@ -96,7 +105,10 @@
   final.md sha=full_sha256、adjustment_log.count=22 一致；run.log 28 条 27 条本地化、
   1 处 langchain_base 格式修复框架句英文未本地化（轻量 TEST_ISSUE 交接、非阻断）
 - [x] 每轮环境记录完整（session、模型、OpenCode、Python/OS、commit、配置、数据源）
-- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05/06/07/08 均 0 open）
+- [x] 每轮 bug 状态为 fixed / wontfix / retest，且有结论（Round 01/02/03/04/05/06/07/08/11/12 均 0 open）
+- [x] Round 11 NVIDIA 模型美股 `en-US` 回归 13/13 passed（XOM 全新重跑定稿、BUG-R11-001/002/003 已修复）
+- [x] Round 12 Qwen/混元/deepseek 模型 A 股 `zh-CN` 回归 9/9 passed（BUG-R12-001~004 已修复）
+- [x] §6.8.9 校验方向调整验收通过（2026-12-29）：BUG-DRD-001..012 全部 `fixed_verified`；44/44 反例矩阵、flow selftest 11/11、pytest 380 passed、i18n 754/754；四只全新真实 run（300308、600392、002011、AAPL 英文）报告审计通过且 `rejected=0`
 - [x] 已知限制与 release notes 一致
 
 ## Bug 汇总
@@ -124,6 +136,25 @@
 | R04-BUG-003 | 04 | en-US finalize still blocked: analysis_issues gate ignores _issue_addressed, 10 fully-fixed analysis issues still fail finalize | fixed |
 | R08-ISSUE-001 | 08 | langchain_base output-format-repair log sentence not localized (followup2 same-pattern coverage gap, non-blocking) | fixed / verified (followup3, 2026-12-18) |
 | R08-FU3-OBS-001 | 08 | 3 remaining log_exception frames hardcoded English (exception paths, not triggered in real run, non-blocking) | fixed / verified (followup4, 2026-12-18) |
+| BUG-R11-001 | 11 | Deterministic NVIDIA Connection error at market_analyst LLM request #3 (AAPL en-US) | fixed |
+| BUG-R11-002 | 11 | `assess_resume.py` stale `impact=analysis` gate blocks resume after user-approved draft correction invalidates PM review cache (V-047) | fixed |
+| BUG-R11-003 | 11 | V-045 streaming config inert on `.invoke()` call paths; NVIDIA ~30s Connection error recurs at PM review (V-049) | fixed |
+| BUG-R12-001 | 12 | `units.yaml` quantity whitelist lacks `辆/千辆/万辆/亿辆`, false `unsupported_unit` on valid vehicle-count data_refs | fixed |
+| BUG-R12-002 | 12 | `_threshold_claims` misparses Chinese `成/成数` wording (`接近九成`): bound 9.0 instead of 90 -> false `value_not_found` | fixed |
+| BUG-R12-003 | 12 | `profit_attribution` false-positives on numeric substrings and ratio refs | fixed |
+| BUG-R12-004 | 12 | `source_path` resolution uses raw ascending record order while evidence tools return newest-first, causing false mismatch | fixed |
+| BUG-DRD-001 | data-refs-direction | `_label_matches_basis` rejected non-net-profit labels under `basis=consolidated` (`basis_mismatch`) | fixed_verified |
+| BUG-DRD-002 | data-refs-direction | `RECORD_DATE_KEYS` missing `报告日`; akshare financial CSV period misjudged `source_path_mismatch` | fixed_verified |
+| BUG-DRD-003 | data-refs-direction | Direction-word opposite-sign check hurt magnitude metrics and unsigned counts/durations; ignored negative numbers in quote | fixed_verified |
+| BUG-DRD-004 | data-refs-direction | Threshold claims (`超百家` etc.) parsed but not consumed on direct path -> `value_not_found` | fixed_verified |
+| BUG-DRD-005 | data-refs-direction | `--suggest-corrections` emitted placeholder `adjustments` for non-unique derived rejections | fixed_verified |
+| BUG-DRD-006 | data-refs-direction | `元/股` direct reference rejected (`r17`/`r_eps`/`r_bvps`) | fixed_verified |
+| BUG-DRD-007 | data-refs-direction | `basis=attributable` falsely rejects per-share and deducted-profit labels without explicit 归母 marker | fixed_verified |
+| BUG-DRD-008 | data-refs-direction | Derived validation rejects equivalent quarter/date periods and mixed source-category basis labels | fixed_verified |
+| BUG-DRD-009 | data-refs-direction | `source_path` date check false-rejects transaction records whose period matches 变动期间 | fixed_verified |
+| BUG-DRD-010 | data-refs-direction | Cross-period derived formulas (YoY growth / cross-date sum) rejected `period_mismatch` unless output period is a text range | fixed_verified |
+| BUG-DRD-011 | data-refs-direction | `低开/高开` direction words missing from negative/positive patterns; signed 涨跌幅 refs falsely rejected | fixed_verified |
+| BUG-DRD-012 | data-refs-direction | Plain Chinese word 「计算」 in quote misroutes direct refs to derived path and rejects them | fixed_verified |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 
@@ -135,6 +166,7 @@
 - 慢速 provider 默认 `models.deep.request_timeout` 为 600s，可用 `--set` 覆盖。
 - `narrative_amount_scale` 为启发式 warning（非阻断、`requires_confirmation=true`）：大型财报数字池的扁平匹配已收紧 plain 容差，但随机金额仍可能巧合命中；不得据此自动改写数值。metric-aware 金额匹配因跨数据源字段/口径不统一暂不排期（候选方案见 `docs/analysis-roadmap.zh-CN.md` §6.6）。
 - `data_refs.value` 合同要求单个数字；模型输出区间字符串（如 `376-410`）或文本（如公司全称）时角色会校验失败并中止，提示词与 output_repair 已显式约束，但原生区间 schema（`value_max`）未实现，留作候选。
+- §6.8.9 校验方向调整后的已知非阻断观察项（详见 [`data-refs-direction/README.md`](data-refs-direction/README.md)）：英文报告模板免责声明硬编码中文（`templates/report/*/report_spec.yaml`）；`走低/走高` 等方向词及英文 `open lower/higher` 未纳入方向推断；`计算方式` 类派生标记易误判；300308 表格行 `元/股` 裸数字 `source_path`。这些项均不阻断校验，留待发版后按需处理。
 
 ## 发版引用
 

@@ -127,6 +127,42 @@ def _manifest(run_dir: Path, ticker: str = "TSLA") -> EvidenceView:
     return EvidenceView(manifest.items, raw_dir)
 
 
+def _manifest_payload(
+    run_dir: Path,
+    payload: dict[str, Any],
+    *,
+    evidence_type: str = "news_raw",
+    ticker: str = "TEST",
+) -> EvidenceView:
+    raw_dir = run_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "ev-0001.json").write_text(
+        json.dumps({"raw_payload": payload}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    item = EvidenceItem(
+        evidence_id="ev-0001",
+        evidence_type=evidence_type,
+        provider="selftest",
+        method="fixture",
+        summary="selftest evidence",
+        raw_ref="raw/ev-0001.json",
+        fetched_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+    )
+    manifest = EvidenceManifest(
+        run_id=run_dir.name,
+        recipe_id="selftest",
+        recipe_version="1",
+        ticker=ticker,
+        items=[item],
+    )
+    (run_dir / "evidence_manifest.json").write_text(
+        manifest.model_dump_json(),
+        encoding="utf-8",
+    )
+    return EvidenceView(manifest.items, raw_dir)
+
+
 def _write_role(run_dir: Path, role_id: str, **fields: Any) -> None:
     outputs = run_dir / "outputs"
     outputs.mkdir(parents=True, exist_ok=True)
@@ -459,6 +495,134 @@ def _scenario_validation_only_finalize(
     ], {"run_dir": str(run_dir), "final": result.fields["generated_files"][0]}
 
 
+def _scenario_data_refs_direct(workdir: Path) -> tuple[list[AssertionResult], dict[str, str]]:
+    from tradingagents.evidence.data_refs import validate_output_data_refs
+
+    run_dir = workdir / "run"
+    run_dir.mkdir()
+    view = _manifest_payload(
+        run_dir,
+        {
+            "articles": [
+                {"summary": "示例公司（TEST.SZ）跌6.38%，较历史高点回撤超70%"},
+                {"summary": "首批千万级订单成功交付"},
+            ]
+        },
+    )
+    output = RoleOutput(
+        role_id="news_analyst",
+        fields={
+            "data_refs": [
+                {
+                    "ref_id": "r_negative",
+                    "metric": "涨跌幅",
+                    "value": -6.38,
+                    "unit": "%",
+                    "period": "2026-12-26",
+                    "basis": "company",
+                    "evidence_ids": ["ev-0001"],
+                    "quote": "示例公司（TEST.SZ）跌6.38%",
+                },
+                {
+                    "ref_id": "r_approx",
+                    "metric": "order_scale",
+                    "value": 1000,
+                    "unit": "万元",
+                    "period": "2026-12-26",
+                    "basis": "company",
+                    "evidence_ids": ["ev-0001"],
+                    "quote": "首批千万级订单成功交付",
+                },
+            ]
+        },
+    )
+    validation = validate_output_data_refs(output, view, "news_analyst", log=False)
+    return [
+        _expect("status", validation["status"], "partial"),
+        _expect("rejected", validation["rejected"], []),
+        _expect("partial", sorted(validation["partial"]), ["r_approx", "r_negative"]),
+        _expect_true("downstream_allowed", validation["downstream_allowed"]),
+        _expect("threshold_claim_count", len(validation["threshold_claims"]), 1),
+    ], {"run_dir": str(run_dir)}
+
+
+def _scenario_data_refs_derived_strict(
+    workdir: Path,
+) -> tuple[list[AssertionResult], dict[str, str]]:
+    from tradingagents.evidence.data_refs import validate_output_data_refs
+
+    run_dir = workdir / "run"
+    run_dir.mkdir()
+    view = _manifest_payload(
+        run_dir,
+        {"归母净利润": 100000000.0},
+        evidence_type="fundamentals_raw",
+    )
+    base_ref = {
+        "ref_id": "base",
+        "metric": "归母净利润",
+        "value": 100000000.0,
+        "unit": "元",
+        "period": "2026Q3",
+        "basis": "attributable",
+        "evidence_ids": ["ev-0001"],
+        "quote": "归母净利润 100000000.0",
+    }
+    good = RoleOutput(
+        role_id="fundamentals_analyst",
+        fields={
+            "data_refs": [
+                base_ref,
+                {
+                    "ref_id": "double",
+                    "metric": "two_x",
+                    "value": 200000000.0,
+                    "unit": "元",
+                    "period": "2026Q3",
+                    "basis": "attributable",
+                    "evidence_ids": ["ev-0001"],
+                    "formula": "base * 2",
+                    "inputs": ["base"],
+                },
+            ]
+        },
+    )
+    good_validation = validate_output_data_refs(
+        good, view, "fundamentals_analyst", log=False
+    )
+    bad = RoleOutput(
+        role_id="fundamentals_analyst",
+        fields={
+            "data_refs": [
+                base_ref,
+                {
+                    "ref_id": "wrong",
+                    "metric": "two_x",
+                    "value": 200000000.0,
+                    "unit": "元",
+                    "period": "2026Q3",
+                    "basis": "attributable",
+                    "evidence_ids": ["ev-0001"],
+                    "formula": "base / 100",
+                    "inputs": ["base"],
+                },
+            ]
+        },
+    )
+    bad_validation = validate_output_data_refs(
+        bad, view, "fundamentals_analyst", log=False
+    )
+    bad_rejection = bad_validation["rejected"][0] if bad_validation["rejected"] else {}
+    return [
+        _expect("good_status", good_validation["status"], "verified"),
+        _expect("good_verified", sorted(good_validation["verified"]), ["base", "double"]),
+        _expect("bad_status", bad_validation["status"], "rejected"),
+        _expect("bad_failure_kind", bad_rejection.get("failure_kind"), "derived_unverified"),
+        _expect("bad_reason_code", bad_rejection.get("reason_code"), "value_mismatch"),
+        _expect_true("bad_downstream_blocked", not bad_validation["downstream_allowed"]),
+    ], {"run_dir": str(run_dir)}
+
+
 SCENARIOS: list[tuple[str, str, Callable[[Path], tuple[list[AssertionResult], dict[str, str]]]]] = [
     ("status_created", "empty run", _scenario_status_created),
     ("status_analysts_partial", "partial analyst outputs", _scenario_status_partial),
@@ -469,6 +633,8 @@ SCENARIOS: list[tuple[str, str, Callable[[Path], tuple[list[AssertionResult], di
     ("status_blocked", "blocked downstream", _scenario_status_blocked),
     ("adjust_invalidates_downstream", "adjust cache invalidation", _scenario_adjust_invalidates),
     ("validation_only_finalize", "validation-only finalize", _scenario_validation_only_finalize),
+    ("data_refs_direct", "direct data_refs partial", _scenario_data_refs_direct),
+    ("data_refs_derived_strict", "strict derived validation", _scenario_data_refs_derived_strict),
 ]
 
 

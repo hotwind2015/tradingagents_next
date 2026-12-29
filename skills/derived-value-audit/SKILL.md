@@ -23,12 +23,11 @@ tradingagents status --run-id <run_id> --format json
 tradingagents validation --run-id <run_id>
 ```
 
-Read `outputs/<role>.json` only for roles that have `data_refs` with a non-empty
-`formula`, or where validation mentions:
-
-```text
-derived fact was not independently recomputed
-```
+Read `outputs/<role>.json` for roles that have `data_refs` with a non-empty
+`formula`/`inputs`, or where validation reports `derived_unverified` (for example
+`formula_invalid`, `input_missing`, `dimension_mismatch`, `period_mismatch`,
+`basis_mismatch`, `value_mismatch`, `unit_mismatch`, `unknown_unit`,
+`precision_unverified`, or `cycle`).
 
 ### 2. Run the deterministic audit
 
@@ -38,15 +37,24 @@ derived fact was not independently recomputed
   --output runs/<run_id>/derived_audit_<timestamp>.json
 ```
 
-The script:
+The script reuses `tradingagents/evidence/derived_refs.py` — the same strict
+evaluator used by runtime `data_refs` validation — so the audit and runtime
+cannot drift apart. It:
 
 - builds a per-role `ref_id -> formula/inputs/value` graph;
-- evaluates only simple arithmetic (`+ - * /`, parentheses, ref names);
-- recursively recomputes nested formulas in dependency order;
-- compares the computed result with the stored value;
-- reports dependents and possible narrative mentions.
+- evaluates plain arithmetic (`+ - * /`, unary minus, parentheses, numbers and
+  input ref names; `×`/`÷` and full-width operators normalized);
+- recursively recomputes nested formulas in dependency order and detects cycles;
+- enforces the shared unit/dimension algebra (registered units only; unknown
+  units may only appear as cancelling same-unit ratios), period/basis
+  alignment, and approximate-input precision rules;
+- compares the computed result with the stored value using the shared
+  tolerance (relative 1% / percent absolute 0.01, so 10x errors never pass);
+- reports `reason_code`, `detail`, `context`, dependents, and possible
+  narrative mentions.
 
-It does not guess formulas, convert mixed units, or write role outputs.
+It does not guess formulas, invent inputs, convert unregistered units, or write
+role outputs.
 
 ### 3. Interpret findings with the LLM
 
@@ -101,8 +109,12 @@ Use the existing `adjust --file` schema:
 }
 ```
 
-For a wrong formula, use `field: "formula"` or `field: "inputs"` instead of
-`value`. Keep `evidence_ids` consistent with the original refs.
+For a wrong formula, use `field: "formula"`, `field: "inputs"`, or
+`field: "unit"` instead of `value` (for example fix an unregistered input unit
+or mismatched output unit). Keep `evidence_ids` consistent with the original
+refs. Formula, dimension, period, basis, and precision errors are corrected by
+rewriting `formula`/`inputs`/`value`/`unit`; do not use `--allow-unverified`
+(or a V-005 exemption) to bypass them.
 
 ### 5. Preview and ask for confirmation
 
@@ -151,7 +163,8 @@ ticker unsupported.
 ## References
 
 - `AGENTS.md` §9/§12: data_refs, validation, adjust/resume boundaries
-- `docs/validation-guide.zh-CN.md` §5.2: derived value partial semantics
+- `docs/validation-guide.zh-CN.md` §5.2: strict derived validation semantics
+- `tradingagents/evidence/derived_refs.py`: shared evaluator used by the script
 - `docs/user-faq.zh-CN.md` Q13.1: derived value correction order
 - `docs/manual-review.zh-CN.md`: adjust workflow and audit rules
 

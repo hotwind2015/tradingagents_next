@@ -26,6 +26,28 @@ what to fix before resuming.
    - `adjustments`: safe, verifiable corrections
    - `manual_review`: items that need a human decision (unit, basis, period, formula, ambiguous 10x); each item defaults to `allow_unverified: false`
 
+   Interpret a rejection by its `failure_kind` and `[reason_code]`:
+   - Direct references (`unit_dimension_mismatch`, `precision_unverified`,
+     `value_scale_mismatch`, `value_scale_ambiguous`, `basis_mismatch`,
+     `source_path_mismatch`, `value_not_found`, `evidence_unavailable`):
+     fix the value, unit, quote, or `source_path` from the cited evidence.
+     A `partial` status from approximate/threshold wording (`近九成`
+     `千万级` `近52万手`), direction-inferred sign (`跌6.38%`), equivalent
+     units, or recovered `source_path` is non-blocking; keep that wording
+     qualitative in the narrative and do not rewrite it into a more precise
+     number. `precision_unverified` means the claim invented more precision
+     than the evidence gives — correct `value` to the source anchor or add a
+     supported `formula`/`inputs`.
+   - Derived calculations (`derived_unverified` with `[formula_invalid]`,
+     `[input_missing]`/`[unbound_names]`, `[dimension_mismatch]`,
+     `[unit_mismatch]`, `[period_mismatch]`, `[basis_mismatch]`,
+     `[value_mismatch]`, `[precision_unverified]`, `[cycle]`):
+     fix `formula`/`inputs`/`value`/`unit` as suggested by
+     `suggestion_adjustment` (plain arithmetic with exact input ref_ids,
+     registered units, aligned period/basis). Never exempt a formula,
+     dimension, period, or precision error with `--allow-unverified`; use the
+     correction path instead.
+
 4. Preview, do not apply immediately:
 
    ```bash
@@ -69,6 +91,11 @@ what to fix before resuming.
 - Never use `--allow-unverified` to save a value that contradicts the evidence;
   it is a per-item human exemption only for evidence that is unreadable/missing
   or parser-limited but confirmed by the user.
+- Formula, dimension, period, basis, and precision errors in derived refs are
+  fixed by editing `formula`/`inputs`/`value`/`unit`, not by exemption.
+  Direct-reference `precision_unverified` is fixed by restoring the source
+  anchor value and keeping the qualitative wording, or by adding supported
+  `formula`/`inputs`.
 - When the user explicitly confirms such a ref, set `confirmed: true` and
   `allow_unverified: true` on that one `manual_review` item only, keep the
   original value/evidence_ids, fill `reason`, preview with `--dry-run`, then

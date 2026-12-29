@@ -172,6 +172,8 @@ Long-form report generation and per-claim evidence citation put a premium on lon
 
 Language also matters because the report is written in the target output language: English reports (`--lang en-US`) benefit from models with stronger English comprehension and writing (for example ChatGPT/GPT or Claude), while Chinese reports (`--lang zh-CN`, the default) benefit from models with stronger Chinese capability (for example Qwen or DeepSeek). Combine this with the long-context, instruction-following, and number-stability considerations above; no single model is best for every language or provider.
 
+**Recommended data source + report language combinations**: AKShare for A-shares with Chinese reports (`zh-CN`, the default of `config/default_cn.yaml`); Yahoo/yfinance + FRED for US stocks with English reports (`--lang en-US`). Cross-language reports (for example an English report on A-shares) are not recommended: unit, quantifier, and terminology conversions cannot be exhaustively covered and tend to introduce expression drift. See [`docs/configuration.zh-CN.md`](docs/configuration.zh-CN.md) §4.1 (Chinese).
+
 > **Testing note**: In this project's testing, NVIDIA `nemotron-3-ultra-550b-a55b` showed number magnification (for example 17.32 亿元 written as 173.2 亿元), unit/period copying drift, and shorthand citations such as `ev-0002/03` on long reports. This observation is specific to this project's long-report scenario and is not a general verdict on the model's capabilities. The platform's `data_refs`, `report_numeric_scale`, and citation checks catch these issues, but they increase manual review and correction effort. If you use this model or a similar one, prefer a stronger model for the `deep` tier, keep blocking validation enabled, and spot-check amounts, units, and citations in the final report.
 
 ### Custom Configuration and Plugins
@@ -182,7 +184,7 @@ Pass a YAML recipe with `--config` and load custom plugins with `--plugin-dir`:
 tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir=./my_plugins
 ```
 
-See the [Plugin Development Guide](docs/plugin-development.md) for complete provider, LLM, and role examples, Jinja2 templates, and a Mock recipe. The local `tests/` and `plugins/` example directories are not published to GitHub, so the guide includes examples that you can copy into your own directories.
+See the [Plugin Development Guide](docs/plugin-development.md) for complete provider, LLM, and role examples, Jinja2 templates, and a Mock recipe. The tracked `tests/` suite (excluded from the distributed package) and the `plugins/` example directory are not published inside the PyPI package, so the guide includes examples that you can copy into your own directories.
 
 See the [analysis roadmap](docs/analysis-roadmap.zh-CN.md) (Chinese) for the planned PM orchestration modes, Research Manager debate subgraph, and professional analyst expansion.
 

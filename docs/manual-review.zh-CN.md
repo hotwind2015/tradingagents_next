@@ -11,7 +11,7 @@
 - 你发现报告中的数值、单位、期间或口径与证据不一致
 - 你想在重新运行前修正某个角色的 `data_refs` 或文本结论
 
-`partial`（期间/口径未完全核实）默认只记录 warning，不一定需要人工修正；如果它影响关键结论，建议处理。
+`partial`（近似/阈值引用、方向推断、路径唯一恢复、情景假设、派生输入近似、人工确认豁免等）默认只记录 warning，不一定需要人工修正；如果它影响关键结论，建议处理。直接引用不再因单位未注册而阻断；派生计算（`formula` / `inputs`）由程序严格复算，公式、量纲、期间或结果错误会 `rejected` 并带 `reason_code` 与重算建议。
 
 ## 2. 先定位问题
 
@@ -57,7 +57,7 @@ tradingagents validation --run-id <run_id> \
 文件包含：
 
 - `adjustments`：可以自动修正的项，例如 10x 数值错误；规则级文本错误（如 `narrative_amount_scale`）也会以 `field` + `old_text` + `new_value` 出现
-- `manual_review`：需要人工判断的项，例如单位不识别、口径不清、派生值缺公式、阈值引用数值与边界不一致
+- `manual_review`：需要人工判断的项，例如口径不清、派生值缺公式或输入、证据存在多个候选值、直接引用无法自动定位
 
 ### 3.2 检查并填写 `manual_review`
 
@@ -95,7 +95,7 @@ tradingagents validation --run-id <run_id> \
 
 规则级文本错误（例如 `narrative_amount_scale` 报出的 10x 金额）会在 `adjustments` 中以 `field` + `old_text` + `new_value` 的形式出现，可直接预览和应用，不需要手工改输出文件。
 
-派生字段的 `formula` / `inputs` 正确、但 `value` 是旧值，或下游派生字段引用了错误结果时，需要先修基础派生字段，再修依赖字段和 narrative；完整示例见 [`user-faq.zh-CN.md`](user-faq.zh-CN.md) Q13.1。
+派生字段的 `formula` / `inputs` 正确、但 `value` 是旧值，或下游派生字段引用了错误结果时，校验会直接判 `rejected`（`derived_unverified` + `reason_code`）；按 `suggestion_adjustment` 先修基础派生字段，再修依赖字段和 narrative。完整示例见 [`user-faq.zh-CN.md`](user-faq.zh-CN.md) Q13.1。
 
 ### 3.2.2 人工确认豁免（机器无法验证、但人工确认正确）
 
