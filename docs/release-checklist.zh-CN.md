@@ -90,7 +90,7 @@
 ## 4. 发版说明
 
 - [x] 中英文 release notes 成对存在（`docs/release-notes/1.0.0.md` / `1.0.0.zh-CN.md` 正式版；索引 `docs/release-notes/README.md`）
-- [x] 章节、统计口径、命令和数字一致（2026-12-29 已按当前范围刷新并双语对齐：基线 `0.4.0` `e024875` → `1421cc4` 已提交范围 84 commits / 250 files / +37,400 −1,430；增删含仓库内测试报告；未提交工作区与发版提交由打 tag 时按最终提交刷新统计；双语章节与数字已核对）
+- [x] 章节、统计口径、命令和数字一致（2026-12-29 已按发版提交 `8bf5004` 刷新并双语对齐：基线 `0.4.0` `e024875` → `8bf5004` 已提交范围 85 commits / 337 files / +59,044 −1,782；增删含 §6.8.9 代码/测试、东财客户端、发版文档、`tests/` 与仓库内测试报告；双语章节与数字已核对）
 - [x] 已补齐 Round 11（13/13 美股 NVIDIA `en-US`）、Round 12（9/9 A 股 Qwen/混元/deepseek `zh-CN`）、§6.8.9 校验方向调整、派生求值器 `derived_refs.py`、`_em_client.py` 东财直连、`curl-cffi>=0.17.1` 依赖、流式传输与 `request_timeout=600s` 默认值、`tests/` 规范化纳入 Git
 - [x] 明确预览版/正式版状态（正式发布 `1.0.0`；tag 与 GitHub Release 待用户确认后创建）
 - [x] 已知限制与 roadmap 延后项一致（HK unsupported、`narrative_amount_scale` 启发式、metric-aware、V-004 区间 schema、period 绑定缺口、§6.7 报告数值审核、§6.9 发版后校验机制重构、§6.8.9 非阻断观察项、AKShare 备用源、A 股数据覆盖、流式传输与超时默认值、`tests/` 纳入 Git 的边界等）
