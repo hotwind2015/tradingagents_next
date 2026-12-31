@@ -11,6 +11,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 
 当前进展（2026-12-31）：
 
+- **全流程分析 skill `full-run` 落地（2026-12-31）**：`skills/full-run/SKILL.md` + `scripts/full_pipeline.py`，提供 `prepare`（市场/配置/语言建议、跨语言警告、blocking 预检、HK/未知标的拒绝）与 `run`（`run` → `status` → `assess_resume` 闸门 → `validation --suggest-corrections` → 确认后 `adjust --file` → `report-finalize-triage` → `run --resume` → 最终报告与 `full_run_summary_*.json/.md`）。默认不自动修改（停在 `confirmation_required` 并输出候选文件），`--auto-apply` 仅应用无歧义调整（不含 `allow_unverified` / `manual_review`）；不直接调用 provider/LLM、不改 `.env`/`runs/`、不使用 `--allow-unverified`、不循环 resume；新增 `tests/skills/test_full_pipeline.py`（11 cases）。
 - **Round 13（2026-12-29~30）10 只标的 §6.8.9 校验方向回归全部通过（10/10 passed）**：5 旧（300432、600036、000973、JPM、XOM）+ 5 新（000333、600276、KO、CAT、PFE），A 股 `zh-CN` 5 只 + 美股 `en-US` 5 只；默认阻断、0 豁免、未用 `--allow-unverified`、未手改 `runs/`；累计 125 条 rejected 全部按 AGENTS.md §6.0.1 分类处理（`model_error` 走 `adjust --file`，校验器误拒/工具缺陷登记 BUG 由实现 session 最小修复）。BUG-R13-001..021 中 20 个 `fixed_verified`，BUG-R13-009 维持 `open`（observation：`units.yaml` ratio 维度与派生无量纲，归 §6.9）；涉及 `data_refs.py`（直接引用单位/计数/方向/窗口匹配）、`derived_refs.py`（字面 0 维度中性、纯比率跨口径、`name=value` 常量）、`record_dates.py`（累计季度/中文日期/财报期标签）、`adjustments.py`（`fields` 原子多字段、清空 `formula`/`inputs`）、`report/validation.py`（`occurrence=all` leftover 按最终报告判定）、i18n 与 `tests/`。详见 [`test-reports/v1.0/round-13/README.md`](test-reports/v1.0/round-13/README.md)；修复后修复批次全量 pytest 654 passed、flow selftest 11/11、i18n 755/755 对齐。
 - **§6.8.9 校验方向调整已验收通过（2026-12-29）**：`record_dates.py`（日期归一化与视图排序）、`derived_refs.py`（严格派生求值器：AST 白名单、量纲代数、期间/口径、近似输入精度、容差）、`data_refs.py`（单一入口：绑定 → 情景假设 → 派生 → 直接引用；直接引用移除 `_unit_supported()` 门禁、未知单位字面匹配、近似/阈值/方向/路径恢复 `partial`、跨维度/精度/10x 拒绝、`reason_code` 与 `suggestion_adjustment`）、i18n 双语（`validation.data_refs.*` 41→69 key，全套 754/754 对齐）、CLI/内置规则/skills（`derived-value-audit` 复用 `derived_refs.py`）、5 个分析师模板与 Reporter/PM 提示词、`flow_selftest`（11 场景）均已同步；`report_numeric_scale._collect_refs` 保持仅 `verified`，无新增报告终检阻断规则。验证资产：`docs/test-reports/v1.0/data-refs-direction/`（分类验证矩阵 A/B/C、程序层回归报告）与 44 条正反例矩阵（归档前位于 `tests/manual/data-refs-direction/counterexamples.json`，现归档于 `.planning/archive/tests-pre-normalization-20261229/`）。验收结果：BUG-DRD-001..012 全部 `fixed_verified`；44/44 反例、flow selftest 11/11、pytest 380 passed、i18n 754/754 对齐；四只全新真实 run 全部通过报告审计且 `rejected=0`（300308 `20261228_113750_b33b0a`、600392 `20261228_151509_88f7b7`、002011 `20261229_015408_dc45f9`、AAPL 英文 `20261228_131648_8365a3`）。旧 run 丢弃不做迁移。非阻断观察项（AAPL 英文报告免责声明模板硬编码中文、`走低/走高` 与英文方向词、`计算方式` 标记、300308 表格行 `元/股` 裸数字路径）记录在 `docs/test-reports/v1.0/data-refs-direction/README.md`。用户文档（`README.zh-CN.md`、`README.md`、`docs/user-guide.zh-CN.md`、`docs/configuration.zh-CN.md`、`docs/user-faq.zh-CN.md`、`docs/manual-review.zh-CN.md`）已同步校验方向说明与默认同语言报告组合。
 - **tests 规范化与纳入 Git（2026-12-29）**：原 `tests/` 整体归档至 `.planning/archive/tests-pre-normalization-20261229/`（独立仓库，不入主仓库）；主仓库重建规范 pytest 测试集并通过 `.gitignore` 取消整目录忽略，详见 `AGENTS.md` §6。规范化后 `pytest -q tests` 全量 **584 passed**；全部测试文件按语义命名（无版本号/BUG 编号文件名）并有模块级中文 docstring。
@@ -29,14 +30,14 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 推进顺序：
 
 1. **v1.0 发版前校验调整（§6.8.9）已完成**：设计实现、反例矩阵、四只全新真实 run 报告审计与用户文档更新均已通过（2026-12-29）；Round 13 十只回归 10/10 passed（2026-12-30）
-2. **v1.0 正式发版收尾**：全流程分析 skill（候选，待用户确认）→ 打 `v1.0.0` tag 与正式 GitHub Release（待用户确认）
+2. **v1.0 正式发版收尾**：打 `v1.0.0` tag 与正式 GitHub Release（待用户确认）
 3. **发版后首个重点攻坚专项（§6.9）**：校验机制重新抽象 + validation rule 框架整合——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测告警、集中配置），并评估 `data_refs` 聚合器与独立规则框架两种机制的整合方案；B 方案单位分域注册表（§6.8.8）与报告数值审核（§6.7）作为该专项的子系统/文本侧子项接入
 4. 真实样本扩展：每轮增加不同行业/市场的标的；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）
 5. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流（v1.0 已稳定）
 6. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
 7. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：v1.0 发版准备收尾。§6.8.9 校验方向调整与 Round 13（10 只，5 旧 + 5 新，A 股 `zh-CN` + 美股 `en-US`，10/10 passed，BUG-R13 20 fixed_verified / 1 open observation）已于 2026-12-30 完成并提交；剩余发版前项为全流程分析 skill（`docs/skills.zh-CN.md` §9 候选，待确认是否发版前实施）；之后由用户确认 `v1.0.0` tag / GitHub Release。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。RM 多轮辩论、Risk 三方辩论与 PM 编排（`sequential / parallel / auto`）已稳定；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（§6.7）并入发版后首个重点攻坚专项——校验机制重构与 validation rule 框架整合（§6.9：共享内核 + 子规则 + 统一仲裁，并评估两种机制整合）。
+当前优先级：v1.0 发版准备收尾。§6.8.9 校验方向调整与 Round 13（10 只，5 旧 + 5 新，A 股 `zh-CN` + 美股 `en-US`，10/10 passed，BUG-R13 20 fixed_verified / 1 open observation）已于 2026-12-30 完成并提交；全流程分析 skill `full-run`（`skills/full-run/`，编排 `run`/`validation`/`adjust`/`assess_resume`/`report-finalize-triage`，默认确认门禁 + `--auto-apply` 仅应用无歧义修订）已于 2026-12-31 落地；之后由用户确认 `v1.0.0` tag / GitHub Release。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。RM 多轮辩论、Risk 三方辩论与 PM 编排（`sequential / parallel / auto`）已稳定；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（§6.7）并入发版后首个重点攻坚专项——校验机制重构与 validation rule 框架整合（§6.9：共享内核 + 子规则 + 统一仲裁，并评估两种机制整合）。
 
 ## 推荐阅读顺序
 
@@ -74,7 +75,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 | [`manual-review.zh-CN.md`](manual-review.zh-CN.md) | 人工审核与修正的逐步说明、示例和安全规则 | 出现 rejected、定稿失败或需要 adjust 时 |
 | [`configuration.zh-CN.md`](configuration.zh-CN.md) | 模型、数据源、语言、编排、辩论、校验等常用配置 | 调整运行配置时 |
 | [`user-faq.zh-CN.md`](user-faq.zh-CN.md) | 常见场景 Q/A | 遇到运行、数据、校验或报告问题时 |
-| [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage / derived-value-audit / report-finalize-triage / session-bridge 时 |
+| [`skills.zh-CN.md`](skills.zh-CN.md) | Agent 环境中的 skills 使用与边界 | 使用 flow-verify / run-audit / validation-triage / derived-value-audit / report-finalize-triage / session-bridge / full-run 时 |
 | [`test-reports/README.md`](test-reports/README.md) | 测试模式、环境记录、bug 报告、handoff 和发版测试证据 | 组织发版前真实 run 测试时 |
 | [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md) | v1.0 真实 run 测试轮次汇总、bug 和已知限制 | 发版核验或复核 release notes 依据时 |
 | [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md) | v1.0 多语言输出一致性（i18n）审计记录 | 核对 CLI/日志/异常文案 i18n 覆盖时 |
@@ -103,7 +104,7 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - 分析师数据反馈聚合（`outputs/data_feedback.json`）与跨 run 汇总命令 `tradingagents feedback`
 - 只读 run 流程状态命令 `tradingagents status`（阶段、角色、审核、失败点和下一步）
 - 离线流程回归命令 `tradingagents selftest --suite flow`（Markdown/JSON 报告）
-- 项目级 Agent skills：`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`、`skills/report-finalize-triage`、`skills/session-bridge`（见 [`../skills/README.md`](../skills/README.md)）
+- 项目级 Agent skills：`skills/flow-verify`、`skills/run-audit`、`skills/validation-triage`、`skills/derived-value-audit`、`skills/report-finalize-triage`、`skills/session-bridge`、`skills/full-run`（见 [`../skills/README.md`](../skills/README.md)）
 - PM 分析师编排配置 `sequential / parallel / auto`，支持 `max_parallel` 和依赖控制
 - 只读编排计划命令 `tradingagents plan`
 - 下游角色按 `evidence_access` 自动继承上游引用链，并在有界范围内只读核验

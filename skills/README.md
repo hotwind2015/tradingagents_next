@@ -11,6 +11,7 @@
 | `derived-value-audit` | 审计派生值公式/依赖/narrative 不一致，生成候选修正文件并 dry-run |
 | `report-finalize-triage` | 诊断最终报告校验错误，生成文本型 draft 修正文件并 dry-run |
 | `session-bridge` | 在测试 session 与实现 session 之间发送结构化 handoff 消息，无需插件 |
+| `full-run` | 一键串行一只标的的分析全流程：标的/配置/语言建议、`run`、审计校验、确认后修订、`run --resume`、最终报告交付 |
 
 ## 使用方式
 
@@ -23,6 +24,7 @@
 @derived-value-audit 检查这个 run 的派生值公式和 narrative 是否一致
 @report-finalize-triage 看一下这个 run 的最终报告校验错误
 @session-bridge 把这个测试问题转给实现 session
+@full-run 分析 600519（或 AAPL；可加 --auto-apply 应用无歧义修订）
 ```
 
 或在 `opencode.json` 中注册本项目目录：

@@ -362,7 +362,8 @@ team:
 - 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`derived-value-audit`（派生值公式/依赖/narrative 一致性）、`report-finalize-triage`（最终报告文本型校验修正）
 - skills 输出统一为 Markdown + JSON，便于人和 agent 直接使用
 - ralphflow 仅用于 OpenCode 开发期的执行/独立验证编排，不进入 tradingagents 运行时；用项目级自定义工作流驱动“流程文档 → 实现 → 测试 → 报告”
-- **候选（待用户确认是否发版前实施；Round 11/12/13 与 §6.8.9 验收已完成）**：全流程分析 skill（暂定 `full-run` / `analyze-report`）
+- **已落地（2026-12-31，用户确认发版前实施）**：全流程分析 skill `full-run`（`skills/full-run/SKILL.md` + `scripts/full_pipeline.py`，替代原候选名 `full-run` / `analyze-report`）
+  - 已实现：`prepare`（市场/配置/语言建议、跨语言警告、blocking 预检、HK/未知标的拒绝）与 `run`（`run` → `status` → `assess_resume` 闸门 → `validation --suggest-corrections` → 默认 `confirmation_required` 停下写候选文件；`--auto-apply` 仅应用无歧义调整 → `report-finalize-triage` → `run --resume` → 最终报告与 `full_run_summary_*.json/.md`）；`tests/skills/test_full_pipeline.py` 11 cases；不直接调用 provider/LLM，不使用 `--allow-unverified`，不循环 resume。
   - 目标：在具备 agent 环境时，用一个 skill 串联“标的确认 → 配置建议 → 语言/输出确认 → `run` → 审计/校验 → 修订/豁免确认 → `run --resume` → 最终报告交付”。
   - 前置交互：由模型判断用户输入的标的代码/市场归属（如美股/A 股、是否需补全后缀），建议使用的配置（`config/default.yaml` / `config/default_cn.yaml` 或自定义）与输出语言，并就不确定项向用户提问确认。
   - 复用现有能力而非复制业务逻辑：`run-audit`（阶段/失败点与 `assess_resume.py` 闸门）、`validation-triage`（校验汇总与 `--suggest-corrections`）、`derived-value-audit`、`report-finalize-triage`（报告文本型修正）、V-005 逐项人工确认豁免（仅证据无法确认时，必须记录 `confirmed` + `allow_unverified` 与具体理由）。
@@ -617,7 +618,7 @@ team:
 
 ## 8. 建议推进顺序
 
-1. **v1.0 发版收尾（已完成 §6.8.9 与 Round 13）**：§6.8.9 校验方向调整（直接引用绑定证据、派生计算严格复算、默认同语言报告组合）已于 2026-12-29 验收通过并同步用户文档；Round 13 十只（5 旧 + 5 新；A 股 `zh-CN` + 美股 `en-US`）于 2026-12-30 全部通过（10/10 passed，BUG-R13 20 `fixed_verified` / 1 `open` observation）。发版前剩余候选为全流程分析 skill（§6.5，待用户确认），之后由用户确认 `v1.0.0` tag / GitHub Release
+1. **v1.0 发版收尾（已完成 §6.8.9、Round 13 与 full-run skill）**：§6.8.9 校验方向调整（直接引用绑定证据、派生计算严格复算、默认同语言报告组合）已于 2026-12-29 验收通过并同步用户文档；Round 13 十只（5 旧 + 5 新；A 股 `zh-CN` + 美股 `en-US`）于 2026-12-30 全部通过（10/10 passed，BUG-R13 20 `fixed_verified` / 1 `open` observation）；全流程分析 skill `full-run` 已于 2026-12-31 落地（§6.5）。之后由用户确认 `v1.0.0` tag / GitHub Release
 2. **发版后首个重点攻坚专项（§6.9）**：不再在现有 `data_refs.py` 上继续零星打补丁，而是结合已有 validation rule 框架重新抽象出一套校验机制——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测、集中配置），并评估两种机制的整合方案（内核+规则框架统一承载 / 保留聚合器+增量规则 / 完全并入规则框架）。具体待解决问题、原则、三种整合方案与验收标准见 §6.9。
 3. **真实样本扩展与规则演进**：每轮增加不同行业/市场的标的，按 §6.6 补齐精度容差、单位与表达归一；metric-aware 金额匹配与「更包容的单位/量词处理（含开源单位库评估）」作为候选方案先记录，视样本误报/漏报分布再决定是否排期。§6.9 落地时一并吸收 §6.8 的 B 方案（共享核心 + 中英文语言层）与 §6.8.8 单位分域注册表（作为共享内核的单位子系统，run 级快照可审计）；不默认建设完整双语单位/NLP 引擎（C）
 4. **流程平台化专项**：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流

@@ -28,6 +28,8 @@ skills/
   report-finalize-triage/scripts/audit_report_finalize.py
   session-bridge/SKILL.md
   session-bridge/scripts/session_bridge.py
+  full-run/SKILL.md
+  full-run/scripts/full_pipeline.py
 ```
 
 在 `opencode.json` 中注册：
@@ -170,6 +172,7 @@ skills/
 - validation-triage：终端汇总 + `suggestions.json`
 - derived-value-audit：`derived_audit_<timestamp>.json` + `fix_derived_<timestamp>.json` + dry-run 摘要
 - report-finalize-triage：`report_fix_audit_<timestamp>.json` + `fix_report_<timestamp>.json` + dry-run 摘要
+- full-run：`full_run_summary_<timestamp>.json` + `.md`（含 run_id、status/reason、cycles、已应用修订、manual_review、report_path、data_refs 统计和 artifacts）
 
 ## 7. 边界
 
@@ -194,8 +197,23 @@ skills/
 
 详见 [`../skills/README.md`](../skills/README.md)。
 
-## 9. 候选：全流程分析 skill
+## 9. full-run
 
-> 2026-12-23 记录，待 Round 11 真实 run 测试完成后、发版前安排实施；当前尚未创建。Round 13（2026-12-29~30）已 10/10 通过，该 skill 是发版前剩余候选工作（是否发版前实施待用户确认）。
+**用途**：在 agent 环境下一只标的一键跑完“标的/配置/语言确认 → `run` → 审计校验 → 确认后修订 → `run --resume` → 最终报告交付”，复用已有 CLI 与 `run-audit` / `validation-triage` / `derived-value-audit` / `report-finalize-triage`，不复制业务逻辑。
 
-目标是在具备 agent 环境时，用一个 skill 串联“标的/配置/语言确认 → `run` → 审计与校验 → 代理修订或逐项人工确认豁免 → `run --resume` → 最终报告交付”，复用 `run-audit`、`validation-triage`、`derived-value-audit`、`report-finalize-triage` 和 V-005 豁免机制；遇到疑似程序 bug 时停止并请用户选择处理方式。默认保持 validation blocking 开启，不绕过校验、不自动提交。详细设计记录见 [`../docs/analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.5。
+```text
+@full-run 分析 600519
+@full-run 跑一下 AAPL，可自动应用无歧义修订
+```
+
+```bash
+.venv/Scripts/python.exe skills/full-run/scripts/full_pipeline.py prepare --ticker 600519 --json
+.venv/Scripts/python.exe skills/full-run/scripts/full_pipeline.py run --ticker 600519
+.venv/Scripts/python.exe skills/full-run/scripts/full_pipeline.py run --ticker AAPL --auto-apply
+```
+
+- `prepare` 只读输出市场判定（6 位 A 股 / 字母美股 / `BRK.B`；4–5 位或 `.HK` 为 HK，v1.0 不支持）、推荐配置与语言、精确 `run` 命令、跨语言警告、`TRADINGAGENTS_VALIDATION_BLOCKING` 预检和是否支持。
+- `run` 默认在需要 `adjust` 或报告文本修正时停下，写 `suggestions_*.json` / `fix_report_*.json` 与 `full_run_summary_*.json/.md`，请用户确认后带 `--auto-apply` 再来；`--auto-apply` 只应用无歧义调整（须有 role/reason/明确字段，绝不包含 `allow_unverified`、`confirmed: false` 或 `manual_review`），逐项先 `--dry-run` 再应用，随后重新评估。
+- 每次 resume 前都经过 `assess_resume.py`；`stop_data_unavailable` / `stop_empty_evidence` / `stop_validation_override` / `ask_user_reanalysis` 直接停止并给出原因；`resume_fetch_evidence` 最多一次；`--max-cycles` 默认 3。
+- 停止在人工审核项时，按 `AGENTS.md` §6.0.1 逐项分类（模型错误 → `adjust --file`；校验器误拒 → 登记 bug 等程序修复或人工绕开；启发式候选不自动应用；V-005 豁免仅用于证据无法确认且用户明确确认的项）。
+- 边界：不直接调用 provider/LLM，不改 `.env` 与历史 run 产物，不设置 `TRADINGAGENTS_VALIDATION_BLOCKING=0`，不使用 `--allow-unverified`，不自动 commit/push/tag，不循环 resume。设计记录见 [`../docs/analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.5。

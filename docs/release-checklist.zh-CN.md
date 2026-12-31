@@ -1,6 +1,6 @@
 # v1.0 发版检查清单
 
-> 状态：正式版 `1.0.0` 发版准备（2026-12-31 更新：§6.8.9 校验方向调整已验收、Round 11/12/13 已通过——Round 13 十只 10/10 passed、`tests/` 已规范化并纳入 Git、用户/项目/发版文档已同步）；Round 13 代码/测试/文档已提交；`v1.0.0` tag 与 GitHub Release 待用户确认后由 §5 执行；发版前剩余候选工作为全流程分析 skill（`docs/skills.zh-CN.md` §9，待用户确认）。
+> 状态：正式版 `1.0.0` 发版准备（2026-12-31 更新：§6.8.9 校验方向调整已验收、Round 11/12/13 已通过——Round 13 十只 10/10 passed、`tests/` 已规范化并纳入 Git、用户/项目/发版文档已同步、全流程分析 skill `full-run` 已落地）；Round 13 代码/测试/文档与 `full-run` skill 已提交；`v1.0.0` tag 与 GitHub Release 待用户确认后由 §5 执行。
 
 ## 1. 代码与版本
 
@@ -78,7 +78,7 @@
 ## 3. 文档
 
 - [x] 用户文档：`user-guide` / `manual-review` / `configuration` / `user-faq`（2026-12-18 已核对并同步安装/uv、模型语言建议、日志截断说明；`validation-guide` / `flow-architecture` 已核对 V-005、run 锁、status/selftest）
-- [x] `skills.zh-CN.md` 与 `skills/README.md` 一致（六个 skills 与脚本清单一致；`skills.zh-CN.md` §9 注明全流程分析 skill 为发版前剩余候选，待用户确认）
+- [x] `skills.zh-CN.md` 与 `skills/README.md` 一致（七个 skills 与脚本清单一致，含 `full-run`；`skills/full-run/scripts/full_pipeline.py` 的 `prepare`/`run` 行为与 `tests/skills/test_full_pipeline.py` 11 cases 通过）
 - [x] 开发文档：`plugin-development` / `flow-architecture` / `validation-guide` / `analysis-roadmap`（英文 `plugin-development.md` 中过时的 `dev test`/`dev validate`/旧示例目录/`recipe.yaml` 已修正，章节与中文版对齐）
 - [x] 开发文档中的命令、配置和插件 API 与 v1.0 一致（`status` / `selftest` / `validation` / `adjust` / V-005 / 报告修订记录已核对）
 - [x] `examples/README.md` 的版本说明和运行命令可用（`01`/`03` smoke 通过，`02`/`04` 离线 run 通过；`02`/`04` `plan` 命令退出码 0）
@@ -114,7 +114,7 @@
 - 东财直连客户端 `tradingagents/providers/akshare/_em_client.py`（`curl_cffi`）及 `kline.py` / `news.py` / `fundamentals.py` 适配、`curl-cffi>=0.17.1` 依赖已随发版提交 `8bf5004` 提交
 - i18n parity 755/755；`docs/README.md`、`docs/analysis-roadmap.zh-CN.md`、`AGENTS.md`、`docs/test-reports/v1.0/README.md`、`docs/release-notes/*` 已同步到 2026-12-31 状态
 - 发版后重点攻坚专项已写入路线图 §6.9（校验机制重新抽象 + validation rule 框架整合）；BUG-R13-009（`units.yaml` ratio 维度 / 派生无量纲）并入 §6.9 单位子系统
-- 发版前剩余候选工作：全流程分析 skill（`docs/skills.zh-CN.md` §9 / `docs/analysis-roadmap.zh-CN.md` §6.5，待用户确认是否实施）；`v1.0.0` tag 与 GitHub Release 待用户确认
+- 全流程分析 skill `full-run` 已落地（`skills/full-run/`，2026-12-31；默认确认门禁 + `--auto-apply` 仅应用无歧义修订）；`v1.0.0` tag 与 GitHub Release 待用户确认
 - 待办（观察，非阻断）：英文报告模板免责声明硬编码中文、`走低/走高` 及英文方向词、`计算方式` 派生标记、300308 表格行 `元/股` 裸数字路径（见 `docs/test-reports/v1.0/data-refs-direction/README.md`）；Round 13 遗留观察（单位字面归一缺口、派生区间期间月份粒度、`fields.` 路径前缀容错、提示词可加强项等，见 `docs/test-reports/v1.0/round-13/README.md` §6.4）
 
 ## 历史状态（2026-12-19）

@@ -275,4 +275,4 @@ skills 只是 Agent 环境下的便捷入口，底层仍然调用 `status`、`se
 }
 ```
 
-然后使用 `@flow-verify`、`@run-audit`、`@validation-triage`、`@derived-value-audit`、`@report-finalize-triage`、`@session-bridge`。详见 [`skills.zh-CN.md`](skills.zh-CN.md)。
+然后使用 `@flow-verify`、`@run-audit`、`@validation-triage`、`@derived-value-audit`、`@report-finalize-triage`、`@session-bridge`、`@full-run`。详见 [`skills.zh-CN.md`](skills.zh-CN.md)。

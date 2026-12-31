@@ -270,6 +270,7 @@ validation -> 检查/修改 suggestions -> adjust -> run --resume
 - `@derived-value-audit`：审计派生值公式/依赖/narrative 一致性
 - `@report-finalize-triage`：诊断最终报告校验错误并生成文本型修正建议
 - `@session-bridge`：在测试与实现 session 之间传递结构化问题与修复结果
+- `@full-run`：一只标的一键全流程（市场/配置/语言建议 → `run` → 审计与校验 → 确认后修订 → `run --resume` → 最终报告）；默认在需要修订时停下等你确认，`--auto-apply` 只应用无歧义建议
 
 详见 [`skills.zh-CN.md`](skills.zh-CN.md)。
 
