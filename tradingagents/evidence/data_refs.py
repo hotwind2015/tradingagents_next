@@ -38,6 +38,7 @@ from tradingagents.evidence.record_dates import (
     date_precision,
     normalize_date,
     record_date_key,
+    records_date_span,
     sort_payload_record_lists,
 )
 from tradingagents.utils import get_i18n
@@ -139,6 +140,10 @@ def _raw_unit_key(unit: Any) -> str:
     return re.sub(r"[\s_\-]+", "", text)
 
 
+# 同一“百分点”单位的字面写法：中文 百分点 / 个百分点，英文 percentage points / pp。
+_PERCENTAGE_POINT_UNIT_ALIASES = {"百分点", "个百分点", "percentagepoints", "pp"}
+
+
 # Corrections and dimensions are populated from ``config/validation/units.yaml``.
 # Missing or invalid config simply leaves the built-in constants in effect.
 _UNIT_CORRECTIONS: dict[str, str] = {}
@@ -160,7 +165,22 @@ _SUGGESTION_EXAMPLES = {
 def _unit_key(unit: Any) -> str:
     """Normalize a unit label and apply configured corrections."""
     key = _raw_unit_key(unit)
-    return _UNIT_CORRECTIONS.get(key, key)
+    # Currency prefix "$" is a label spelling, not a different unit:
+    # "$ billion" == "USD billion" == "billion"; "$/share" == "USD/share" ==
+    # "per share"; "$ million per quarter" == "USD million per quarter".
+    # Only the currency marker is rewritten; the scale (million/billion) and
+    # the rest of the label are preserved so a wrong scale is still rejected.
+    # "US$" / "us$" is the same US-dollar marker; "HK$" stays its own currency.
+    if key.startswith("us$"):
+        key = "usd" + key[3:]
+    elif key.startswith("$"):
+        key = "usd" + key[1:]
+    key = _UNIT_CORRECTIONS.get(key, key)
+    # 百分点 / 个百分点 / percentage points / pp 描述同一“百分点”单位，
+    # 仅做字面等价，不参与与 % 的比率换算。
+    if key in _PERCENTAGE_POINT_UNIT_ALIASES:
+        return "百分点"
+    return key
 
 
 def units_config_path() -> Path:
@@ -469,6 +489,102 @@ def _normalize_quote(text: str) -> str:
     return re.sub(r"[\s,，\"'“”‘’：:=（）()\[\]{}]+", "", text or "").casefold()
 
 
+def _format_verbatim_number(value: float) -> str:
+    """Format a number without truncating significant digits."""
+    text = repr(float(value))
+    if "e" in text or "E" in text:
+        text = f"{value:.10f}".rstrip("0").rstrip(".")
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
+
+
+def _value_verbatim_in_quote(value: float, quote: str) -> bool:
+    """Whether ``value`` appears literally in the quote text.
+
+    The number must be a standalone token: ``337`` must not match inside
+    ``337.196`` or ``1337``; thousands separators in the quote (``3,600``)
+    are tolerated.
+    """
+    if not quote:
+        return False
+    candidates = {
+        _format_verbatim_number(value),
+        _format_verbatim_number(abs(value)),
+    }
+    for candidate in candidates:
+        if not candidate:
+            continue
+        chars = list(candidate)
+        parts: list[str] = []
+        for index, char in enumerate(chars):
+            parts.append(re.escape(char))
+            if (
+                char.isdigit()
+                and index + 1 < len(chars)
+                and chars[index + 1].isdigit()
+            ):
+                parts.append(r",?")
+        pattern = (
+            r"(?<![\d.])(?<!\d,)"
+            + "".join(parts)
+            + r"(?![\d.])(?!,\d)"
+        )
+        if re.search(pattern, quote):
+            return True
+    return False
+
+
+def _unit_label_in_texts(unit: str, texts: Sequence[str]) -> bool:
+    """Whether the ref unit label can be located in the evidence text.
+
+    Macro series carry their unit on a separate header line (``- Units: Index
+    1982-1984=100``) rather than next to the quoted number. The label must be
+    found in the evidence text (normalized comparison), so a fabricated unit
+    such as ``Index 1990=100`` is still rejected.
+    """
+    unit_key = _unit_key(unit)
+    if not unit_key or len(unit_key) < 3:
+        return False
+    for text in texts or ():
+        normalized = _normalize_quote(text)
+        if not normalized:
+            continue
+        if _normalize_quote(unit) in normalized:
+            return True
+        if unit_key in normalized:
+            return True
+    return False
+
+
+def _period_matches_quote_dates(ref: Mapping[str, Any], quote: str) -> bool:
+    """Whether a single-date ref period matches an explicit date in the quote.
+
+    Used only by the macro unit-label fallback. Range/text/quarter periods and
+    quotes without explicit dates are left unconstrained (returns True), while
+    a clear conflict (ref period ``2026-10-01`` vs quote date ``2026-11-01``)
+    blocks the fallback so a wrong period is still rejected.
+    """
+    period_text = str(ref.get("period") or "").strip()
+    if not re.fullmatch(r"\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?", period_text):
+        return True
+    period_date = normalize_date(period_text)
+    if not period_date:
+        return True
+    precision = date_precision(period_text) or 8
+    quote_dates = [
+        normalize_date(match.group(0))
+        for match in re.finditer(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}", quote or "")
+    ]
+    quote_dates = [item for item in quote_dates if item]
+    if not quote_dates:
+        return True
+    compare_len = 6 if precision <= 6 else 8
+    return any(
+        item[:compare_len] == period_date[:compare_len] for item in quote_dates
+    )
+
+
 def _is_ticker_date_token(text: str, match: re.Match[str]) -> bool:
     """Ignore concatenated ticker+date tokens such as ``3007372026年``."""
     raw = match.group(0).replace(",", "")
@@ -508,6 +624,10 @@ _EXTRA_LITERAL_UNITS = (
     "港元",
     "元人民币",
     "万港元",
+    "个百分点",
+    "百分点",
+    "percentage points",
+    "pp",
 )
 
 
@@ -536,15 +656,51 @@ def _match_unit_suffix(text: str, extra_units: Sequence[str] | None = None) -> s
         candidates = tuple(sorted(merged, key=len, reverse=True))
     for unit in candidates:
         unit_folded = unit.casefold()
-        if not tail_folded.startswith(unit_folded):
+        matched = False
+        if tail_folded.startswith(unit_folded):
+            matched = True
+        elif _unit_key(unit) == "百分点":
+            # 同一“百分点”单位的中英文/量词写法互认：百分点、个百分点、
+            # percentage points、pp（允许数词与单位之间出现“个”量词或空格）。
+            matched = bool(
+                re.match(
+                    r"(?:个百分点|百分点|percentage\s*points?|pp)\b",
+                    tail_folded,
+                )
+            )
+        if not matched:
             continue
         # ASCII word units need a boundary: "$50b" matches, "5 big" does not.
         if unit.isascii() and unit[-1:].isalpha():
             end = len(unit_folded)
             if end < len(tail_folded) and tail_folded[end].isalnum():
                 continue
+        if _unit_key(unit) == "百分点":
+            # 返回原文实际匹配到的写法（百分点/个百分点/percentage points/pp），
+            # 而不是固定返回候选表里最长的 "percentage points"，保证展示贴合原文。
+            match = re.match(
+                r"(?:个百分点|百分点|percentage\s*points?|pp)\b",
+                tail_folded,
+            )
+            if match:
+                return text[index : index + match.end()]
         return unit
     return None
+
+
+def _normalize_decimal_space(text: str) -> str:
+    """Collapse a malformed decimal such as ``15. 2%`` into ``15.2%``.
+
+    Some source feeds put a space after the decimal point. Only collapse when
+    the fractional digits are immediately followed by a unit/percent symbol, so
+    genuinely separate numbers (``15. 2`` without a unit, ``15 and 2``) stay
+    split.
+    """
+    return re.sub(
+        r"(?<=\d)\.\s+(?=\d+(?:%|％|x|倍|bps))",
+        ".",
+        text or "",
+    )
 
 
 def _iter_numbers_with_unit_labels(
@@ -553,6 +709,7 @@ def _iter_numbers_with_unit_labels(
     extra_units: Sequence[str] | None = None,
 ) -> Iterable[tuple[float, str | None, float | None]]:
     """Yield ``(number, matched_unit, multiplier)`` for numbers in text."""
+    text = _normalize_decimal_space(text)
     for match in _NUMBER_PATTERN.finditer(text or ""):
         if _is_ticker_date_token(text, match):
             continue
@@ -561,9 +718,8 @@ def _iter_numbers_with_unit_labels(
             number = float(raw)
         except ValueError:
             continue
-        unit = _match_unit_suffix(
-            text[match.end() : match.end() + 64], extra_units=extra_units
-        )
+        tail = text[match.end() : match.end() + 64]
+        unit = _match_unit_suffix(tail, extra_units=extra_units)
         multiplier = None
         if unit is not None:
             multiplier = _UNIT_MULTIPLIER_KEYS.get(_unit_key(unit), 1.0)
@@ -1182,6 +1338,8 @@ _SIGNED_CHANGE_METRIC_MARKERS = (
     "环比",
     "变动率",
     "变化率",
+    "变动",
+    "变化",
     "净流入",
     "资金流向",
 )
@@ -1213,6 +1371,21 @@ _NEGATIVE_MAGNITUDE_METRIC_MARKERS = (
 _NON_SIGNED_DIMENSIONS = frozenset(
     {"count", "duration", "quantity", "area", "price", "flag"}
 )
+# 未注册字面单位（unit_dimension 为空）但语义上可带符号的比例类差异量。
+# 这些单位不参与与 % 的换算，仅允许方向词推断符号。
+_SIGN_INFERABLE_LITERAL_UNITS = frozenset({"百分点"})
+
+
+def _unit_allows_sign_inference(unit: str) -> bool:
+    """Whether a unit may carry an inferred sign from direction words.
+
+    ``ratio`` / ``amount`` dimensions are signable, and the literal unit
+    百分点 (percentage-point difference) is treated the same way as % for
+    sign inference even though it has no registered dimension.
+    """
+    if unit_dimension(unit) in {"ratio", "amount"}:
+        return True
+    return _unit_key(unit) in _SIGN_INFERABLE_LITERAL_UNITS
 
 
 def _direction_metric_class(metric: str, unit: str) -> str:
@@ -1228,8 +1401,14 @@ def _direction_metric_class(metric: str, unit: str) -> str:
     if not raw:
         return "none"
     normalized = re.sub(r"[\s_\-/]+", " ", raw)
-    if any(marker in raw for marker in _SIGNED_CHANGE_METRIC_MARKERS) or re.search(
-        r"\b(?:change|return|growth|yoy|mom|pct|percent)\b", normalized
+    # 「变动幅度/下跌幅度」等是幅度（magnitude）语义，不是带符号变化量：
+    # 只排除显式的「幅度」形式，避免把「变动幅度」误判为 signed。
+    # 注意不能用通用 magnitude marker 判断（「涨跌幅」同时含「涨跌」与「跌幅」，
+    # 仍应是 signed）。
+    is_magnitude_form = "幅度" in raw
+    if not is_magnitude_form and (
+        any(marker in raw for marker in _SIGNED_CHANGE_METRIC_MARKERS)
+        or re.search(r"\b(?:change|return|growth|yoy|mom|pct|percent)\b", normalized)
     ):
         return "signed"
     if any(marker in raw for marker in _NEGATIVE_MAGNITUDE_METRIC_MARKERS):
@@ -1245,7 +1424,7 @@ def _direction_allows_sign_inference(metric: str, unit: str) -> bool:
     if metric_class == "signed":
         return True
     if metric_class == "none":
-        return unit_dimension(unit) in {"ratio", "amount"}
+        return _unit_allows_sign_inference(unit)
     return False
 
 _APPROX_LEVEL_PATTERNS = (
@@ -1303,6 +1482,10 @@ def _literal_number_unit_match(value: float, unit_text: str, text: str) -> bool:
             continue
         unit_pattern = re.escape(token)
         unit_pattern = unit_pattern.replace(r"\/", r"\s*[/／]\s*").replace(r"\ ", r"\s*")
+        if _unit_key(token) == "百分点":
+            # 同一“百分点”单位的字面写法：百分点 / 个百分点 / percentage points / pp，
+            # 且容忍数词与单位之间出现“个”量词。
+            unit_pattern = r"(?:个百分点|百分点|percentage\s*points?|pp)\b"
         pattern = re.compile(
             r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*" + unit_pattern,
             re.IGNORECASE,
@@ -1321,6 +1504,217 @@ def _literal_number_unit_match(value: float, unit_text: str, text: str) -> bool:
                 return True
             if value == 0 and abs(number) <= 0.01:
                 return True
+    # Unregistered literal count nouns may be separated from the number by up
+    # to three modifier words ("64 Straight Dividend Raises",
+    # "roughly 3,600 U.S. restaurants"). Only unregistered count-like nouns
+    # take this path; a wrong number, a wrong noun, or an intervening digit
+    # still fails.
+    if _is_unregistered_count_noun(unit_text):
+        if _modifier_separated_count_match(value, unit_text, text):
+            return True
+        if _english_number_word_count_noun_match(value, unit_text, text):
+            return True
+    return False
+
+
+def _is_unregistered_count_noun(unit_text: str) -> bool:
+    """Whether the label is an unregistered literal count noun (e.g. ``raises``)."""
+    if not unit_text:
+        return False
+    spec = _unit_known_spec(unit_text)
+    if spec.get("known"):
+        return False
+    if _is_literal_extra_unit(_unit_key(unit_text)):
+        return False
+    if unit_dimension(unit_text):
+        return False
+    return bool(re.fullmatch(r"[A-Za-z][A-Za-z\- ]{1,30}", unit_text.strip()))
+
+
+def _modifier_separated_count_match(
+    value: float,
+    unit_text: str,
+    text: str,
+) -> bool:
+    """Match ``<number> <0-3 modifier words> <unit noun>`` verbatim in text."""
+    if not text:
+        return False
+    noun_pattern = re.escape(unit_text.strip())
+    # Up to three whitespace-separated non-numeric modifier words (letters,
+    # dots and hyphens such as "U.S." or "Straight Dividend").
+    pattern = re.compile(
+        r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s+"
+        r"(?:(?:[A-Za-z][A-Za-z.\-]*\s+){0,3})"
+        + noun_pattern
+        + r"(?![A-Za-z])",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(text):
+        number_match = re.match(
+            r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", match.group(0)
+        )
+        if not number_match:
+            continue
+        try:
+            number = float(number_match.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        try:
+            expected = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isclose(number, expected, rel_tol=0.0, abs_tol=1e-9):
+            return True
+    return False
+
+
+_ENGLISH_NUMBER_WORDS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+}
+_ENGLISH_NUMBER_DURATION_UNITS = {
+    "year": "year",
+    "years": "year",
+    "month": "month",
+    "months": "month",
+    "day": "day",
+    "days": "day",
+    "quarter": "quarter",
+    "quarters": "quarter",
+}
+
+
+def _english_number_word_count_noun_match(
+    value: float, unit_text: str, text: str
+) -> bool:
+    """Match an English number word + unregistered count noun.
+
+    ``among six oil and fuel companies`` is a literal way to write ``6
+    companies``; the number word must equal the reported positive integer
+    value, the unit must be an unregistered count noun, and up to three
+    modifier words may sit between the number word and the noun (same limit
+    as the digit-based ``_modifier_separated_count_match``). A wrong number
+    word, a wrong noun, an intervening digit, a non-integer value or a
+    word-boundary false positive ("sixth") does not match.
+    """
+    if not text or not unit_text:
+        return False
+    if not _is_unregistered_count_noun(unit_text):
+        return False
+    try:
+        number_value = float(value)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(number_value) or number_value != int(number_value):
+        return False
+    target = int(number_value)
+    if target <= 0:
+        return False
+    noun_pattern = re.escape(unit_text.strip())
+    for word, number in _ENGLISH_NUMBER_WORDS.items():
+        if number != target:
+            continue
+        pattern = re.compile(
+            r"\b"
+            + re.escape(word)
+            + r"\s+(?:(?:[A-Za-z][A-Za-z.\-]*\s+){0,3})"
+            + noun_pattern
+            + r"(?![A-Za-z])",
+            re.IGNORECASE,
+        )
+        if pattern.search(text):
+            return True
+    return False
+
+
+def _english_number_word_unit_match(value: float, unit_text: str, text: str) -> bool:
+    """Match an English number word with a hyphenated/space duration unit.
+
+    ``ten-year high`` is a literal way to write ``10 years``; the number word
+    must equal the reported integer value and the unit must be one of
+    year(s)/month(s)/day(s)/quarter(s). A wrong number word ("five-year" for
+    10 years) does not match.
+    """
+    if not text or not unit_text:
+        return False
+    base = _ENGLISH_NUMBER_DURATION_UNITS.get(_unit_key(unit_text))
+    if not base:
+        return False
+    try:
+        number_value = float(value)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(number_value) or number_value != int(number_value):
+        return False
+    target = int(number_value)
+    if target <= 0:
+        return False
+    for word, number in _ENGLISH_NUMBER_WORDS.items():
+        if number != target:
+            continue
+        pattern = re.compile(
+            rf"\b{word}[\s\-]+{base}s?\b",
+            re.IGNORECASE,
+        )
+        if pattern.search(text):
+            return True
+    return False
+
+
+_ROMAN_NUMERAL_UNIT_VALUES: dict[str, int] = {
+    **{chr(0x2160 + index): index + 1 for index in range(12)},
+    **{chr(0x2170 + index): index + 1 for index in range(12)},
+}
+
+
+def _roman_numeral_unit_match(value: float, unit_text: str, text: str) -> bool:
+    """Match a Unicode Roman numeral (Ⅰ-Ⅻ / ⅰ-ⅻ) with a literal unit.
+
+    Chinese clinical-phase wording writes "Ⅱ期临床试验" for 2期. Only the
+    full-width Roman numeral code points are recognised (ASCII I/V/X are not),
+    the reported value must be the exact positive integer 1-12, and the unit
+    must be an unregistered literal/extra unit (e.g. 期). A wrong value or a
+    different unit still fails.
+    """
+    if not text or not unit_text:
+        return False
+    if _unit_known_spec(unit_text).get("known") and not _is_literal_extra_unit(
+        _unit_key(unit_text)
+    ):
+        return False
+    try:
+        number_value = float(value)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(number_value) or number_value != int(number_value):
+        return False
+    target = int(number_value)
+    if target < 1 or target > 12:
+        return False
+    for numeral, number in _ROMAN_NUMERAL_UNIT_VALUES.items():
+        if number != target:
+            continue
+        pattern = rf"{re.escape(numeral)}\s*{re.escape(unit_text)}"
+        if re.search(pattern, text):
+            return True
     return False
 
 
@@ -1365,11 +1759,7 @@ def _unit_equivalent(
         # Per-share literal units such as 元/股 carry the same magnitude as
         # their base unit (元) for direct quotations; they are not registered
         # for cross-dimension conversion, only this literal equivalence.
-        def _per_share_base(key: str) -> str:
-            for suffix in ("/股", "／股", "/share", " per share"):
-                if key.endswith(suffix):
-                    return key[: -len(suffix)].strip()
-            return ""
+        _per_share_base = _per_share_unit_base
 
         ref_base = _per_share_base(unit_key)
         text_base = _per_share_base(_unit_key(text_unit))
@@ -1448,6 +1838,33 @@ def _scan_value_with_unit(
     unit_text = str(unit or "").strip()
     unit_key = _unit_key(unit_text)
     ref_spec = _unit_known_spec(unit)
+    if not ref_spec.get("known"):
+        # Compound labels that add a period qualifier ("$ million per quarter",
+        # "USD million a quarter") are not registered units. Strip the
+        # qualifier and compare against the base label so the same amount is
+        # recognised; a wrong scale ("$ billion per quarter") is still rejected
+        # because the base label differs.
+        base_unit = _strip_period_qualifier(unit_text)
+        if base_unit and base_unit != unit_text:
+            base_spec = _unit_known_spec(base_unit)
+            if base_spec.get("known"):
+                return _scan_value_with_unit(
+                    value, base_unit, text, require_unit=require_unit
+                )
+        # Compound count/duration labels such as "report days" /
+        # "trading days" add a descriptive qualifier to a registered unit.
+        # Strip the qualifier word and retry with the base unit; a wrong
+        # unit ("report shares") still does not match.
+        base_unit = _strip_count_qualifier(unit_text)
+        if base_unit and base_unit != unit_text:
+            base_spec = _unit_known_spec(base_unit)
+            if base_spec.get("known") and base_spec.get("dimension") in {
+                "count",
+                "duration",
+            }:
+                return _scan_value_with_unit(
+                    value, base_unit, text, require_unit=require_unit
+                )
     if unit_key in {_unit_key(token) for token in _EXTRA_LITERAL_UNITS} or (
         unit_text and not ref_spec.get("known")
     ):
@@ -1471,7 +1888,136 @@ def _scan_value_with_unit(
             if text_unit is None and unit_dimension(unit) == "amount":
                 if _unit_equivalent(value, unit, number, None):
                     return True
+    # A currency-prefixed amount ("$147 price target") already carries its
+    # unit in the prefix. A trailing descriptive noun such as "price" /
+    # "target" / "index" must not override the currency for a currency ref,
+    # while a `price` ref keeps matching the trailing noun (pre-existing
+    # behavior). The prefix currency must match the ref currency.
+    if ref_spec.get("known") and ref_spec.get("dimension") in {"amount", "price"}:
+        normalized_text = _normalize_decimal_space(text)
+        for match in _NUMBER_PATTERN.finditer(normalized_text):
+            if _is_ticker_date_token(normalized_text, match):
+                continue
+            tail = normalized_text[match.end() : match.end() + 64]
+            text_unit = _match_unit_suffix(tail, extra_units=extra_units)
+            if text_unit is None or unit_dimension(text_unit) != "price":
+                continue
+            currency = _currency_prefix_before(text, match)
+            if not currency:
+                continue
+            raw = match.group(0).replace(",", "")
+            try:
+                number = float(raw)
+            except ValueError:
+                continue
+            if _unit_equivalent(value, unit, number, currency):
+                return True
+    # Per-share labels such as "$/share" / "USD/share" / "per share" are not
+    # registered units, but their base currency is: the text "$311.50" carries
+    # the currency as a PREFIX, so the suffix scan above sees text_unit=None.
+    # Only per-share labels take this path; a plain "$ million" or "%" label
+    # must still go through the normal known-unit comparison.
+    if (
+        unit_text
+        and not ref_spec.get("known")
+        and not _is_literal_extra_unit(unit_key)
+        and _per_share_unit_base(unit_key)
+    ):
+        for match in _CURRENCY_AMOUNT_PATTERN.finditer(text or ""):
+            # A per-share quote is a bare currency amount: "$311.50" /
+            # "$262 target". If a scale suffix follows ("$311.50 million"),
+            # this is not a per-share figure and must not match.
+            tail = (text or "")[match.end() : match.end() + 64]
+            if _match_unit_suffix(tail) is not None:
+                continue
+            number_text = match.group("number").replace(",", "")
+            try:
+                number = float(number_text)
+            except ValueError:
+                continue
+            if match.group("sign") == "-" and number >= 0:
+                number = -number
+            if _unit_equivalent(value, unit, number, _currency_token(match.group(0))):
+                return True
+    if _english_number_word_unit_match(value, unit_text, text):
+        return True
+    if _roman_numeral_unit_match(value, unit_text, text):
+        return True
     return False
+
+
+def _currency_token(matched: str) -> str:
+    """Extract the currency marker from a ``_CURRENCY_AMOUNT_PATTERN`` match."""
+    marker = re.match(
+        r"[-+]?\s*(US\$|HK\$|A\$|USD|RMB|CNY|HKD|JPY|EUR|GBP|\$|¥|€|£)",
+        matched or "",
+        re.IGNORECASE,
+    )
+    return marker.group(1) if marker else ""
+
+
+def _currency_prefix_before(text: str, match: re.Match[str]) -> str:
+    """Return the currency marker immediately before a number match, if any."""
+    start = match.start()
+    prefix = text[max(0, start - 8) : start]
+    marker = re.search(
+        r"(US\$|HK\$|A\$|USD|RMB|CNY|HKD|JPY|EUR|GBP|\$|¥|€|£)\s*$",
+        prefix,
+        re.IGNORECASE,
+    )
+    return marker.group(1) if marker else ""
+
+
+def _is_literal_extra_unit(unit_key: str) -> bool:
+    return unit_key in {_unit_key(token) for token in _EXTRA_LITERAL_UNITS}
+
+
+def _per_share_unit_base(key: str) -> str:
+    """Return the base unit key of a per-share label (``元/股`` -> ``元``)."""
+    for suffix in ("/股", "／股", "/share", " per share"):
+        if key.endswith(suffix):
+            return key[: -len(suffix)].strip()
+    return ""
+
+
+# Period qualifiers that describe a cadence, not a different unit:
+# "$ million per quarter" / "$ million a quarter" / "$ million/quarter".
+_PERIOD_QUALIFIER_RE = re.compile(
+    r"\s*(?:/\s*|per\s+|a\s+|an\s+|each\s+)\s*(?:quarter|year|month|week|day|annum)s?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_period_qualifier(unit_text: str) -> str:
+    """Strip a trailing cadence qualifier (``per quarter`` / ``a year``)."""
+    text = str(unit_text or "").strip()
+    stripped = _PERIOD_QUALIFIER_RE.sub("", text).strip()
+    return stripped if stripped and stripped != text else ""
+
+
+# Descriptive qualifiers that prefix a registered count/duration unit:
+# "report days" / "trading days" / "business days" / "calendar days".
+_COUNT_QUALIFIER_PREFIXES = (
+    "report ",
+    "trading ",
+    "business ",
+    "calendar ",
+    "consecutive ",
+    "report_",
+    "trading_",
+)
+
+
+def _strip_count_qualifier(unit_text: str) -> str:
+    """Strip a leading qualifier word from a count/duration label."""
+    text = str(unit_text or "").strip()
+    lowered = text.casefold()
+    for prefix in _COUNT_QUALIFIER_PREFIXES:
+        if lowered.startswith(prefix):
+            stripped = text[len(prefix) :].strip()
+            if stripped:
+                return stripped
+    return ""
 
 
 def _direction_infers_sign(quote: str, start: int, end: int) -> bool:
@@ -1553,7 +2099,7 @@ def _opposite_direction_mentions(
     if not quote or value == 0:
         return []
     metric_class = _direction_metric_class(metric, unit)
-    if metric_class == "none" and unit_dimension(unit) not in {"ratio", "amount"}:
+    if metric_class == "none" and not _unit_allows_sign_inference(unit):
         return []
     magnitude = abs(value)
     extra_units = _extra_unit_tokens(str(unit or ""))
@@ -1590,7 +2136,7 @@ def _opposite_direction_mentions(
             if not (positive and not negative):
                 continue
             if metric_class in {"signed", "positive_magnitude"} or (
-                metric_class == "none" and dim in {"ratio", "amount"}
+                metric_class == "none" and _unit_allows_sign_inference(unit)
             ):
                 hits.append({"number": number, "clause": clause})
         else:
@@ -2265,7 +2811,14 @@ def _quote_has_derived_marker(quote: Any) -> bool:
     if any(m in folded for m in ("计算", "公式", "推算", "推导")):
         if re.search(r"按.*计算", folded) or re.search(r"根据.*计算", folded) or re.search(r"用.*计算", folded):
             return False
-        return True
+        # A source-side parenthetical annotation such as "（计算值）" is part of
+        # the evidence text (the provider already computed the value), not the
+        # model's own derivation. Only an inline "计算方式/计算值" marker outside
+        # a parenthetical routes the ref to the derived path.
+        stripped = re.sub(r"[（(][^）)]*[）)]", "", folded)
+        if any(m in stripped for m in ("计算", "公式", "推算", "推导")):
+            return True
+        return False
     return False
 
 
@@ -3414,7 +3967,7 @@ def _is_scenario_assumption(ref: Mapping[str, Any]) -> bool:
 # 逐字命中证据），并统一判 partial + warning，绝不伪造 verified。
 _COUNT_QUOTE_LABEL_PATTERN = re.compile(
     r"(?P<label>[A-Za-z_][A-Za-z0-9_ ]*|[零〇一二三四五六七八九十百千万亿两]{1,4})"
-    r"\s*[:：]\s*(?P<number>\d[\d,]*(?:\.\d+)?)"
+    r"[\"'\u201d]?\s*[:：]\s*[\"'\u201c]?(?P<number>\d[\d,]*(?:\.\d+)?)"
 )
 _CN_COUNT_NOUN_PATTERN = re.compile(
     r"(?P<num>[零〇一二三四五六七八九十百千万亿两]{1,6})"
@@ -3498,12 +4051,18 @@ def _array_length_count_match(
         return len(resolved_result[0]) == value
 
     quote = str(ref.get("quote") or "")
-    match = _COUNT_QUOTE_LABEL_PATTERN.search(quote)
+    # The quote may contain ISO date/time strings (``T00:00:00``) whose
+    # ``:00`` looks like a label:number pair. Scan every match and use the
+    # one whose label is a known count label (e.g. ``"records": 104``).
+    match = None
+    for candidate in _COUNT_QUOTE_LABEL_PATTERN.finditer(quote):
+        candidate_label = candidate.group("label").strip().casefold()
+        if _raw_unit_key(candidate_label) in _COUNT_QUOTE_LABELS:
+            match = candidate
+            break
     if not match:
         return None
     label = match.group("label").strip().casefold()
-    if _raw_unit_key(label) not in _COUNT_QUOTE_LABELS:
-        return None
     try:
         anchor = float(match.group("number").replace(",", ""))
     except ValueError:
@@ -3516,14 +4075,64 @@ def _array_length_count_match(
     )
     if not tokens:
         return None
+    quote_start, quote_end = _coverage_quote_dates(quote)
     for evidence_id in evidence_ids:
         payload = _read_view_for(evidence_view, evidence_id)
         if payload is None:
             continue
         for field_path, items in _iter_arrays(payload):
-            if len(items) == value and tokens & _count_text_tokens(field_path):
-                return True
+            if len(items) != value or not (tokens & _count_text_tokens(field_path)):
+                continue
+            if (quote_start or quote_end) and not _array_span_matches(
+                items, quote_start, quote_end
+            ):
+                continue
+            return True
     return None
+
+
+def _coverage_quote_dates(quote: str) -> tuple[str | None, str | None]:
+    """Extract ``start_date`` / ``end_date`` dates from a coverage quote."""
+    text = quote or ""
+    start = None
+    end = None
+    start_match = re.search(
+        r"(?:start_date|from_date|start)\s*[\"']?\s*[:=]\s*[\"']?"
+        r"(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})",
+        text,
+        re.IGNORECASE,
+    )
+    end_match = re.search(
+        r"(?:end_date|to_date|end)\s*[\"']?\s*[:=]\s*[\"']?"
+        r"(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})",
+        text,
+        re.IGNORECASE,
+    )
+    if start_match:
+        start = normalize_date(start_match.group(1))
+    if end_match:
+        end = normalize_date(end_match.group(1))
+    return start, end
+
+
+def _array_span_matches(
+    items: Sequence[Any],
+    quote_start: str | None,
+    quote_end: str | None,
+) -> bool:
+    """Whether the array's record date span matches quote coverage dates."""
+    rows = [item for item in items if isinstance(item, Mapping)]
+    if not rows:
+        return False
+    span = records_date_span(rows)
+    if span is None:
+        return False
+    span_start, span_end = span[0], span[1]
+    if quote_start and (not span_start or span_start[:8] != quote_start[:8]):
+        return False
+    if quote_end and (not span_end or span_end[:8] != quote_end[:8]):
+        return False
+    return True
 
 
 def _chinese_count_phrase_match(
@@ -3923,6 +4532,20 @@ def validate_data_refs(
             if mapping_matched:
                 # The quote is a mapping/JSON field entry already verified
                 # against the evidence payload (key + value match).
+                return _outcome(ref, "verified", local_warnings=local_warnings)
+            if (
+                not qres["matched"]
+                and quote_verbatim
+                and not _unit_known_spec(unit).get("known")
+                and _unit_label_in_texts(unit, texts)
+                and _value_verbatim_in_quote(value, quote)
+                and _period_matches_quote_dates(ref, quote)
+            ):
+                # Macro series carry their unit on a separate header line
+                # ("- Units: Index 1982-1984=100"), not next to the quoted
+                # number. The value is verbatim in the quote and the unit label
+                # is locatable in the evidence text, so the direct reference is
+                # consistent. A fabricated unit or wrong value is still rejected.
                 return _outcome(ref, "verified", local_warnings=local_warnings)
             # Approximate/threshold quotes are qualitative claims anchored at
             # the stated bound; they are partial even when the quote wording is

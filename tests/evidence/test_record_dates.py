@@ -249,3 +249,119 @@ def test_csv_coverage_still_works(tmp_path):
     assert coverage["start_date"] == "2026-06-30"
     assert coverage["end_date"] == "2026-09-30"
     assert coverage["records"] == 2
+
+
+# ---------------------------------------------------------------------------
+# BUG-R13-004: 累计季度日期解析（中文「第1-3季度 / 第1至3季度 / 第1到3季度 ...」）
+# ---------------------------------------------------------------------------
+
+
+def test_cumulative_quarter_normalize_date_variants():
+    """累计季度多种中文写法都应解析为结束季度的期末日期。"""
+    from tradingagents.evidence.record_dates import normalize_date
+
+    expected = "20260930"
+    for text in (
+        "2026年第1-3季度",
+        "2026年第1至3季度",
+        "2026年第1到3季度",
+        "2026年第1—3季度",
+        "2026年第1~3季度",
+        "2026年1-3季度",
+        "2026年一至三季度",
+        "2026Q1-Q3",
+        "2026Q1-3",
+        "2026Q1~Q3",
+    ):
+        assert normalize_date(text) == expected, text
+    assert normalize_date("2026年第1-2季度") == "20260630"
+    assert normalize_date("2025年第1-4季度") == "20251231"
+    # 单季度写法不回归
+    assert normalize_date("2026Q3") == "20260930"
+    assert normalize_date("2026年第三季度") == "20260930"
+
+
+def test_cumulative_quarter_list_sorted_newest_first():
+    """含累计季度的记录列表应按日期降序（最新在前），不再因解析失败放弃排序。"""
+    rows = [
+        {"date": "2006年第1季度", "gdp_yoy": 12.4},
+        {"date": "2026年第1季度", "gdp_yoy": 5.0},
+        {"date": "2026年第1-2季度", "gdp_yoy": 4.7},
+        {"date": "2026年第1-3季度", "gdp_yoy": 4.6},
+    ]
+    ordered = sorted_records_desc(rows)
+    assert [row["date"] for row in ordered] == [
+        "2026年第1-3季度",
+        "2026年第1-2季度",
+        "2026年第1季度",
+        "2006年第1季度",
+    ]
+
+
+def test_unparseable_date_still_keeps_original_order():
+    """任一日期无法解析时仍保持原序（既有「放弃排序」行为不变）。"""
+    rows = [
+        {"date": "2026年第1季度", "v": 1},
+        {"date": "not-a-date", "v": 2},
+        {"date": "2026年第1-3季度", "v": 3},
+    ]
+    assert sorted_records_desc(rows) == rows
+
+
+# ---------------------------------------------------------------------------
+# BUG-R13-004（广义中文日期归类）：截至/截止前缀与中文数字月份
+# ---------------------------------------------------------------------------
+
+
+def test_date_prefix_and_chinese_month_variants():
+    """截至/截止前缀与中文数字月份都应被归类（正例），无效日期仍返回 None。"""
+    from tradingagents.evidence.record_dates import normalize_date
+
+    assert normalize_date("截至2026年9月") == "20260901"
+    assert normalize_date("截止到2026年第3季度") == "20260930"
+    assert normalize_date("截止2026年9月30日") == "20260930"
+    assert normalize_date("2026年九月") == "20260901"
+    assert normalize_date("2026年九月15日") == "20260915"
+    # 反例：无效日期不回归为日期
+    assert normalize_date("not-a-date") is None
+    assert normalize_date("") is None
+    assert normalize_date("2026年十三月") is None
+
+
+def test_standard_report_period_labels():
+    """A 股标准财报期标签（三季报/一季报/中报/年报/前三季度/1-9月）归类正确。"""
+    from tradingagents.evidence.record_dates import date_precision, normalize_date
+
+    # 财报期标签
+    assert normalize_date("2026三季报") == "20260930"
+    assert normalize_date("2026年三季报") == "20260930"
+    assert normalize_date("2026一季报") == "20260331"
+    assert normalize_date("2026年一季报") == "20260331"
+    assert normalize_date("2026中报") == "20260630"
+    assert normalize_date("2026年报") == "20261231"
+    assert normalize_date("2026半年报") == "20260630"
+    assert normalize_date("2026年半年度") == "20260630"
+    # 跨月区间 / 上半年 / 前三季度
+    assert normalize_date("2026年前三季度") == "20260930"
+    assert normalize_date("2026年1-9月") == "20260930"
+    assert normalize_date("2026年1至9月") == "20260930"
+    assert normalize_date("2026年1~9月") == "20260930"
+    assert normalize_date("2026年上半年") == "20260630"
+    assert normalize_date("2026年1-6月") == "20260630"
+    assert normalize_date("2026年1-3月") == "20260331"
+    # 年度 / 年份：年末，精度 6
+    assert normalize_date("2026年度") == "20261231"
+    assert normalize_date("2026年") == "20261231"
+    assert date_precision("2026年度") == 6
+    assert date_precision("2026年") == 6
+    # 「累计」后缀剥离
+    assert normalize_date("2026年1-9月累计") == "20260930"
+    assert normalize_date("2026年三季报累计") == "20260930"
+    # 既有行为不变：年月仍是月精度 20260901，季度仍是期末 20260930
+    assert normalize_date("2026年9月") == "20260901"
+    assert date_precision("2026年9月") == 6
+    assert normalize_date("2026年第三季度") == "20260930"
+    assert normalize_date("2026年第1-3季度") == "20260930"
+    # 反例：无效值仍 None
+    assert normalize_date("not-a-date") is None
+    assert normalize_date("2026年十三月") is None

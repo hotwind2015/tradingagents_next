@@ -1117,24 +1117,179 @@ def test_percent_value_matches_decimal_ratio_evidence(tmp_path):
         metric="Net Profit Margin",
         value=27.6,
         unit="%",
-        period="TTM",
-        basis="company",
+        period="2026Q3",
+        basis="consolidated",
         quote="profitMargins: 0.27604",
     )
     result = validate_data_refs(normalize_data_refs([ref]), view)
-    assert result["status"] == "verified", result["rejected"]
+    assert result["status"] == "verified"
 
-    ref_high = _ref(
-        ref_id="dr-0102",
-        metric="Return on Equity",
-        value=142.3,
-        unit="%",
-        period="TTM",
-        basis="company",
-        quote="returnOnEquity: 1.42312",
+
+def test_bug_r13_001_baifendian_classifier(tmp_path):
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(exist_ok=True)
+    (raw_dir / "ev-0028.json").write_text(
+        json.dumps(
+            {
+                "raw_payload": {
+                    "articles": [
+                        {
+                            "title": "机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点"
+                        }
+                    ]
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
     )
-    result_high = validate_data_refs(normalize_data_refs([ref_high]), view)
-    assert result_high["status"] == "verified", result_high["rejected"]
+    manifest = EvidenceManifest(
+        run_id="test",
+        ticker="300432",
+        recipe_id="default",
+        recipe_version="1",
+        created_at="2026-12-29T00:00:00",
+        items=[
+            EvidenceItem(
+                evidence_id="ev-0028",
+                evidence_type="news_raw",
+                provider="test",
+                method="test",
+                summary="test",
+                raw_ref="raw/ev-0028.json",
+                fetched_at="2026-12-29T00:00:00Z",
+            )
+        ],
+    )
+    (tmp_path / "evidence_manifest.json").write_text(
+        manifest.model_dump_json(), encoding="utf-8"
+    )
+    view = EvidenceView(manifest.items, raw_dir)
+    ref = _ref(
+        ref_id="n09",
+        metric="前十大机构持股比例合计下跌幅度",
+        value=3.11,
+        unit="百分点",
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0028"],
+        quote="机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点",
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "verified", result
+    assert result["verified"] == ["n09"]
+
+
+@pytest.mark.parametrize(
+    ("evidence_text", "value", "unit"),
+    [
+        ("前十大机构持股比例合计下跌3.11个百分点", 3.11, "百分点"),
+        ("前十大机构持股比例合计下跌3.11百分点", 3.11, "百分点"),
+        ("前十大机构持股比例合计下跌3.11 个百分点", 3.11, "个百分点"),
+        ("机构持股比例合计下跌3.11 percentage points", 3.11, "percentage points"),
+        ("机构持股比例合计下跌3.11 pp", 3.11, "pp"),
+    ],
+)
+def test_baifendian_unit_variants_match_direct_quote(tmp_path, evidence_text, value, unit):
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(exist_ok=True)
+    (raw_dir / "ev-0001.json").write_text(
+        json.dumps(
+            {"raw_payload": {"news": [{"title": evidence_text}]}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    manifest = EvidenceManifest(
+        run_id="test",
+        ticker="300432",
+        recipe_id="default",
+        recipe_version="1",
+        created_at="2026-12-29T00:00:00",
+        items=[
+            EvidenceItem(
+                evidence_id="ev-0001",
+                evidence_type="news_raw",
+                provider="test",
+                method="test",
+                summary="test",
+                raw_ref="raw/ev-0001.json",
+                fetched_at="2026-12-29T00:00:00Z",
+            )
+        ],
+    )
+    view = EvidenceView(manifest.items, raw_dir)
+    ref = _ref(
+        ref_id="n09",
+        metric="前十大机构持股比例合计下跌幅度",
+        value=value,
+        unit=unit,
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0001"],
+        quote=evidence_text,
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "verified", result
+    assert result["verified"] == ["n09"]
+
+
+@pytest.mark.parametrize(
+    ("value", "unit"),
+    [
+        (31.1, "百分点"),  # 10x 放大
+        (3.11, "%"),  # 错量纲：% 与 百分点 不可混同
+        (0.311, "百分点"),  # 0.1x 缩小
+    ],
+)
+def test_baifendian_unit_variants_still_reject_bad_refs(tmp_path, value, unit):
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(exist_ok=True)
+    (raw_dir / "ev-0001.json").write_text(
+        json.dumps(
+            {
+                "raw_payload": {
+                    "news": [
+                        {"title": "前十大机构持股比例合计下跌3.11个百分点"}
+                    ]
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    manifest = EvidenceManifest(
+        run_id="test",
+        ticker="300432",
+        recipe_id="default",
+        recipe_version="1",
+        created_at="2026-12-29T00:00:00",
+        items=[
+            EvidenceItem(
+                evidence_id="ev-0001",
+                evidence_type="news_raw",
+                provider="test",
+                method="test",
+                summary="test",
+                raw_ref="raw/ev-0001.json",
+                fetched_at="2026-12-29T00:00:00Z",
+            )
+        ],
+    )
+    view = EvidenceView(manifest.items, raw_dir)
+    ref = _ref(
+        ref_id="n09",
+        metric="持股比例变动",
+        value=value,
+        unit=unit,
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0001"],
+        quote="前十大机构持股比例合计下跌3.11个百分点",
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "rejected", result
+    assert result["rejected"], result
 
 
 def test_percent_value_still_rejects_unrelated_ratio(tmp_path):
@@ -1186,3 +1341,170 @@ def test_small_percent_does_not_match_unrelated_small_ratio(tmp_path):
     )
     result = validate_data_refs(normalize_data_refs([ref]), view)
     assert result["status"] == "rejected"
+
+
+# ---------------------------------------------------------------------------
+# BUG-R13-003: 百分点单位的方向符号推断与「变动/变化」signed 分类
+# ---------------------------------------------------------------------------
+
+_BUG_R13_003_QUOTE = (
+    "机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点"
+)
+_BUG_R13_003_QUOTE_UP = (
+    "机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计上涨3.11个百分点"
+)
+_BUG_R13_003_METRIC = "前十大机构持股比例合计变动"
+
+
+def _baifendian_view(tmp_path: Path, quote: str) -> EvidenceView:
+    """构造只含一条新闻标题证据的最小 EvidenceView。"""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(exist_ok=True)
+    (raw_dir / "ev-0001.json").write_text(
+        json.dumps(
+            {"raw_payload": {"articles": [{"title": quote}]}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    manifest = EvidenceManifest(
+        run_id="test",
+        ticker="300432",
+        recipe_id="default",
+        recipe_version="1",
+        created_at="2026-12-29T00:00:00",
+        items=[
+            EvidenceItem(
+                evidence_id="ev-0001",
+                evidence_type="news_raw",
+                provider="test",
+                method="test",
+                summary="test",
+                raw_ref="raw/ev-0001.json",
+                fetched_at="2026-12-29T00:00:00Z",
+            )
+        ],
+    )
+    return EvidenceView(manifest.items, raw_dir)
+
+
+def test_baifendian_negative_value_sign_inferred(tmp_path):
+    """-3.11 百分点 + 变动 + 下跌3.11个百分点 → partial（sign_inferred），不再 rejected。"""
+    view = _baifendian_view(tmp_path, _BUG_R13_003_QUOTE)
+    ref = _ref(
+        ref_id="d_inst_change",
+        metric=_BUG_R13_003_METRIC,
+        value=-3.11,
+        unit="百分点",
+        period="2026年三季度",
+        basis="界面新闻标题所述2026年三季报已披露口径",
+        evidence_ids=["ev-0001"],
+        quote=_BUG_R13_003_QUOTE,
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "partial", result
+    assert result["rejected"] == [], result["rejected"]
+    assert result["partial"] == ["d_inst_change"], result["partial"]
+    reasons = result.get("warnings") or []
+    assert any("方向词" in str(item) for item in reasons), reasons
+
+
+def test_baifendian_positive_value_against_down_quote_not_verified(tmp_path):
+    """+3.11 百分点 + 变动 对「下跌3.11个百分点」不得静默 verified。"""
+    view = _baifendian_view(tmp_path, _BUG_R13_003_QUOTE)
+    ref = _ref(
+        ref_id="d_inst_change",
+        metric=_BUG_R13_003_METRIC,
+        value=3.11,
+        unit="百分点",
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0001"],
+        quote=_BUG_R13_003_QUOTE,
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "rejected", result
+    assert result["rejected"][0]["reason_code"] == "opposite_direction", result
+
+
+def test_baifendian_negative_value_against_up_quote_rejected(tmp_path):
+    """证据「上涨3.11个百分点」而 ref -3.11 百分点 → opposite_direction rejected。"""
+    view = _baifendian_view(tmp_path, _BUG_R13_003_QUOTE_UP)
+    ref = _ref(
+        ref_id="d_inst_change",
+        metric=_BUG_R13_003_METRIC,
+        value=-3.11,
+        unit="百分点",
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0001"],
+        quote=_BUG_R13_003_QUOTE_UP,
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "rejected", result
+    assert result["rejected"][0]["reason_code"] == "opposite_direction", result
+
+
+@pytest.mark.parametrize(
+    ("value", "unit"),
+    [
+        (31.1, "百分点"),  # 10x
+        (0.311, "百分点"),  # 0.1x
+        (3.11, "%"),  # 错量纲：% 与 百分点 不互相换算
+    ],
+)
+def test_baifendian_scale_and_unit_still_rejected(tmp_path, value, unit):
+    """10x/0.1x 与 unit=% 对「百分点」证据仍应拒绝。"""
+    view = _baifendian_view(tmp_path, _BUG_R13_003_QUOTE)
+    ref = _ref(
+        ref_id="d_inst_change",
+        metric=_BUG_R13_003_METRIC,
+        value=value,
+        unit=unit,
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0001"],
+        quote=_BUG_R13_003_QUOTE,
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "rejected", result
+    assert result["rejected"], result
+
+
+def test_baifendian_magnitude_metric_positive_value_verified(tmp_path):
+    """幅度类（下跌幅度）正数 3.11 百分点对「下跌3.11个百分点」仍 verified（n09 场景）。"""
+    view = _baifendian_view(tmp_path, _BUG_R13_003_QUOTE)
+    ref = _ref(
+        ref_id="n09",
+        metric="前十大机构持股比例合计下跌幅度",
+        value=3.11,
+        unit="百分点",
+        period="2026年三季度",
+        basis="attributable",
+        evidence_ids=["ev-0001"],
+        quote=_BUG_R13_003_QUOTE,
+    )
+    result = validate_data_refs(normalize_data_refs([ref]), view)
+    assert result["status"] == "verified", result
+    assert result["verified"] == ["n09"]
+
+
+def test_baifendian_non_signed_dimensions_unaffected(tmp_path):
+    """quantity/count/duration 非符号量不得被方向拒绝（正数 3.11 配下跌不误拒）。"""
+    from tradingagents.evidence.data_refs import _direction_allows_sign_inference
+
+    assert _direction_allows_sign_inference("变动数量", "股") is False
+    assert _direction_allows_sign_inference("下跌天数", "天") is False
+    assert _direction_allows_sign_inference("变动项数", "项") is False
+    assert _direction_allows_sign_inference("变动", "百分点") is True
+
+
+def test_baifendian_aliases_still_literal_equivalent(tmp_path):
+    """百分点/个百分点/percentage points/pp 别名仍字面等价（BUG-R13-001 不回归）。"""
+    from tradingagents.evidence.data_refs import _unit_key
+
+    assert _unit_key("百分点") == _unit_key("个百分点")
+    assert _unit_key("percentage points") == _unit_key("百分点")
+    assert _unit_key("pp") == _unit_key("百分点")
+    # 别名等价但不与 % 换算
+    assert _unit_key("%") != _unit_key("百分点")

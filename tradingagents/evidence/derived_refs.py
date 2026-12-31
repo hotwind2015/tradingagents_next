@@ -266,6 +266,13 @@ _FULLWIDTH_TRANSLATION = str.maketrans(
 _ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div)
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _NUMERIC_CONSTANT_RE = re.compile(r"^[-+]?\d[\d,]*(?:\.\d+)?$")
+# "name=value" constant entries (the analyst templates promise these):
+# left side is a formula identifier, right side is a plain number. Anything
+# else containing "=" (e.g. "100=percent") is an annotation and is ignored,
+# not bound as an input.
+_NAMED_CONSTANT_RE = re.compile(
+    r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<value>[-+]?\d[\d,]*(?:\.\d+)?)$"
+)
 
 
 def normalize_formula(formula: Any) -> str:
@@ -361,9 +368,25 @@ def parse_derived_spec(ref: Mapping[str, Any]) -> dict[str, Any]:
                 # recorded for auditing but do not bind a synthetic name.
                 spec.setdefault("numeric_input_values", []).append(value)
                 continue
+        named = _NAMED_CONSTANT_RE.match(item)
+        if named:
+            # "name=value" constants are bound by name so the formula can
+            # reference them; they carry no unit (dimensionless).
+            try:
+                constant_value = float(named.group("value").replace(",", ""))
+            except ValueError:
+                constant_value = None
+            if constant_value is not None:
+                input_constants[named.group("name")] = constant_value
+                continue
+        if "=" in item:
+            # Not a ref_id and not a bindable constant (e.g. "100=percent"):
+            # treat it as an annotation instead of an unresolvable input.
+            spec.setdefault("ignored_input_annotations", []).append(item)
+            continue
         input_ref_names.append(item)
 
-    input_names = set(input_ref_names)
+    input_names = set(input_ref_names) | set(input_constants)
     unbound = sorted(name for name in names if name not in input_names)
     if unbound:
         spec["reason_code"] = REASON_INPUT_MISSING
@@ -394,6 +417,55 @@ def _parse_tree_number(node: ast.AST) -> float:
     return result
 
 
+def _is_zero_literal(node: ast.AST) -> bool:
+    """Whether an AST node is a literal numeric zero (``0`` / ``0.0``)."""
+    if isinstance(node, ast.Expression):
+        return _is_zero_literal(node.body)
+    if isinstance(node, ast.Constant):
+        value = getattr(node, "value", None)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        return value == 0
+    return False
+
+
+def _names_in_subtree(node: ast.AST) -> set[str]:
+    """Collect every input name referenced inside an AST subtree."""
+    found: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            found.add(child.id)
+    return found
+
+
+def _formula_combines_basis_by_add_sub(
+    node: ast.AST,
+    basis_kinds: Mapping[str, set[str]],
+) -> bool:
+    """Whether any Add/Sub node mixes consolidated and attributable inputs.
+
+    A pure ratio such as ``attributable_net_income / consolidated_revenue``
+    mixes accounting bases only through multiplication/division and is a
+    legitimate financial ratio. Adding or subtracting a consolidated figure
+    and an attributable figure ("归母净利 + 合并营收") is an accounting-basis
+    conflict. An Add/Sub that only combines inputs of the same basis (for
+    example ``(A1 + A2) / B1``) does not conflict. Returns True only when an
+    Add/Sub subtree contains both accounting kinds.
+    """
+    if isinstance(node, ast.Expression):
+        return _formula_combines_basis_by_add_sub(node.body, basis_kinds)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
+        kinds: set[str] = set()
+        for name in _names_in_subtree(node):
+            kinds.update(basis_kinds.get(name, ()))
+        if {"consolidated", "attributable"} <= kinds:
+            return True
+    return any(
+        _formula_combines_basis_by_add_sub(child, basis_kinds)
+        for child in ast.iter_child_nodes(node)
+    )
+
+
 def _eval_node(
     node: ast.AST,
     leaves: Mapping[str, tuple[float, dict[str, int]]],
@@ -417,7 +489,17 @@ def _eval_node(
         right_value, right_dims = _eval_node(node.right, leaves)
         if isinstance(node.op, (ast.Add, ast.Sub)):
             if left_dims != right_dims:
-                raise _DimensionError("add_sub")
+                # A literal zero is dimensionally neutral: "0 - amount" is
+                # "-amount" and "amount - 0" is "amount". Only a zero constant
+                # may adopt the other side's dimension; a non-zero
+                # dimensionless constant added to a dimensioned value
+                # ("5 - amount", "1 + ratio") is still rejected.
+                if _is_zero_literal(node.left):
+                    left_dims = right_dims
+                elif _is_zero_literal(node.right):
+                    right_dims = left_dims
+                else:
+                    raise _DimensionError("add_sub")
             if isinstance(node.op, ast.Add):
                 return left_value + right_value, left_dims
             return left_value - right_value, left_dims
@@ -612,6 +694,17 @@ def evaluate_derived_ref(
     for index, constant in enumerate(spec.get("numeric_input_values") or []):
         leaves[f"__const_{index}"] = (float(constant), {})
 
+    # "name=value" constants bound by name (dimensionless, no unit).
+    for name, constant in (spec.get("input_constants") or {}).items():
+        try:
+            leaves[name] = (float(constant), {})
+        except (TypeError, ValueError):
+            return _failure(
+                REASON_INPUT_MISSING,
+                detail="non_numeric_constant",
+                context={"input": name},
+            )
+
     tree = spec.get("tree")
     try:
         result_value, result_dims = _eval_node(tree, leaves)
@@ -737,14 +830,35 @@ def evaluate_derived_ref(
         input_accounting_kinds.update(_accounting_basis_kinds(raw_basis))
     raw_input_bases = [raw for _name, raw, _key in input_basis_values]
     if {"consolidated", "attributable"} <= input_accounting_kinds:
-        return _failure(
-            REASON_BASIS_MISMATCH,
-            detail="input_basis_mismatch",
-            context={
-                "input_bases": raw_input_bases,
-                "output_basis": str(ref.get("basis") or ""),
-            },
+        # A pure ratio (attributable net income / consolidated revenue,
+        # FCF / attributable net income) legitimately mixes accounting bases
+        # through multiplication/division. Only an Add/Sub that combines the
+        # two bases ("归母净利 + 合并营收") is an accounting-basis conflict.
+        basis_kinds = {
+            name: _accounting_basis_kinds(raw)
+            for name, raw, _key in input_basis_values
+            if _accounting_basis_kinds(raw)
+        }
+        tree = spec.get("tree")
+        mixes_bases_by_add_sub = (
+            _formula_combines_basis_by_add_sub(tree, basis_kinds)
+            if tree is not None
+            else True
         )
+        if mixes_bases_by_add_sub:
+            return _failure(
+                REASON_BASIS_MISMATCH,
+                detail="input_basis_mismatch",
+                context={
+                    "input_bases": raw_input_bases,
+                    "output_basis": str(ref.get("basis") or ""),
+                },
+            )
+        # Ratio across bases: the output basis may be either input basis (or a
+        # derived/wild label). Keep the existing output-basis check below for
+        # same-basis formulas, but skip the "expected one basis" requirement
+        # because both bases are legitimately present.
+        output_basis_wild = True
     output_accounting_kinds = _accounting_basis_kinds(ref.get("basis"))
     if not output_basis_wild and output_accounting_kinds:
         accounting_conflict = (

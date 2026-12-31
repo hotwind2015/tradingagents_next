@@ -54,6 +54,15 @@ _QUARTER_RE = re.compile(
 _COMPACT_QUARTER_RE = re.compile(r"^(\d{4})[Qq]([1-4])$")
 _CN_DIGIT_QUARTER = {"一": 1, "二": 2, "三": 3, "四": 4}
 _QUARTER_END = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}
+# 累计季度（如「2026年第1-3季度」「2026年第1至3季度」「2026年1到3季度」）：
+# 取结束季度 M 的期末日期，例如 第1-3季度 -> 2026-09-30。
+_CUMULATIVE_QUARTER_RE = re.compile(
+    r"^(?<!\d)(\d{4})\s*年?\s*第?\s*([一二三四1-4])\s*"
+    r"[-~—–至到]\s*([一二三四1-4])\s*季度?\s*$"
+)
+_COMPACT_CUMULATIVE_QUARTER_RE = re.compile(
+    r"^(\d{4})\s*[Qq]\s*([1-4])\s*[-~—–至到]\s*[Qq]?\s*([1-4])$"
+)
 
 
 def record_date_key(rows: list[dict[str, Any]]) -> str:
@@ -68,6 +77,51 @@ def record_date_key(rows: list[dict[str, Any]]) -> str:
     return ""
 
 
+# 截至/截止/截止到 等前缀只是描述性限定，不影响日期本身。
+_DATE_PREFIX_RE = re.compile(r"^\s*(?:截至|截止到|截止至|截止)\s*")
+# 累计后缀只是口径描述，不影响日期本身（如「2026年1-9月累计」）。
+_DATE_SUFFIX_RE = re.compile(r"\s*(?:累计|合计|小计)\s*$")
+_CN_MONTH_DIGIT = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+    "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12,
+}
+# 标准财报期标签：一季报 / 三季报 / 中报 / 半年报 / 年报 / 半年度。
+_REPORT_PERIOD_RE = re.compile(
+    r"^(?<!\d)(\d{4})\s*年?\s*(一季报|三季报|中报|半年报|年报|半年度|第三季度报告)\s*$"
+)
+_REPORT_PERIOD_END = {
+    "一季报": (3, 31),
+    "三季报": (9, 30),
+    "中报": (6, 30),
+    "半年报": (6, 30),
+    "半年度": (6, 30),
+    "年报": (12, 31),
+    "第三季度报告": (9, 30),
+}
+# 跨月区间：1-9月 / 1至9月 / 1~9月（含中文数字）。
+_CN_RANGE_MONTH_RE = re.compile(
+    r"^(?<!\d)(\d{4})\s*年?\s*"
+    r"([一二三四五六七八九十]{1,2}|\d{1,2})\s*[-~—–至到]\s*"
+    r"([一二三四五六七八九十]{1,2}|\d{1,2})\s*月\s*$"
+)
+_CN_HALF_YEAR_RE = re.compile(
+    r"^(?<!\d)(\d{4})\s*年\s*上半年\s*$"
+)
+# 季度口径的「前三季度」：2026年前三季度 -> 2026-09-30。
+_CN_FIRST_N_QUARTERS_RE = re.compile(
+    r"^(?<!\d)(\d{4})\s*年\s*前三季度\s*$"
+)
+# 年度 / 年份（单独）：2026年度 / 2026年 -> 年末（精度 6）。
+_CN_YEAR_RE = re.compile(r"^(?<!\d)(\d{4})\s*年(?:度)?\s*$")
+
+
+def _strip_date_prefix(value: Any) -> str:
+    raw = str(value or "").strip()
+    raw = _DATE_PREFIX_RE.sub("", raw).strip()
+    raw = _DATE_SUFFIX_RE.sub("", raw).strip()
+    return raw
+
+
 def _parse_date_parts(value: Any) -> tuple[int, int, int, int] | None:
     """Parse common Chinese/ISO date spellings.
 
@@ -76,11 +130,50 @@ def _parse_date_parts(value: Any) -> tuple[int, int, int, int] | None:
     ``YYYY-MM-DD`` / ``YYYY/MM/DD`` / ``YYYY.MM.DD`` / ISO timestamps,
     ``YYYYMMDD``, ``YYYY年M月D日``, ``YYYY年M月`` / ``YYYY年M月份``,
     ``YYYY-MM`` / ``YYYY/M`` / ``YYYY.M`` and quarters (``2026Q3`` or
-    ``2026年第三季度`` mapped to quarter end).
+    ``2026年第三季度`` mapped to quarter end). Descriptive prefixes such as
+    ``截至`` / ``截止到`` are ignored.
     """
-    raw = str(value or "").strip()
+    raw = _strip_date_prefix(value)
     if not raw:
         return None
+    # 标准财报期标签：2026三季报 / 2026年一季报 / 2026中报 / 2026年报 / 2026年半年度
+    report_period = _REPORT_PERIOD_RE.match(raw)
+    if report_period:
+        year = int(report_period.group(1))
+        month, day = _REPORT_PERIOD_END[report_period.group(2)]
+        return year, month, day, 8
+    # 「前三季度」/「上半年」/「1-9月」/「1至9月」等跨月区间：取区间止月期末。
+    first_n_quarters = _CN_FIRST_N_QUARTERS_RE.match(raw)
+    if first_n_quarters:
+        return int(first_n_quarters.group(1)), 9, 30, 8
+    half_year = _CN_HALF_YEAR_RE.match(raw)
+    if half_year:
+        return int(half_year.group(1)), 6, 30, 8
+    range_month = _CN_RANGE_MONTH_RE.match(raw)
+    if range_month:
+        end_text = range_month.group(3)
+        end_month = _CN_MONTH_DIGIT.get(end_text) or int(end_text)
+        if 1 <= end_month <= 12:
+            day = 31 if end_month in (1, 3, 5, 7, 8, 10, 12) else (
+                28 if end_month == 2 else 30
+            )
+            return int(range_month.group(1)), end_month, day, 8
+    # 年度 / 年份（单独）：2026年度 / 2026年 -> 年末（精度 6）
+    year_only = _CN_YEAR_RE.match(raw)
+    if year_only:
+        return int(year_only.group(1)), 12, 31, 6
+    # 累计季度优先于单季度：如「2026年第1-3季度」「2026年第1至3季度」
+    # 「2026年1到3季度」「2026Q1-Q3」，取结束季度 M 的期末日期。
+    cumulative_match = _CUMULATIVE_QUARTER_RE.match(raw) or (
+        _COMPACT_CUMULATIVE_QUARTER_RE.match(raw)
+    )
+    if cumulative_match:
+        groups = cumulative_match.groups()
+        year = int(groups[0])
+        end_text = groups[2]
+        end_quarter = int(_CN_DIGIT_QUARTER.get(end_text, end_text))
+        month, day = _QUARTER_END[end_quarter]
+        return year, month, day, 8
     quarter_match = _QUARTER_RE.match(raw) or _COMPACT_QUARTER_RE.match(raw)
     if quarter_match:
         groups = quarter_match.groups()
@@ -116,6 +209,21 @@ def _parse_date_parts(value: Any) -> tuple[int, int, int, int] | None:
         if 1 <= month <= 12 and 1 <= day <= 31:
             return year, month, day, 8 if day_text else 6
         return None
+    # 中文数字月份：2026年九月 / 2026年12月份（数字月份已由 _CN_DATE_RE 覆盖）
+    cn_month = re.search(
+        r"(?<!\d)(\d{4})\s*年\s*([一二三四五六七八九十]{1,2})\s*月",
+        raw,
+    )
+    if cn_month:
+        month_text = cn_month.group(2)
+        month = _CN_MONTH_DIGIT.get(month_text)
+        if month and 1 <= month <= 12:
+            day_match = re.search(
+                r"(?<!\d)\d{1,2}[日号]", raw[cn_month.end():]
+            )
+            day = int(re.match(r"\d{1,2}", day_match.group(0)).group(0)) if day_match else 1
+            if 1 <= day <= 31:
+                return int(cn_month.group(1)), month, day, 8 if day_match else 6
     return None
 
 

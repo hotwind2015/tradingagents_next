@@ -261,13 +261,31 @@ def test_drd008_real_period_mismatch_rejected():
 
 
 def test_drd008_accounting_input_conflict_still_rejected():
-    ref = _ratio_ref("2026Q3", "consolidated")
-    spec = parse_derived_spec(ref)
-    resolved = {
+    # R13-012: a pure ratio may mix consolidated/attributable inputs; the
+    # accounting-basis conflict still applies when Add/Sub combines them.
+    ratio_ref = _ratio_ref("2026Q3", "consolidated")
+    ratio_resolved = {
         "r_holder": _resolved("2026Q3", "consolidated"),
         "r_total": _resolved("2026Q3", "attributable", value=100.0),
     }
-    result = evaluate_derived_ref(ref, spec, resolved)
+    ratio_result = evaluate_derived_ref(
+        ratio_ref, parse_derived_spec(ratio_ref), ratio_resolved
+    )
+    assert ratio_result["ok"] is True, ratio_result
+
+    sum_ref = {
+        "ref_id": "r_sum",
+        "metric": "会计口径冲突求和",
+        "value": 125.0,
+        "unit": "股",
+        "period": "2026Q3",
+        "basis": "consolidated",
+        "formula": "r_holder + r_total",
+        "inputs": ["r_holder", "r_total"],
+    }
+    result = evaluate_derived_ref(
+        sum_ref, parse_derived_spec(sum_ref), ratio_resolved
+    )
     assert result["ok"] is False
     assert result["reason_code"] == "basis_mismatch"
     assert result["detail"] == "input_basis_mismatch"
