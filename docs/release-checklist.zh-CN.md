@@ -1,6 +1,6 @@
 # v1.0 发版检查清单
 
-> 状态：正式版 `1.0.0` 发版准备（2026-12-31 更新：§6.8.9 校验方向调整已验收、Round 11/12/13 已通过——Round 13 十只 10/10 passed、`tests/` 已规范化并纳入 Git、用户/项目/发版文档已同步、全流程分析 skill `full-run` 已落地）；Round 13 代码/测试/文档与 `full-run` skill 已提交；`v1.0.0` tag 与 GitHub Release 待用户确认后由 §5 执行。
+> 状态：正式版 `1.0.0` **已发布（2026-12-31）**：§6.8.9 校验方向调整已验收、Round 11/12/13 已通过——Round 13 十只 10/10 passed、`tests/` 已纳入 Git、用户/项目/发版文档已同步、全流程分析 skill `full-run` 已落地；`v1.0.0` tag 与正式 GitHub Release 已创建并核对。
 
 ## 1. 代码与版本
 
@@ -95,15 +95,22 @@
 - [x] 明确预览版/正式版状态（正式发布 `1.0.0`；tag 与 GitHub Release 待用户确认后创建）
 - [x] 已知限制与 roadmap 延后项一致（HK unsupported、`narrative_amount_scale` 启发式、metric-aware、V-004 区间 schema、period 绑定缺口、§6.7 报告数值审核、§6.9 发版后校验机制重构、§6.8.9 非阻断观察项、AKShare 备用源、A 股数据覆盖、流式传输与超时默认值、`tests/` 纳入 Git 的边界等）
 - [x] 迁移/配置变更说明完整（如 V-005 `confirmed` + `allow_unverified`、RM `max_rounds` 默认 1→2、修订记录默认开启、run 锁、日志本地化、uv/pip 安装）
-- [ ] release body 使用英文，附中文说明链接（英文版顶部已提供中文导航链接；GitHub Release 创建在 §5 待用户确认后执行）
+- [x] release body 使用英文，附中文说明链接（英文版顶部已提供中文导航链接；GitHub Release body 使用 `docs/release-notes/1.0.0.md` 全文）
 
 ## 5. 发布流程
 
-- [ ] 文件落盘并人工预览
-- [ ] 打 tag（`v1.0.0`，正式版不加 `--prerelease`）
-- [ ] 创建 GitHub Release（正式版，不加 `--prerelease`）
-- [ ] 发布后核对 tag、Release body、文档链接和安装命令
-- [ ] 记录发布结果和后续修复计划
+- [x] 文件落盘并人工预览（`docs/release-notes/1.0.0.md` / `.zh-CN.md` 全文审阅）
+- [x] 打 tag（`v1.0.0`，正式版不加 `--prerelease`）
+- [x] 创建 GitHub Release（正式版，不加 `--prerelease`）
+- [x] 发布后核对 tag、Release body、文档链接和安装命令
+- [x] 记录发布结果和后续修复计划（见下方“发布结果”）
+
+## 发布结果（2026-12-31）
+
+- `v1.0.0` tag 已打在发布提交上并推送到 `origin`；正式 GitHub Release 已发布（非 prerelease，Latest）
+- Release body 使用 `docs/release-notes/1.0.0.md`（英文全文，顶部含中文导航链接）
+- Release 链接：https://github.com/hotwind2015/tradingagents_next/releases/tag/v1.0.0
+- 后续计划：按 `docs/analysis-roadmap.zh-CN.md` §6.9 启动校验机制重构与 validation rule 框架整合专项；v1.x 处理已知限制（HK 提前中止、§6.7 报告数值审核、§6.8.8 单位分域注册表、AKShare 备用源、A 股数据覆盖等）
 
 ## 当前已知状态（2026-12-31）
 

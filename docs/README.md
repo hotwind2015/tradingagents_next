@@ -23,21 +23,21 @@ v1.0 定位为“核心分析稳定版”：冻结新分析能力，集中稳定
 - 真实 run 测试矩阵 Round 01–08 已完成并通过（含 `--lang en-US`、交叉语言、V-005 逐项人工确认豁免、i18n 输出一致性复查和 XOM 新标的），0 open bug；HK/Yahoo 数据缺口记为 known limitation（`unsupported`）；详见 [`test-reports/v1.0/README.md`](test-reports/v1.0/README.md)。
 - Round 09（ORCL 提示词数值规则加固效果验证）因网络中断（Connection error）停止，不属于程序 bug；用户 2026-12-19 决定放弃本次 run（不续跑、不标记通过），run `20261218_084016_af7fa7` 保留供复盘；Round 01–08 已通过，发版门禁不受影响。
 - Round 10（followup5 V-011/V-012 + followup6 V-006/V-014 合并测试）阶段 A 离线复核与阶段 B AMZN `en-US` 真实 run 均通过，0 程序 bug；详见 [`test-reports/v1.0/round-10/README.md`](test-reports/v1.0/round-10/README.md)。
-- 文档一致性审计、双语 `1.0.0` 正式发版说明（[`release-notes/1.0.0.md`](release-notes/1.0.0.md) / [`1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md)）和 [`release-notes/README.md`](release-notes/README.md) 索引已落盘；`v1.0.0` tag 与 GitHub Release 由用户确认后创建。
+- 文档一致性审计、双语 `1.0.0` 正式发版说明（[`release-notes/1.0.0.md`](release-notes/1.0.0.md) / [`1.0.0.zh-CN.md`](release-notes/1.0.0.zh-CN.md)）和 [`release-notes/README.md`](release-notes/README.md) 索引已落盘；`v1.0.0` tag 与 GitHub Release 已于 2026-12-31 发布。
 - i18n 输出一致性审计见 [`i18n-output-audit.zh-CN.md`](i18n-output-audit.zh-CN.md)。
 - 12-22 真实 run 暴露的校验误报 V-043（`report_numeric_scale` 千分位/股价/阈值引用误报阻断 finalize）与 V-044（多日 `low=4.41` 重复观察 quote 被误判派生值）已修复并提交 `4e21e2d`；针对“几乎每个标的都遇单位问题”的反思、三方案比较（倾向 B：共享核心 + 中英文语言层）、降级校验不利影响及 B 的细化清单作为历史记录保留在 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.8；其中“发版前不改相关代码”已被 §6.8.9 替代（v1.0 发版前直接引用不再要求单位注册表），B 方案与单位分域配置归入 §6.9 发版后专项。
 
 推进顺序：
 
 1. **v1.0 发版前校验调整（§6.8.9）已完成**：设计实现、反例矩阵、四只全新真实 run 报告审计与用户文档更新均已通过（2026-12-29）；Round 13 十只回归 10/10 passed（2026-12-30）
-2. **v1.0 正式发版收尾**：打 `v1.0.0` tag 与正式 GitHub Release（待用户确认）
+2. **v1.0 正式发版收尾**：已完成（2026-12-31，`v1.0.0` tag 与 GitHub Release 已发布）
 3. **发版后首个重点攻坚专项（§6.9）**：校验机制重新抽象 + validation rule 框架整合——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测告警、集中配置），并评估 `data_refs` 聚合器与独立规则框架两种机制的整合方案；B 方案单位分域注册表（§6.8.8）与报告数值审核（§6.7）作为该专项的子系统/文本侧子项接入
 4. 真实样本扩展：每轮增加不同行业/市场的标的；metric-aware 匹配作为候选方案记录、暂不排期（详见 [`analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.6）
 5. 流程平台化收尾：流程状态、离线回归、skills、ralphflow 工作流（v1.0 已稳定）
 6. AKShare 核心对齐：快照估值/公司身份已完成；限流、缓存、备用源后续专项
 7. v1.0 稳定化：默认阻断策略、真实 run 验证、双语文档和 release notes
 
-当前优先级：v1.0 发版准备收尾。§6.8.9 校验方向调整与 Round 13（10 只，5 旧 + 5 新，A 股 `zh-CN` + 美股 `en-US`，10/10 passed，BUG-R13 20 fixed_verified / 1 open observation）已于 2026-12-30 完成并提交；全流程分析 skill `full-run`（`skills/full-run/`，编排 `run`/`validation`/`adjust`/`assess_resume`/`report-finalize-triage`，默认确认门禁 + `--auto-apply` 仅应用无歧义修订）已于 2026-12-31 落地；之后由用户确认 `v1.0.0` tag / GitHub Release。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。RM 多轮辩论、Risk 三方辩论与 PM 编排（`sequential / parallel / auto`）已稳定；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（§6.7）并入发版后首个重点攻坚专项——校验机制重构与 validation rule 框架整合（§6.9：共享内核 + 子规则 + 统一仲裁，并评估两种机制整合）。
+当前优先级：v1.0 发版准备收尾。§6.8.9 校验方向调整与 Round 13（10 只，5 旧 + 5 新，A 股 `zh-CN` + 美股 `en-US`，10/10 passed，BUG-R13 20 fixed_verified / 1 open observation）已于 2026-12-30 完成并提交；全流程分析 skill `full-run`（`skills/full-run/`，编排 `run`/`validation`/`adjust`/`assess_resume`/`report-finalize-triage`，默认确认门禁 + `--auto-apply` 仅应用无歧义修订）已于 2026-12-31 落地；`v1.0.0` tag 与 GitHub Release 已于 2026-12-31 发布。validation 规则只按真实 run 暴露的表达差异小幅迭代（新启发式先 warning，连续多轮无误报后再考虑阻断），不新增专业分析师。辩论属于**可复用的分析方法**（`tradingagents/roles/debate.py`），新增辩论式角色应复用它，不要复制实现。RM 多轮辩论、Risk 三方辩论与 PM 编排（`sequential / parallel / auto`）已稳定；README、user-guide、FAQ 和 configuration 已加入模型选择建议（含中英文报告语言匹配）与已知数值稳定性较弱的模型提醒。v1.0 范围冻结：`units.yaml` 保持内置配置，不暴露用户/插件覆盖；规则 options 和 profile 路由留到 v1.x/T3。v1.x 已记录独立优化方向：报告非结构化数值审核（§6.7）并入发版后首个重点攻坚专项——校验机制重构与 validation rule 框架整合（§6.9：共享内核 + 子规则 + 统一仲裁，并评估两种机制整合）。
 
 ## 推荐阅读顺序
 
