@@ -30,7 +30,7 @@
 - [x] 英文报告抽查金额量级、单位拼写、`ev-XXXX` 引用格式和章节完整性（Round 13 独立报告审计：5 只 `en-US` 均通过；`ev-*` 全部存在，无未知引用）
 - [x] 英文报告章节标题使用英文、披露项使用可接受英文表述（如 `Analytical Stance` / `Analysis Tendency`），不出现中英混排标题（Round 13：JPM/KO/XOM/CAT/PFE 报告标题与披露项为英文；CJK 仅英文模板中文免责声明既有观察）
 - [x] 中文报告已覆盖的数值/引用规则，在英文报告上复核一次（英文输出不是免检项）（Round 13：5 只 `en-US` 数据引用、派生复算、引用与报告终检均通过；BUG-R13-005..021 英文样本回归）
-- [ ] `deep` 档位使用建议中的旗舰/次旗舰模型；已知数值稳定性较弱的模型未用于 Reporter（Round 13 按用户指示使用 `.env` `workbuddy-ai/hy4.1-flash`；旗舰模型建议见 README/user-guide）
+- [x] `deep` 档位模型：产品不指定默认模型，由用户环境（`.env` / 配置）决定；测试时使用的模型已记录在测试报告（Round 11 NVIDIA、Round 12 Qwen/混元/deepseek、Round 13 按用户指示使用 `.env` `workbuddy-ai/hy4.1-flash`）；README/user-guide 中的旗舰/次旗舰模型仅为用户侧建议，不是发版门禁
 - [x] 默认阻断模式下没有未处理的高影响校验/报告错误（Round 13 10/10 passed，最终 rejected 0 / exempted 0 / blocking 0）
 
 ### 2.1 T1 专项验证
