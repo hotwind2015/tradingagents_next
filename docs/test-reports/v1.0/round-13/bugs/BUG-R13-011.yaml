@@ -1,0 +1,70 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-011
+title: "Derived formulas that negate/sum with a leading literal zero ('0 - amount') are rejected as dimension_mismatch because Add/Sub requires equal dimension vectors and a literal 0 is dimensionless"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "fundamentals_analyst / derived refs dimension algebra"
+symptom: |
+  KO fundamentals_analyst derived refs were rejected as
+  derived_unverified [dimension_mismatch]:
+      D18  formula "(0 - C06) / C01 * 100"        -> add_sub
+      D20  formula "0 - C09 - C08 - C07 - C06"   -> add_sub
+      D23  formula "0 - C18 - C17 - C16 - C15"   -> add_sub
+      D25  formula "0 - C22 - C21 - C20 - C19"   -> add_sub
+  The inputs are all USD (dimension amount). Add/Sub requires
+  left_dims == right_dims, and a literal 0 has {} dims, so "0 - USD"
+  fails. D21/D22/D24 then fail with input_missing because they reference
+  the rejected D20/D19/D23 (cascade, not an independent defect).
+expected: |
+  A literal zero is dimensionally neutral: "0 - amount" is "-amount" and
+  "amount - 0" is "amount". Only a zero constant may adopt the other
+  side's dimension; a non-zero dimensionless constant added to a
+  dimensioned value ("5 - amount", "1 + ratio") must still be rejected.
+reproduction:
+  - "D18 formula (0 - C06) / C01 * 100 with C06/C01 USD consolidated"
+  - "D20 formula 0 - C09 - C08 - C07 - C06 with all inputs USD"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/fundamentals_analyst.json
+suspected_area: "tradingagents/evidence/derived_refs.py::_eval_node (Add/Sub dimension check) + _is_zero_literal"
+classification: validator_false_reject
+manual_adjustment_feasible: 'yes'
+impact: analysis
+owner: program
+resolution: |
+  derived_refs._eval_node now treats a literal zero constant as
+  dimension-neutral in Add/Sub: if one side is a zero literal, it adopts
+  the other side's dimension vector. Non-zero dimensionless constants
+  ("5 - amount", "1 + ratio") still raise _DimensionError("add_sub").
+  Added helper _is_zero_literal (Expression/Constant == 0).
+verification: |
+  probe 2026-12-30: D18/D20 verified; "0 + ratio" verified;
+  "amount - 0" verified; "5 - C06" and "1 + C01" still dimension_mismatch.
+  Cascade: D21/D22/D24 now evaluate once D20/D19/D23 verify (no code
+  change needed; regression case added).
+  Targeted tests added in tests/evidence/test_data_refs_derived_zero_and_basis.py
+  (zero-literal positive/negative + D20->D21 cascade regression).
+created_at: "2026-12-30T10:18:00+08:00"
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 011 specific: KO D18/D20/D23/D25 and cascade D21/D22/D24 no longer
+      rejected; 0 - C06 verified; negatives 5 - C06 and 1 + C06 still
+      dimension_mismatch (add_sub).

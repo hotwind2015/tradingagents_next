@@ -1,0 +1,126 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-007
+title: "Analyst templates promise inputs may contain name=value constants, but parse_derived_spec only accepts plain numeric constants, so derived refs fail with input_missing"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_122126_557ce9"
+ticker: "600036"
+lang: "zh-CN"
+preset: default
+phase: "fundamentals_analyst / derived refs inputs contract"
+symptom: |
+  600036 fundamentals_analyst rejected 11 derived refs with
+  derived_unverified [input_missing] because inputs listed a non-ref,
+  non-numeric entry:
+      inputs: ["rev_2026Q3", "rev_2025Q3", "100=percent"]
+      inputs: ["liabilities_2026Q3", "assets_2026Q3", "100=percent"]
+  JPM fundamentals_analyst hit the same pattern with 5 refs:
+      inputs: ["profit_margin_source=0.34592"]   formula: 0.34592*100
+      inputs: ["operating_margin_source=0.44787997"]
+      inputs: ["roe_source=0.18013"]
+      inputs: ["roa_source=0.01367"]
+      inputs: ["payout_ratio_source=0.258"]
+
+  parse_derived_spec's _NUMERIC_CONSTANT_RE = r"^[-+]?\d[\d,]*(?:\.\d+)?$"
+  matches only plain numbers, so "100=percent" and "name=value" are treated
+  as input ref names that cannot be resolved -> input_missing / unbound_names.
+  The spec field "input_constants" is never populated.
+expected: |
+  The template contract and the parser must agree. The analyst templates
+  (templates/analysts/{fundamentals,news,sentiment,market,research_manager}
+  _spec.yaml) all state that inputs may be "a non-empty list of the exact
+  ref_ids used by the formula (or \"name=value\" constants)". Choose one:
+    (a) make the parser actually support name=value constants
+        (populate input_constants), or
+    (b) change the templates to "inputs may list ref_ids or plain numeric
+        constants only" and make the error message explicit about it.
+  Either way the fix belongs in code/templates (the prompt is part of the
+  program per the 2026-12-29 main-session decision) — not only in repeated
+  manual adjust.
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.derived_refs import parse_derived_spec; print(parse_derived_spec({'formula':'rev_2026Q3/rev_2025Q3*100','inputs':['rev_2026Q3','rev_2025Q3','100=percent']}))"
+    -> input_ref_names includes '100=percent', missing_input_bindings not empty (before fix)
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "import pathlib,re; t=pathlib.Path('templates/analysts/fundamentals_spec.yaml').read_text(encoding='utf-8'); print([l.strip()[:120] for l in t.splitlines() if 'name=value' in l])"
+    -> template text promising "name=value" constants
+evidence:
+  log: runs/20261229_122126_557ce9/run.log
+  report: runs/20261229_122126_557ce9/outputs/fundamentals_analyst.json
+  raw: runs/20261229_122126_557ce9/raw/ev-0002.json
+suspected_area: "templates/analysts/*_spec.yaml (inputs contract) vs tradingagents/evidence/derived_refs.py::parse_derived_spec (_NUMERIC_CONSTANT_RE)"
+classification: validator_false_reject
+manual_adjustment_feasible: 'yes'
+impact: text_only
+owner: program
+created_at: '2026-12-29T23:10:00+08:00'
+notes: |
+  Found by the program session on 2026-12-29; first recorded in
+  docs/test-reports/v1.0/round-13/README.md §5 (2026-12-29 600036) and §5.1
+  item 1, then re-confirmed on JPM (2026-12-29, 5 more refs).
+
+  classification = validator_false_reject per the main-session review on
+  2026-12-29 (prompt is part of the program, so the prompt/parser contract
+  mismatch is a program defect). manual_adjustment_feasible = yes: both runs
+  were worked around with adjust --file (removing the extra entry / changing
+  to a plain numeric constant).
+
+  IMPORTANT: this is a contract mismatch, not a model error. The templates
+  explicitly allow "name=value" constants, the parser only accepts plain
+  numbers, and input_constants is never filled. The fix must land in
+  code/templates; relying on repeated manual adjust is not acceptable long
+  term (user 2026-12-29: prompts are part of the program).
+
+  Deferred to the next bug-fix batch per main-session decision (2026-12-29):
+  do NOT modify templates/ or tradingagents/ while the current batch runs.
+
+  Program fix (2026-12-30, after formal unfreeze) — chose option (a):
+    - derived_refs.parse_derived_spec now parses "name=value" constants
+      (valid identifier + numeric value) into input_constants, accepts them as
+      bound names, and evaluate_derived_ref binds them into the eval leaves
+      (dimensionless). "profit_margin_source=0.34592" with formula
+      "profit_margin_source*100" now verifies.
+    - Legacy annotations whose left side is not an identifier
+      ("100=percent" in the 600036 run) are recorded in
+      spec["ignored_input_annotations"] and ignored rather than treated as an
+      unresolvable input ref.
+    - Negative cases still fail: a formula referencing an unbound name
+      (x*100 with only profit_margin_source=0.34592) or a non-numeric RHS
+      (a=percent with formula a*100) returns input_missing / unbound_names.
+    - Added tests/evidence/test_data_refs_currency_units_and_markers.py::
+      test_derived_spec_supports_named_constants (positive + negative).
+    - Templates unchanged (they already promise name=value constants, which
+      now matches the parser).
+    - Verification (2026-12-30): targeted tests pass; full pytest 633 passed;
+      selftest --suite flow 11/11 passed.
+    - Status: fixed (program fix landed; awaiting test-session re-verification
+      before fixed_verified).
+
+  Relationship to the 600036 historical record (main-session clarification
+  2026-12-30): the 600036 run's manual adjustment removed the "100=percent"
+  inputs entry as a model_error (extra inputs). With this fix that legacy
+  annotation is accepted and ignored (recorded in
+  spec["ignored_input_annotations"]) rather than causing a rejection, so the
+  old spelling would now pass as-is. The 600036 historical manual adjustment
+  record is NOT changed. This narrows, but does not invalidate, the earlier
+  classification: the annotation itself is a benign leftover, not an error.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 09:26] dev fix batch complete; no code/template/config/tests/.env
+  edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_fixes_20261230.py / .txt (114 checks PASS, 0 FAIL) at
+      data_refs.py 09:20 / derived_refs.py 08:52 / record_dates.py 09:19.
+    - Targeted pytest: tests/evidence/test_record_dates.py
+      tests/evidence/test_data_refs_currency_units_and_markers.py
+      tests/evidence/test_data_refs_direction_matrix.py
+      tests/run/test_adjust_multi_field.py tests/evidence/test_data_refs.py
+      -> 113 passed in 7.56s.
+    - parse_derived_spec: inputs ["profit_margin_source=0.34592"] with formula
+      profit_margin_source*100 or 0.34592*100 -> reason_code "", input_constants
+      {"profit_margin_source": 0.34592}; evaluate_derived_ref ok True.
+      inputs with "100=percent" (legacy 600036 spelling) -> reason_code "",
+      ignored_input_annotations ["100=percent"].
+    - Negatives: unbound name x -> input_missing; non-numeric RHS a=percent ->
+      input_missing. Historical 600036 manual adjustment record unchanged.

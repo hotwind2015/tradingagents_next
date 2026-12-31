@@ -1,0 +1,165 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-021
+title: "Finalize literal-replacement leftover check is per-step at apply time: three section-scoped replacements covering all occurrences of the same old string (the AGENTS.md/prompt-sanctioned pattern) fail lr-0003/lr-0004 even though the final report has zero old occurrences"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_125001_744829"
+ticker: "PFE"
+lang: "en-US"
+preset: default
+phase: "finalize (PM report literal replacement validation)"
+symptom: |
+  PFE resume1 (2026-12-30 21:19:50 -> 21:49:32, exit 1) failed at PM finalize with:
+      Final report validation failed: literal replacement lr-0003 left 2
+      occurrence(s) of 'USD 63,408,000,100' outside its scope; literal
+      replacement lr-0004 left 1 occurrence(s) of 'USD 63,408,000,100'
+      outside its scope
+  The draft contains exactly 3 occurrences of "USD 63,408,000,100" in
+  sections 2, 5 and 6 (verified by read-only probe: draft count 3, literal
+  match count 3). PM review attempt 1 (verdict=approved, 8 low/medium
+  text_only issues) emitted exactly one section-scoped replacement per
+  section for that old string:
+      lr-0003 section "2. Operating Quality, Balance Sheet, and Valuation"
+      lr-0004 section "5. Risk Mapping and Scenario Framework"
+      lr-0005 section "6. Evidence Chain, Coverage, and Data Limitations"
+  each with scope.occurrence="all" and expected_occurrences=1, fixing
+  i-0003/i-0004/i-0005 (the provider totalDebt value 63,408,001,024 USD in
+  ev-0004 was mistyped as 63,408,000,100).
+  This is exactly the pattern allowed by AGENTS.md §11 ("同一 old 出现在多个
+  章节时，应使用 report scope + 总 expected_occurrences，或为每个实际包含它的
+  章节各生成一条") and by templates/review/pm_review_spec.yaml ("emit exactly
+  one section-scoped replacement for each section that actually contains
+  it"). After applying all 8 replacements in order the final text has 0
+  occurrences of the old string and 3 occurrences of the new value
+  (probe_PFE_literal_leftover.py simulation).
+
+  Root cause: _apply_literal_replacement computes
+  result["remaining_outside_scope"] = len(_find_literal_matches(updated, old))
+  immediately after replacing its own scope, so lr-0003 sees the two
+  not-yet-applied copies in sections 5 and 6 (2), and lr-0004 sees the one
+  in section 6 (1). _literal_replacement_errors() then raises a blocking
+  error for every applied occurrence="all" result with
+  remaining_outside_scope > 0, without checking whether later replacements
+  in the same list removed those copies. The audit "warnings" list
+  (project_manager.py ~L829-838) has the same per-step computation.
+expected: |
+  The leftover check for occurrence="all" literal replacements must be
+  evaluated against the final report state after all replacements are
+  applied, not against the intermediate text at each replacement's own
+  apply step. When every occurrence of old in the draft is covered by the
+  listed replacements and the final report contains no old text, the
+  finalize gate should pass (and the audit should not report a leftover
+  error/warning). A single section-scoped replacement that leaves old text
+  in the final report must still fail exactly as today (existing test
+  test_finalize_rejects_section_scoped_replacement_with_leftovers), and
+  report-scope/expected_occurrences count mismatches, stale_target and
+  already_satisfied semantics must be unchanged.
+reproduction:
+  - "runs/20261230_125001_744829/report/attempts/001/review.json: 8 literal_replacements; lr-0003/lr-0004/lr-0005 each scope.mode=section, occurrence=all, expected_occurrences=1, old='USD 63,408,000,100', new='USD 63,408,001,024' for sections 2/5/6"
+  - ".venv/Scripts/python.exe -X utf8 .planning/archive/round-13-test-artifacts-20261230/probe_PFE_literal_leftover.py -> draft old count 3; apply_literal_replacements(draft, normalize(lrs)) -> all 8 applied, final old count 0; results lr-0003 remaining_outside_scope=2, lr-0004 remaining_outside_scope=1, lr-0005 remaining_outside_scope=0"
+  - ".venv/Scripts/python.exe -X utf8 .planning/archive/round-13-test-artifacts-20261230/probe_PFE_literal_leftover2.py -> validate_report(updated draft) errors=0; ProjectManager._literal_replacement_errors(results, updated, draft) returns the 2 leftover errors; literal_text_contains(final, old)=False for all 8 results"
+evidence:
+  log: runs/20261230_125001_744829/run.log
+  report: runs/20261230_125001_744829/report/draft_PFE_default_en-US.md
+  review: runs/20261230_125001_744829/report/attempts/001/review.json
+  audit: runs/20261230_125001_744829/outputs/report_review.json
+  probe: .planning/archive/round-13-test-artifacts-20261230/probe_PFE_literal_leftover.py/.txt and probe_PFE_literal_leftover2.py/.txt
+suspected_area: "tradingagents/report/validation.py::_apply_literal_replacement (remaining_outside_scope computed at apply time) + tradingagents/roles/project_manager.py::_literal_replacement_errors (~L1853-1898) and finalize audit warnings (~L829-838)"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+created_at: "2026-12-30T22:05:00+08:00"
+notes: |
+  Classification per AGENTS.md §6.0.1: validator_false_reject,
+  manual_adjustment_feasible = no.
+    - The PM review output is deterministic-correct and follows the
+      prompt/AGENTS.md rule literally (one section-scoped replacement per
+      section actually containing old). Read-only probe confirms the final
+      report after all 8 replacements has zero old occurrences, all 8
+      issues are covered by applied replacements, validate_report returns
+      0 errors, and validation.before was [].
+    - Not manually fixable: runs/ outputs must not be hand-edited; the PM
+      review is cached in outputs/project_manager.json bound to
+      draft_sha256=73b58b92d365d26118b4e98d3db2c9616b1ebe7076dd7916136ed1b69932af28
+      (same draft on resume would reuse the same review and hit the same
+      finalize error); `tradingagents adjust` only targets analyst role
+      outputs and has no path to PM literal_replacements.
+    - Suggested minimal fix direction (dev decides): in
+      _literal_replacement_errors, treat an applied occurrence="all"
+      result as failing only when the final report still contains old
+      outside the replacement's scope (e.g. literal_text_contains(
+      final_report, old) after all replacements), or recompute
+      remaining_outside_scope from the final report after the apply loop;
+      keep the existing single-replacement-leftover failure and
+      report-scope/stale_target/already_satisfied behavior. Audit warnings
+      at project_manager.py ~L829-838 should use the same final-state
+      criterion so a passing finalize does not log a stale leftover
+      warning. Add a regression test: two sections, two section-scoped
+      replacements covering both occurrences -> passes; one replacement
+      covering only one section -> still fails.
+    - PFE run status: 3 analysts cached + research_manager/trader/
+      risk_manager/report_generator completed in resume1; PM attempt 1
+      verdict=approved, status=failed only due to this gate. Run is
+      blocked at finalize waiting for the program fix + [PROGRAM_FIXED];
+      no hand edits, no --allow-unverified, 0 exemptions.
+resolution: |
+  Minimal fix in tradingagents/report/validation.py::apply_literal_replacements:
+  after the replacement loop, every applied occurrence="all" result has its
+  remaining_outside_scope recomputed against the final updated report
+  (len(_find_literal_matches(updated, old))). _apply_literal_replacement
+  still records the per-step value, but the final state is authoritative, so
+  a per-section replacement list covering all occurrences reports 0 leftovers
+  for every entry. project_manager._literal_replacement_errors and the audit
+  warnings keep reading remaining_outside_scope unchanged and therefore pass
+  without a stale warning. A single section-scoped replacement that leaves
+  old text in the final report still reports leftovers > 0 and fails;
+  report-scope expected_occurrences, stale_target, already_satisfied and
+  failed semantics are unchanged.
+verification: |
+  Dev verification 2026-12-30:
+  - Read-only probe on PFE run 20261230_125001_744829 (attempt 001 draft +
+    8 review literal_replacements, no runs/ write): all 8 applied,
+    remaining_outside_scope [0, 0, 0, 0, 0, 0, 0, 0], old text absent from
+    final text, new value 3 occurrences, _literal_replacement_errors -> [].
+  - Targeted pytest tests/report/test_literal_replacements.py -> 36 passed.
+    New tests: per-section replacements covering 3 sections (apply + finalize
+    pass, no leftover warning), single-section replacement leaving 2
+    occurrences (remaining_outside_scope 2, leftover error still raised).
+    Existing test_normalize_section_literal_replacement_and_apply
+    (remaining_outside_scope == 1) and
+    test_finalize_rejects_section_scoped_replacement_with_leftovers still
+    pass.
+  - Full pytest -> 654 passed; selftest --suite flow -> 11/11 passed.
+  Awaiting test session: run skills/run-audit assess_resume.py -> resume2
+  PFE 20261230_125001_744829 reusing the cached PM review, then set status
+  fixed_verified.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 22:27-22:28 (after
+  main-session [PROGRAM_FIXED] handoff ho-20261230-222638; no code/template/
+  config/tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      probe_PFE_literal_leftover2.py re-run -> validate_report(updated draft)
+      errors=0; ProjectManager._literal_replacement_errors(results, updated,
+      draft) errors=0; all 8 applied occurrence="all" results now report
+      remaining_outside_scope=0; final old occurrences 0; new value 3;
+      all 8 issues i-0001..i-0008 covered by applied replacements.
+    - Targeted pytest tests/report/test_literal_replacements.py -> 36 passed
+      (verify_r13_bug021_pytest.txt).
+    - selftest --suite flow -> 11/11 passed (verify_r13_bug021_flow.txt).
+    - assess_resume.py runs/20261230_125001_744829 -> resume_allowed=true,
+      blocked_roles=[], validation_blocking=1 (PFE_assess_resume_2.json).
+    - Real-run verification: PFE resume2 (2026-12-30 22:30:14 -> 22:31:58,
+      exit 0, no --ticker) reused the cached PM review (attempt 1) and
+      finalized as attempt 2 / review_id rr-0002, status passed,
+      verdict=approved; literal_replacements_applied=8 with every lr
+      remaining_outside_scope=0, warnings=[], validation.before=[] ->
+      after=[] passed; final report
+      runs/20261230_125001_744829/report/PFE_default_en-US_20261230_125001_744829.md
+      (35,730 chars / 199 lines, sha256 116be987ed864f5bcc4978dddd0233a00982225b50f484d5f372b37d5b576763)
+      contains 0 occurrences of "USD 63,408,000,100" and 3 of
+      "USD 63,408,001,024" outside the revision-log appendix.
+    - Existing single-section leftover failure test
+      test_finalize_rejects_section_scoped_replacement_with_leftovers still
+      passes (36 passed targeted).

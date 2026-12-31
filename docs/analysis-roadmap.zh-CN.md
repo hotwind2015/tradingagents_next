@@ -362,7 +362,7 @@ team:
 - 候选：`flow-verify`（流程回归）、`run-audit`（run 阶段/失败点审计）、`validation-triage`（校验汇总）、`derived-value-audit`（派生值公式/依赖/narrative 一致性）、`report-finalize-triage`（最终报告文本型校验修正）
 - skills 输出统一为 Markdown + JSON，便于人和 agent 直接使用
 - ralphflow 仅用于 OpenCode 开发期的执行/独立验证编排，不进入 tradingagents 运行时；用项目级自定义工作流驱动“流程文档 → 实现 → 测试 → 报告”
-- **候选（待真实 run 矩阵覆盖后实施；Round 11/12 与 §6.8.9 验收已完成，目前未排期）**：全流程分析 skill（暂定 `full-run` / `analyze-report`）
+- **候选（待用户确认是否发版前实施；Round 11/12/13 与 §6.8.9 验收已完成）**：全流程分析 skill（暂定 `full-run` / `analyze-report`）
   - 目标：在具备 agent 环境时，用一个 skill 串联“标的确认 → 配置建议 → 语言/输出确认 → `run` → 审计/校验 → 修订/豁免确认 → `run --resume` → 最终报告交付”。
   - 前置交互：由模型判断用户输入的标的代码/市场归属（如美股/A 股、是否需补全后缀），建议使用的配置（`config/default.yaml` / `config/default_cn.yaml` 或自定义）与输出语言，并就不确定项向用户提问确认。
   - 复用现有能力而非复制业务逻辑：`run-audit`（阶段/失败点与 `assess_resume.py` 闸门）、`validation-triage`（校验汇总与 `--suggest-corrections`）、`derived-value-audit`、`report-finalize-triage`（报告文本型修正）、V-005 逐项人工确认豁免（仅证据无法确认时，必须记录 `confirmed` + `allow_unverified` 与具体理由）。
@@ -567,6 +567,7 @@ team:
 3. **重复与矛盾风险**：同一 ref 可能被多条规则检查（`data_refs`、`news_fund_flow_scale`、`profit_attribution`、`period_label`、`report_numeric_scale`），可能出现同一 failure 两条 issue、不同规则给出不同严重级、阻断由谁负责不明确；规则顺序目前“冲突不自动消解，由作用域/开关/severity 逐案处理”。
 4. **缺少统一策略对象**：`docs/flow-architecture.zh-CN.md` §9 缺口 9“校验门禁分散在 RoleRunner、PM review、finalize，缺少统一策略对象”；阻断阈值、失败分类、豁免范围、单位注册表、启发式 warning→blocking 升级条件散落在代码、`units.yaml`、配置、i18n 与提示词中。
 5. **共享能力重复实现**：日期归一化、单位/量纲、数值匹配、公式求值、近似/阈值锚点、路径解析在 `data_refs.py`、`derived_refs.py`、`record_dates.py`、`report_numeric_scale.py`、各预置规则、`skills/derived-value-audit/scripts/audit_derived.py` 中各自实现或半复用，仍有漂移风险；§6.7 报告数字抽取/两级对账、§6.8.8 单位分域注册表都将接入同一组能力。
+6. **单位语义边界隐患（2026-12-29 Round 13 观察，并入本专项评估）**：`config/validation/units.yaml` 的 `ratio` 维度同时包含 `%`、`倍`、`x`、`times`、`bps`、`ratio`，而 `tradingagents/evidence/derived_refs.py` 的 `_dim_vector()` 把 `ratio` 维度按空向量 `{}`（无量纲）处理；派生 ref 在 `倍`/`%`/`ratio`/`x` 之间切换单位且数值不变时不会触发 `dimension_mismatch`（实测 `0.522` 的 vol/vol 写 `倍`/`%`/`ratio`/`x` 均 `verified`，但 `0.522 倍 ≠ 0.522%`）。真实 run 中 `倍`/`x`/`%` 多为合理用法，隐患只在「换单位但数值未换算」时暴露；与 §6.8.8 的「单位合同：拆分物理单位/量纲与语义类型/计数单位」同源，随共享内核的单位子系统一并评估（是否区分 ratio 语义子类/百分比 vs 倍数、`_dim_vector` 是否保留 ratio 量纲）。记录见 `docs/test-reports/v1.0/round-13/README.md` §5。
 
 #### 6.9.2 目标原则：共享内核 + 子规则 + 统一仲裁
 
@@ -616,7 +617,7 @@ team:
 
 ## 8. 建议推进顺序
 
-1. **v1.0 发版收尾（已完成 §6.8.9）**：§6.8.9 校验方向调整（直接引用绑定证据、派生计算严格复算、默认同语言报告组合）已于 2026-12-29 验收通过并同步用户文档；下一步提交工作区并由用户确认 `v1.0.0` tag / GitHub Release
+1. **v1.0 发版收尾（已完成 §6.8.9 与 Round 13）**：§6.8.9 校验方向调整（直接引用绑定证据、派生计算严格复算、默认同语言报告组合）已于 2026-12-29 验收通过并同步用户文档；Round 13 十只（5 旧 + 5 新；A 股 `zh-CN` + 美股 `en-US`）于 2026-12-30 全部通过（10/10 passed，BUG-R13 20 `fixed_verified` / 1 `open` observation）。发版前剩余候选为全流程分析 skill（§6.5，待用户确认），之后由用户确认 `v1.0.0` tag / GitHub Release
 2. **发版后首个重点攻坚专项（§6.9）**：不再在现有 `data_refs.py` 上继续零星打补丁，而是结合已有 validation rule 框架重新抽象出一套校验机制——共享内核（日期/单位量纲/数值匹配/公式求值/锚点/路径解析）+ 子规则（binding/direct/derived/report_*/领域口径）+ 统一仲裁（同一 ref 单一主判定、同一 failure 单一 owner、冲突检测、集中配置），并评估两种机制的整合方案（内核+规则框架统一承载 / 保留聚合器+增量规则 / 完全并入规则框架）。具体待解决问题、原则、三种整合方案与验收标准见 §6.9。
 3. **真实样本扩展与规则演进**：每轮增加不同行业/市场的标的，按 §6.6 补齐精度容差、单位与表达归一；metric-aware 金额匹配与「更包容的单位/量词处理（含开源单位库评估）」作为候选方案先记录，视样本误报/漏报分布再决定是否排期。§6.9 落地时一并吸收 §6.8 的 B 方案（共享核心 + 中英文语言层）与 §6.8.8 单位分域注册表（作为共享内核的单位子系统，run 级快照可审计）；不默认建设完整双语单位/NLP 引擎（C）
 4. **流程平台化专项**：流程状态模型、自动化回归矩阵、Markdown/JSON 报告、skills、ralphflow 工作流

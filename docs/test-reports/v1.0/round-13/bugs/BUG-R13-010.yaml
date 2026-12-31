@@ -1,0 +1,92 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-010
+title: "Compound count/duration units ('report days') are not registered in units.yaml, and the literal number+unit adjacency check rejects a value whose number is not immediately followed by its unit ('3 of its last 4 report days')"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_133252_75532f"
+ticker: "JPM"
+lang: "en-US"
+preset: default
+phase: "sentiment_analyst / data_refs unknown unit literal matching"
+symptom: |
+  JPM resume1 sentiment_analyst ref r33 was rejected as value_not_found:
+      value 3.0  unit "report days"
+      quote "It fell on 3 of its last 4 report days."
+      evidence ev-0028 (StockTwits)
+  The quote is verbatim and the number 3 is in the text, but the unit token
+  "report days" is not in units.yaml (duration has day/days, count has
+  count/counts), and the literal adjacency check requires the number to be
+  immediately followed by the unit, so "3 of its last 4 report days" fails
+  while the same quote's r34 ("4 report days", adjacent) verified.
+
+  Same family as BUG-R13-005 ($-prefixed units): unregistered/compound
+  count units only match literal number+unit adjacency.
+expected: |
+  Either register common compound count/duration units (e.g. "report days",
+  "trading days") in units.yaml, or make the unknown-unit literal matching
+  tolerant of a non-adjacent unit word within the same sentence, or give
+  analysts a canonical unit list in the prompt. Whichever is chosen, wrong
+  values and wrong units must still be rejected.
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.data_refs import _unit_key; print(_unit_key('report days'))"
+    -> reportdays (not in units.yaml)
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "import json; d=json.load(open('runs/20261229_133252_75532f/outputs/sentiment_analyst.json',encoding='utf-8')); print([r.get('ref_id') for r in d['fields']['data_refs']])"
+    -> includes the r33-style ref (after adjust, unit was changed to 'days')
+evidence:
+  log: runs/20261229_133252_75532f/run.log
+  report: runs/20261229_133252_75532f/outputs/sentiment_analyst.json
+  raw: runs/20261229_133252_75532f/raw/ev-0028.json
+suspected_area: "config/validation/units.yaml (count/duration units) + tradingagents/evidence/data_refs.py (unknown-unit literal adjacency)"
+classification: validator_false_reject
+manual_adjustment_feasible: 'yes'
+impact: text_only
+owner: program
+created_at: '2026-12-29T23:10:00+08:00'
+notes: |
+  Found by the main session on 2026-12-29 (JPM resume1) and recorded in
+  docs/test-reports/v1.0/round-13/README.md §5.1 item 5; the program session
+  registered this BUG YAML so the item can be tracked and verified by the
+  test session next round.
+
+  classification = validator_false_reject (main-session final review, same
+  family as #4 $ units). manual_adjustment_feasible = yes: the test session
+  adjusted only the unit from "report days" to "days"; both "days" and
+  "count" verified, value/quote/narrative unchanged, no waiver.
+
+  Deferred to the next bug-fix batch per main-session decision (2026-12-29):
+  do NOT modify config/ or tradingagents/ while the current batch runs.
+
+  Program fix (2026-12-30, after formal unfreeze):
+    - data_refs._scan_value_with_unit now strips a leading descriptive
+      qualifier (report / trading / business / calendar / consecutive) from an
+      unknown count/duration label and retries with the registered base unit
+      (report days -> days). Only count/duration base units take this path, so
+      a wrong unit ("report shares", "report %") is still rejected.
+    - The quote "It fell on 3 of its last 4 report days." now matches 3 and 4
+      with unit "report days"; value 5 is rejected.
+    - Added tests/evidence/test_data_refs_currency_units_and_markers.py::
+      test_compound_count_unit_matches_non_adjacent_quote (positive + negative).
+    - Verification (2026-12-30): targeted tests pass; full pytest 633 passed;
+      selftest --suite flow 11/11 passed.
+    - Status: fixed (program fix landed; awaiting test-session re-verification
+      before fixed_verified).
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 09:26] dev fix batch complete; no code/template/config/tests/.env
+  edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_fixes_20261230.py / .txt (114 checks PASS, 0 FAIL) at
+      data_refs.py 09:20 / derived_refs.py 08:52 / record_dates.py 09:19.
+    - Targeted pytest: tests/evidence/test_record_dates.py
+      tests/evidence/test_data_refs_currency_units_and_markers.py
+      tests/evidence/test_data_refs_direction_matrix.py
+      tests/run/test_adjust_multi_field.py tests/evidence/test_data_refs.py
+      -> 113 passed in 7.56s.
+    - quote "It fell on 3 of its last 4 report days.": 3 report days True,
+      4 report days True, 3 days True; qualifiers trading/business/calendar/
+      consecutive days True; 5 report days False; report shares False;
+      report % False. Negative: 3 report days vs "It fell on 2 of its last 4
+      report days." -> False (no mis-binding to 4).

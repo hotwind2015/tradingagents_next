@@ -1,0 +1,74 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-012
+title: "Derived ratio formulas (attributable net income / consolidated revenue, FCF / attributable net income) are rejected as basis_mismatch because inputs mixing consolidated and attributable are always refused"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "fundamentals_analyst / derived refs basis check"
+symptom: |
+  KO fundamentals_analyst derived refs rejected as
+  derived_unverified [basis_mismatch] [input_basis_mismatch]:
+      D06/D07  net margin "I11 / I01 * 100"
+               (I11 attributable net income, I01 consolidated revenue)
+      D26/D27  conversion "D19 / P18 * 100", "P19 / P18 * 100"
+               (D19 consolidated FCF, P18 attributable net income)
+  The rule "inputs containing both consolidated and attributable are
+  rejected" is too strict for ratios: a pure ratio legitimately mixes
+  bases through multiplication/division.
+expected: |
+  A pure ratio (Div/Mul forming a ratio/percent) may mix accounting bases
+  (net margin attributable/consolidated, FCF conversion consolidated/
+  attributable). Add/Sub mixing the two bases (归母净利 + 合并营收) must
+  still be rejected. Output basis for a cross-basis ratio may be either
+  input basis or a derived/wild label.
+reproduction:
+  - "D06 formula I11 / I01 * 100 (attributable / consolidated)"
+  - "D26 formula D19 / P18 * 100 (consolidated / attributable)"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/fundamentals_analyst.json
+suspected_area: "tradingagents/evidence/derived_refs.py::evaluate_derived_ref basis block + _formula_combines_basis_by_add_sub"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: analysis
+owner: program
+resolution: |
+  When inputs mix consolidated and attributable, the basis check now only
+  rejects if the formula tree combines basis-bearing inputs through an
+  Add/Sub node (_formula_combines_basis_by_add_sub). A pure Mul/Div ratio
+  passes; the output-basis check is relaxed to accept either input basis
+  for the cross-basis ratio case. Add/Sub combining the two bases still
+  returns basis_mismatch [input_basis_mismatch].
+verification: |
+  probe 2026-12-30: D06/D26/D27 verified; "A1 + B1" (attributable +
+  consolidated) and "B1 - A1" still basis_mismatch; same-basis ratio
+  unchanged (verified).
+  Targeted tests added in tests/evidence/test_data_refs_derived_zero_and_basis.py.
+  Old blanket-reject test updated in
+  tests/evidence/test_data_refs_basis_and_per_share.py::
+  test_drd008_accounting_input_conflict_still_rejected now asserts the pure
+  ratio cross-basis case is allowed and the Add/Sub mix is still rejected
+  (R13-012 supersedes the previous blanket ratio rejection).
+created_at: "2026-12-30T10:18:00+08:00"
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 012 specific: KO D06/D07/D26/D27 no longer rejected; I11 / I01 * 100
+      cross-basis ratio verified; negative I11 + I01 (attributable +
+      consolidated) still basis_mismatch/input_basis_mismatch.

@@ -37,35 +37,37 @@ docs/test-reports/
 
 ```text
 runs/<run_id>/                   # 证据、报告、日志、attempt（本地保留）
-tests/manual/round-01/           # 测试脚本（2026-12-29 起归档至 .planning/archive/tests-pre-normalization-20261229/，tests/manual 不纳入 Git）
+.planning/archive/<round>-test-artifacts-<date>/  # 本轮一次性测试脚本/日志（tests/manual 已取消，不写入 tests/；旧内容归档于 .planning/archive/tests-pre-normalization-20261229/）
 ```
 
 规则：
 
-- 测试 agent 只允许写 `docs/test-reports/v1.0/round-01/` 和
-  `tests/manual/round-01/`。
+- 测试 agent 只允许写 `docs/test-reports/v1.0/<round>/` 和本轮一次性产物归档目录
+  （如 `.planning/archive/<round>-test-artifacts-<date>/`），以及
+  `runs/<run_id>/test_scripts/`。**不得写入 `tests/`**（`tests/manual/` 已取消，
+  见 AGENTS.md §6.0）。
 - 不允许在仓库根目录创建 `fix_*.py`、`test_*.py`、`*.json` 等临时文件。
 - 不允许手改 `outputs/`、`report/`、`raw/`；数据修正统一走
   `tradingagents adjust` / `run --resume`。
-- `runs/` 可以读、可以运行 CLI；测试脚本放
-  `runs/<run_id>/test_scripts/` 或 `tests/manual/round-01/`。
 
 ## 2. 角色与权限
 
 | 角色 | 可以做什么 | 不可以做什么 |
 |---|---|---|
-| 测试 session | 运行 CLI、skills、selftest；用 `adjust`/`resume` 修正 run 内数据；写本轮 test-reports 和 tests/manual | 修改 `tradingagents/`、`config/`、`templates/`、`plugins/`、`AGENTS.md` 等源码/配置 |
-| 实现 session | 判断 bug、修改代码/配置/模板、运行定向测试、回复 `[PROGRAM_FIXED]` | 直接手改 run 输出；绕过 `adjust`/`resume` |
+| 测试 session | 运行 CLI、skills、selftest；用 `adjust`/`resume` 修正 run 内数据；写本轮 test-reports 和一次性产物归档 | 修改 `tradingagents/`、`config/`、`templates/`、`plugins/`、`AGENTS.md` 等源码/配置；向 `tests/` 写手工脚本/日志 |
+| 实现 session | 独立复核 bug 分类、修改代码/配置/模板、运行定向测试、回复 `[PROGRAM_FIXED]` | 直接手改 run 输出；绕过 `adjust`/`resume`；拿到 bug 未经复核就改 |
 | 用户 | 决定是否重新分析、是否提交、是否接受已知限制 | - |
 
 实现与测试使用独立对话/session（可由主 session 创建子 session 承担其中一侧）；
 主对话保留决策、协调和用户沟通，避免开发与测试上下文相互污染。
 
-判断标准：
+判断标准（详见 AGENTS.md §6.0.1，**先分类、再处理**）：
 
-- run 内数据/引用问题 → `validation`、`adjust`、`resume`。
-- 程序/配置/模板问题 → 停下来，写 bug 报告并发 `[TEST_ISSUE]`。
-- 不确定 → 发 `question` 级别报告，由实现 session 判断。
+- 先问「ref 语义是否真的对、有没有逐字 quote/证据支持」，再问「规则是否误判」；bug 报告里的 `expected`/建议方向不是权威。
+- **模型输出错**（value/unit/quote/metric 与证据不符、派生计算错）→ run 内人工修订：`validation`、`adjust`/`adjust --file`、`resume`，并记录在案。
+- **校验器误拒**（语义正确、有证据支持但被规则拒绝）且**人工修正不可行或会降低可信度** → 才停下来写 bug 报告（含分类字段）并发 `[TEST_ISSUE]`，由实现 session 独立复核后再改。
+- 只能靠 `--allow-unverified` 绕过但有确定性证据支持的 → 不豁免，按上一条处理；`--allow-unverified` 仅用于确实无法由证据验证且用户显式确认的项。
+- 不确定 → 发 `question` 级别报告，由主 session/实现 session 判断。
 
 ### 2.1 执行节奏
 

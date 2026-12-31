@@ -53,6 +53,9 @@
 > B-02/V-068、D-01/V-069（部分改进），修复提交 `4bc6c00`、`5f6c27d`、`5b81731`、`1421cc4`。2026-12-29
 > §6.8.9 校验方向调整验收通过：BUG-DRD-001..012 全部 `fixed_verified`，四只全新真实 run（300308、600392、
 > 002011、AAPL 英文）报告审计通过且 `rejected=0`；详见 [`data-refs-direction/README.md`](data-refs-direction/README.md)。
+> Round 13（2026-12-29~30）10 只（5 旧 + 5 新；A 股 `zh-CN` 5 + 美股 `en-US` 5）默认阻断下全部通过
+> （10/10 passed），BUG-R13-001..021 中 20 个 `fixed_verified`、BUG-R13-009 维持 `open`
+> （observation，归 §6.9）；详见 [`round-13/README.md`](round-13/README.md)。
 
 ## 轮次索引
 
@@ -71,6 +74,7 @@
 | [round-11](round-11/README.md) | NVIDIA 模型美股 `en-US` 回归（金额 10x 观察） | 13 只美股：AAPL、AMZN、DRI、FUTU、GS、INTC、JNJ、JPM、NVDA、ORCL、SPCX、TSLA、XOM | 已完成（13/13 passed；XOM 全新重跑 `20261224_114410_784e65` 定稿、V-064 引用幻觉未复发；BUG-R11-001/002/003 已修复；失败样本 `20261224_085903_cacfc4` 原样保留） |
 | [round-12](round-12/README.md) | Qwen/混元/deepseek 模型 A 股 `zh-CN` 回归 | 9 只 A 股：600519、300750、600036、601138、300432、002959、301018、000973、000908 | 已完成（9/9 passed；BUG-R12-001~004 修复，审计发现 B-01/V-067、B-02/V-068、D-01/V-069 部分改进；修复提交 `4bc6c00`、`5f6c27d`、`5b81731`、`1421cc4`） |
 | [data-refs-direction](data-refs-direction/README.md) | §6.8.9 校验方向调整（直接引用绑定证据、派生严格复算）分类矩阵 + 全新真实重跑与报告审计 | 300308、600392、002011（zh-CN）+ AAPL（en-US） | 已验收通过（2026-12-29）：BUG-DRD-001..012 全部 `fixed_verified`；44/44 反例、flow selftest 11/11、pytest 380 passed、i18n 754/754；四只新 run `rejected=0` 报告审计通过（`20261228_113750_b33b0a`、`20261228_151509_88f7b7`、`20261229_015408_dc45f9`、`20261228_131648_8365a3`）；非阻断观察项已记录 |
+| [round-13](round-13/README.md) | Round 13 §6.8.9 校验方向 10 标的回归（5 旧 + 5 新） | 300432、600036、000973、JPM、XOM；000333、600276、KO、CAT、PFE（A 股 `zh-CN` 5 + 美股 `en-US` 5） | 已完成（2026-12-30）：10/10 passed；BUG-R13-001..021（20 `fixed_verified`，BUG-R13-009 `open` observation 归 §6.9）；累计 rejected 125 全部按 §6.0.1 分类处理，0 豁免、未用 `--allow-unverified`；修复提交见 `docs/release-notes/1.0.0.md` |
 
 ## 执行规则
 
@@ -109,6 +113,7 @@
 - [x] Round 11 NVIDIA 模型美股 `en-US` 回归 13/13 passed（XOM 全新重跑定稿、BUG-R11-001/002/003 已修复）
 - [x] Round 12 Qwen/混元/deepseek 模型 A 股 `zh-CN` 回归 9/9 passed（BUG-R12-001~004 已修复）
 - [x] §6.8.9 校验方向调整验收通过（2026-12-29）：BUG-DRD-001..012 全部 `fixed_verified`；44/44 反例矩阵、flow selftest 11/11、pytest 380 passed、i18n 754/754；四只全新真实 run（300308、600392、002011、AAPL 英文）报告审计通过且 `rejected=0`
+- [x] Round 13 §6.8.9 校验方向回归 10/10 passed（2026-12-30）：5 A 股 `zh-CN` + 5 美股 `en-US`（5 旧 + 5 新），默认阻断、0 豁免、未用 `--allow-unverified`；BUG-R13-001..021 中 20 个 `fixed_verified`、BUG-R13-009 `open` observation（归 §6.9）
 - [x] 已知限制与 release notes 一致
 
 ## Bug 汇总
@@ -155,6 +160,27 @@
 | BUG-DRD-010 | data-refs-direction | Cross-period derived formulas (YoY growth / cross-date sum) rejected `period_mismatch` unless output period is a text range | fixed_verified |
 | BUG-DRD-011 | data-refs-direction | `低开/高开` direction words missing from negative/positive patterns; signed 涨跌幅 refs falsely rejected | fixed_verified |
 | BUG-DRD-012 | data-refs-direction | Plain Chinese word 「计算」 in quote misroutes direct refs to derived path and rejects them | fixed_verified |
+| BUG-R13-001 | 13 | `百分点` direct ref false rejection when evidence writes `个百分点` | fixed_verified |
+| BUG-R13-002 | 13 | `adjust` cannot atomically fix a derived ref needing both `formula` and `value` (`fields` multi-field support) | fixed_verified |
+| BUG-R13-003 | 13 | Negative `百分点` ref with metric `变动` rejected; sign inference not enabled | fixed_verified |
+| BUG-R13-004 | 13 | Cumulative-quarter dates (`2026年第1-3季度`) unparsed, top-level record lists fall back to raw ascending order | fixed_verified |
+| BUG-R13-005 | 13 | Currency-prefixed unit labels (`$ billion`, `$/share`) not normalized against evidence units | fixed_verified |
+| BUG-R13-006 | 13 | Malformed decimal with a space (`15. 2%`) split into two numbers | fixed_verified |
+| BUG-R13-007 | 13 | Template `name=value` input constants not supported by `parse_derived_spec` | fixed_verified |
+| BUG-R13-008 | 13 | Evidence-internal derived marker (`（计算值）` / `计算方式`) misroutes direct ref to derived path | fixed_verified |
+| BUG-R13-009 | 13 | `units.yaml` ratio dimension (`%`/`倍`/`x`/`ratio`) treated as dimensionless for derived refs; unit switch without value conversion not rejected | open (observation; roadmap §6.9) |
+| BUG-R13-010 | 13 | Compound count/duration unit `report days` not registered and literal adjacency check rejects non-adjacent unit | fixed_verified |
+| BUG-R13-011 | 13 | Derived `0 - amount` / sum with leading literal zero rejected as `dimension_mismatch` | fixed_verified |
+| BUG-R13-012 | 13 | Derived ratios mixing consolidated/attributable inputs rejected as `basis_mismatch` | fixed_verified |
+| BUG-R13-013 | 13 | Currency-prefixed amount with descriptive price noun (`$147 price target`) overwritten by `price` dimension | fixed_verified |
+| BUG-R13-014 | 13 | Macro series refs with separate-header unit labels (`Index 1982-1984=100`) rejected as `value_not_found` | fixed_verified |
+| BUG-R13-015 | 13 | Unregistered English count nouns separated by modifier words (`64 Straight Dividend Raises`) rejected | fixed_verified |
+| BUG-R13-016 | 13 | Evidence `coverage.records` count rejected because validator only scans raw payload text | fixed_verified |
+| BUG-R13-017 | 13 | English number word + hyphenated duration (`ten-year high`) rejected | fixed_verified |
+| BUG-R13-018 | 13 | Full-width Roman numeral phase label (`Ⅱ期`) rejected as `value_not_found` | fixed_verified |
+| BUG-R13-019 | 13 | `adjust --file` cannot clear `formula`/`inputs` (`fields` str()-ified, empty inputs error) | fixed_verified |
+| BUG-R13-020 | 13 | English number word + count noun (`among six oil and fuel companies`) rejected | fixed_verified |
+| BUG-R13-021 | 13 | Finalize literal-replacement leftover check evaluated per apply step instead of final report | fixed_verified |
 
 模板：[`../BUG-TEMPLATE.yaml`](../BUG-TEMPLATE.yaml)。
 
@@ -167,6 +193,7 @@
 - `narrative_amount_scale` 为启发式 warning（非阻断、`requires_confirmation=true`）：大型财报数字池的扁平匹配已收紧 plain 容差，但随机金额仍可能巧合命中；不得据此自动改写数值。metric-aware 金额匹配因跨数据源字段/口径不统一暂不排期（候选方案见 `docs/analysis-roadmap.zh-CN.md` §6.6）。
 - `data_refs.value` 合同要求单个数字；模型输出区间字符串（如 `376-410`）或文本（如公司全称）时角色会校验失败并中止，提示词与 output_repair 已显式约束，但原生区间 schema（`value_max`）未实现，留作候选。
 - §6.8.9 校验方向调整后的已知非阻断观察项（详见 [`data-refs-direction/README.md`](data-refs-direction/README.md)）：英文报告模板免责声明硬编码中文（`templates/report/*/report_spec.yaml`）；`走低/走高` 等方向词及英文 `open lower/higher` 未纳入方向推断；`计算方式` 类派生标记易误判；300308 表格行 `元/股` 裸数字 `source_path`。这些项均不阻断校验，留待发版后按需处理。
+- Round 13 遗留观察（不阻塞，详见 [`round-13/README.md`](round-13/README.md) §6.4）：单位字面归一缺口（`USD/share` 无货币符号语境、`USD per share`、`GW`↔`gigawatts`、`bpd`↔`barrels/day`、`percentage points` vs `%`、`cents per dollar`、`report days`、ratio 维度 BUG-R13-009）；派生区间期间月份粒度（`2026-08` vs 区间串）；`fields.` 路径前缀容错；英文近似词/方向词既有观察；提示词可加强（CSV 行索引、`formula` 引用 `inputs` ref_id、派生区间期间示例、PM 同 old 跨章节替换写法）；英文模板中文免责声明、Reddit 301、StockTwits/WorkBuddy 网络波动。
 
 ## 发版引用
 

@@ -1,0 +1,252 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-003
+title: "Negative direct data_ref with unit 百分点 and metric containing 变动 is falsely rejected (value_not_found) when quote states 下跌3.11个百分点; sign inference is disabled because 百分点 has no dimension and 变动 is not a signed-change marker"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_054949_eaa04a"
+ticker: "300432"
+lang: "zh-CN"
+preset: default
+phase: "research_manager / data_refs validation (resume after analyst adjust)"
+symptom: |
+  After BUG-R13-001/002 were fixed and the test session adjusted market_analyst,
+  the resumed run 20261229_054949_eaa04a re-ran research_manager. research_manager
+  now reports:
+    data_refs: rejected (verified 60, partial 6, rejected 1, exempted 0)
+    rules: failed (12 issues: 10 data_refs warning, 1 data_refs error, 1 period_label warning)
+    downstream_allowed=false
+  The single rejection is:
+    ref_id: d_inst_change
+    metric: 前十大机构持股比例合计变动
+    value: -3.11
+    unit: 百分点
+    period: 2026年三季度
+    basis: 界面新闻标题所述2026年三季报已披露口径
+    evidence_ids: ["ev-0028"]
+    quote: 机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点
+    source_path: ""
+  validation --run-id reports:
+    d_inst_change 前十大机构持股比例合计变动: value_not_found | 报告值 -3.11 百分点（2026年三季度）
+    | 证据值 3.11 百分点 | 上下文：…合计下跌3.11个百分点
+  ev-0028 raw_payload.articles[19].title is verbatim the quote text, and
+  closest_matches first item is ev-0028 value 3.11 with relative_diff 0.0. The
+  evidence wording "下跌3.11个百分点" explicitly describes a negative change, so
+  the reported -3.11 百分点 is semantically consistent with the evidence (not a
+  model sign error).
+
+  Read-only probes (tests/manual/round-13/300432_probe_r13_003.txt, archived at
+  .planning/archive/round-13-test-artifacts-20261229/300432_probe_r13_003.txt):
+    - unit_dimension("百分点") == "" and unit_dimension("个百分点") == "";
+      unit_dimension("%") == "ratio".
+    - _direction_metric_class("前十大机构持股比例合计变动", "百分点") == "none".
+    - _direction_allows_sign_inference("前十大机构持股比例合计变动", "百分点") == False
+      (metric_class "none" only allows inference when unit dimension is ratio/amount;
+      百分点 has empty dimension).
+    - _match_direct_in_text(-3.11, "百分点", quote, metric="前十大机构持股比例合计变动")
+      -> matched=False, exact=False, sign_inferred=False.
+    - _match_direct_in_text(+3.11, "百分点", quote, metric=...) -> matched=True, exact=True
+      (the positive magnitude is found, but the ref is negative).
+    - _match_negative_direction(-3.11, "百分点", quote, metric=...) -> None.
+    - Same quote/metric with metric "前十大机构持股比例合计变动率" (hits
+      _SIGNED_CHANGE_METRIC_MARKERS "变动率") -> matched=True, sign_inferred=True;
+      validate_data_refs returns partial with warn_sign_inferred instead of rejected.
+    - Same quote with unit "%" (dimension ratio) and metric 变动 allows sign
+      inference at the unit-dimension branch; news_analyst D19 uses the same
+      quote with unit % and is currently partial (period/basis warning), not rejected.
+  So a direct ref whose quote explicitly writes "下跌3.11个百分点" is accepted for
+  +3.11 but rejected for -3.11 solely because unit 百分点 is dimension-less and
+  the metric says 变动 (not 变动率/涨跌 etc). This blocks research_manager and
+  downstream trader/risk/PM/report.
+
+expected: |
+  Direct negative data_refs whose evidence quote has an explicit negative
+  direction word ("下跌3.11个百分点") should be accepted for signed change
+  metrics such as 前十大机构持股比例合计变动 with unit 百分点, producing
+  verified/partial (with sign_inferred warning) rather than rejected
+  value_not_found. Direction inference should cover signed-change metrics
+  including "变动"/"变化" (or treat 百分点 as compatible with sign inference)
+  while preserving:
+    - opposite direction still rejected (e.g. evidence says 上涨3.11个百分点 and
+      ref is -3.11 百分点);
+    - 10x/0.1x (31.1 / 0.311) and wrong dimension (% vs 百分点) still rejected;
+    - +3.11 百分点 against "下跌3.11个百分点" must not be silently accepted as
+      the same signed value (either opposite-direction rejection or not verified;
+      the exact existing semantics for positive magnitude should be checked).
+  d_inst_change should no longer block research_manager; with 60 verified / 6
+  partial / 0 rejected the run should be able to resume to trader/risk/PM/report.
+reproduction:
+  - >-
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence import data_refs as dr; q='机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点'; print(dr._direction_metric_class('前十大机构持股比例合计变动','百分点')); print(dr._direction_allows_sign_inference('前十大机构持股比例合计变动','百分点')); print(dr._match_direct_in_text(-3.11,'百分点',q,metric='前十大机构持股比例合计变动'))"
+    -> class 'none', allows_sign False, matched False.
+  - >-
+    Same probe with metric='前十大机构持股比例合计变动率' -> class 'signed', allows_sign True,
+    matched True sign_inferred True.
+  - >-
+    .venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang zh-CN validation --run-id 20261229_054949_eaa04a
+    -> research_manager rejected 1: d_inst_change 前十大机构持股比例合计变动 value_not_found
+    (报告值 -3.11 百分点, 证据值 3.11 百分点, 上下文 …合计下跌3.11个百分点).
+  - >-
+    Read-only revalidation with validate_data_refs([d_inst_change_ref], evidence_view over ev-0028)
+    -> rejected value_not_found; changing metric to 变动率 -> partial sign_inferred; changing value to +3.11 -> verified.
+evidence:
+  log: runs/20261229_054949_eaa04a/run.log
+  report: runs/20261229_054949_eaa04a/outputs/research_manager.json
+  validation: runs/20261229_054949_eaa04a/outputs/research_manager.json (fields.data_ref_validation.rejected)
+  probe: .planning/archive/round-13-test-artifacts-20261229/300432_probe_r13_003.txt
+  resume_console: .planning/archive/round-13-test-artifacts-20261229/300432_resume_console.log
+  resume_validation: .planning/archive/round-13-test-artifacts-20261229/300432_resume_validation.txt
+  resume_status: .planning/archive/round-13-test-artifacts-20261229/300432_resume_status.txt
+suspected_area: "tradingagents/evidence/data_refs.py::_direction_metric_class / _direction_allows_sign_inference / _match_negative_direction (unit 百分点 dimension-less; 变动 not in _SIGNED_CHANGE_METRIC_MARKERS)"
+impact: analysis
+owner: program
+classification: validator_false_reject
+manual_adjustment_feasible: degrades_credibility
+created_at: '2026-12-29T17:20:00+08:00'
+notes: |
+  Round 13 batch 1, first ticker 300432, resume attempt 2. BUG-R13-001
+  (百分点/个百分点 direct literal scan) and BUG-R13-002 (multi-field adjust)
+  are both fixed_verified; market_analyst was adjusted to 46 verified / 0
+  partial / 0 rejected / 0 exempted and sentiment_analyst to 23/3/0/0.
+  The resume ran research_manager (new output, 60 verified / 6 partial / 1
+  rejected) and stopped before trader/risk/PM/report.
+
+  The test session did NOT adjust d_inst_change, did NOT use --allow-unverified,
+  and did NOT hand-edit runs/ outputs. A model-side workaround would be to
+  change the metric to 变动率 or the unit to %, but the ref is semantically
+  correct as written (-3.11 百分点 from "下跌3.11个百分点") and changing it
+  just to satisfy the validator would hide the false positive; reported to
+  program as a validation bug per main-session confirmation.
+
+  Main-session read-only probe independently confirmed this is a validator
+  false rejection: unit 百分点 unit_dimension empty, metric 只含“变动”未命中
+  _SIGNED_CHANGE_METRIC_MARKERS, _direction_allows_sign_inference returns
+  False; same quote +3.11 is directly verified, -3.11 rejected; metric
+  “变动率” gives sign_inferred partial.
+
+  Classification (program session, per AGENTS.md §6.0.1):
+    - classification: validator_false_reject — ref 语义正确（-3.11 百分点，
+      逐字 quote「下跌3.11个百分点」支持），规则却因 unit 无维度 + metric
+      未含 signed marker 而误拒。
+    - manual_adjustment_feasible: degrades_credibility — 人工修正（改
+      metric 为「变动率」/ unit 为「%」）虽能绕过校验，但会掩盖校验器误判、
+      让报告值语义与原文脱节；改 ref 为 +3.11 更是把正确值改错。因此不
+      走 adjust，按 §6.0.1 改程序。
+    - 改程序门槛：属程序误判 + 人工修正会降低可信度（两条同时满足）。
+
+  Other research_manager observations (not blocking, recorded in evidence):
+    - 6 partial: d_gm_2025/d_gm_2024/d_gm_2022/d_debt_ratio_2025 (quote not
+      verbatim -> fallback value/source_path; period/basis not independently
+      verified), d_target_upside (接近九成 anchor 90 %), d_cip_dep_10y
+      (scenario assumption); all non-blocking warnings.
+    - period_label warning: narrative uses TTM while data_refs periods look
+      quarterly; non-blocking warning to verify TTM calculation/label.
+    - rule_validation failed only because the single data_refs error is
+      blocking; 10 other data_refs issues are warnings.
+
+  Model note for subsequent runs: main session corrected the test plan to use
+  the .env-configured model workbuddy-ai/hy4.1-flash for future runs and not
+  override models.quick/deep.model with --set (the original 300432 run and
+  this resume used auto/deepseek-v4.1-flash before that correction).
+  Waiting for [PROGRAM_FIXED] on BUG-R13-003; no next ticker (000333) started.
+
+resolution: |
+  Validator false rejection confirmed (not a model-side issue). The ref
+  d_inst_change is semantically correct (-3.11 百分点 from "下跌3.11个百分点"),
+  but the validator could not infer the sign because:
+    - unit 百分点 has no registered dimension (unit_dimension == ""),
+      so _direction_allows_sign_inference excluded it from direction-based
+      sign inference (only ratio/amount dimensions were allowed); and
+    - metric "前十大机构持股比例合计变动" only contains "变动", which was not
+      in _SIGNED_CHANGE_METRIC_MARKERS (only 变动率/变化率).
+
+  Fixed with two minimal changes in tradingagents/evidence/data_refs.py:
+    1) 百分点 is now treated as a sign-inferable unit (same as % for sign
+       inference), via a new _unit_allows_sign_inference helper used by both
+       _direction_allows_sign_inference and _opposite_direction_mentions.
+       百分点 remains an independent literal unit — it is NOT converted to or
+       from % (units.yaml ratio domain and §6.8.9 literal match untouched).
+    2) 「变动」/「变化」 added to _SIGNED_CHANGE_METRIC_MARKERS, but explicit
+       幅度 forms (metric containing 幅度, e.g. 变动幅度/下跌幅度) are excluded
+       from signed and remain magnitude semantics (negative_magnitude).
+
+  Semantic-consistency update to an existing BUG-R13-001 test:
+  test_baifendian_unit_variants_match_direct_quote used value=+3.11 with
+  metric "持股比例变动" against quote "下跌3.11个百分点" (inconsistent).
+  It now uses metric "前十大机构持股比例合计下跌幅度" (the real n09 scenario)
+  so the positive magnitude stays verified.
+
+verification: |
+  Fixed and verified by the program session (2026-12-29).
+
+  Root cause (two layers):
+    - unit 百分点 has empty unit_dimension -> excluded from direction sign
+      inference (only ratio/amount were allowed);
+    - metric "…变动" not in _SIGNED_CHANGE_METRIC_MARKERS.
+
+  Acceptance (all via validate_data_refs, zh-CN):
+    - -3.11 百分点 + 变动 + "下跌3.11个百分点" -> partial (sign_inferred), NOT
+      rejected  [test_baifendian_negative_value_sign_inferred]
+    - +3.11 百分点 + 变动 + "下跌3.11个百分点" -> rejected opposite_direction
+      [test_baifendian_positive_value_against_down_quote_not_verified]
+    - -3.11 百分点 + 变动 + "上涨3.11个百分点" -> rejected opposite_direction
+      [test_baifendian_negative_value_against_up_quote_rejected]
+    - 31.1 / 0.311 百分点 and unit % vs 百分点 quote -> rejected
+      [test_baifendian_scale_and_unit_still_rejected]
+    - 幅度类 (下跌幅度) positive 3.11 百分点 -> verified (n09 scenario)
+      [test_baifendian_magnitude_metric_positive_value_verified]
+    - quantity/count/duration non-signed metrics unaffected
+      [test_baifendian_non_signed_dimensions_unaffected]
+    - 百分点/个百分点/percentage points/pp aliases still literal-equivalent
+      [test_baifendian_aliases_still_literal_equivalent]
+
+  Targeted: 18 baifendian tests pass; full pytest 622 passed;
+  selftest --suite flow 11/11 passed; py_compile OK.
+
+  Not touched: runs/ outputs, units.yaml, §6.8.9 literal-match rules,
+  _literal_number_unit_match positive behavior, other modules.
+
+test_session_retest: |
+  Test session read-only re-verification after [PROGRAM_FIXED] on 2026-12-29
+  (no runs/ outputs hand-edited, no --allow-unverified, no adjust):
+    - Probe (.planning/archive/round-13-test-artifacts-20261229/300432_probe_r13_003_after_fix.txt):
+      unit_dimension("百分点") is still "" and unit_dimension("%") is "ratio";
+      _direction_metric_class("前十大机构持股比例合计变动","百分点") == "signed";
+      _direction_allows_sign_inference("前十大机构持股比例合计变动","百分点") == True;
+      _direction_metric_class("前十大机构持股比例合计变动幅度","百分点") == "none".
+    - Full role revalidation with validate_data_refs(research_manager.fields.data_refs):
+      status=partial, verified=60, partial=7, rejected=0, exempted=0.
+      d_inst_change is now partial with warning
+      "d_inst_change: 未找到字面负号，按方向词上下文推断为负值（-3.11 百分点）"
+      (sign_inferred, non-blocking). The original 6 partial refs remain unchanged
+      (d_gm_2025/d_gm_2024/d_gm_2022/d_debt_ratio_2025/d_target_upside/d_cip_dep_10y),
+      so total partial is 7 (the main-session expectation "6 partial" counted the
+      pre-fix 6; d_inst_change moving to sign_inferred partial is explicitly
+      accepted: "sign_inferred partial 或 verified 均可").
+    - CLI validation --run-id 20261229_054949_eaa04a after fix
+      (300432_validation_after_bugfix3.txt):
+      research_manager data_refs partial (verified 60, partial 7, rejected 0,
+      exempted 0), rules warning (12 issues: 0 blocking error now, 11 data_refs
+      warnings + 1 period_label warning); sentiment_analyst partial 23/3/0/0 with
+      n09 still verified (untouched/unexempted); market_analyst verified 46/0/0/0;
+      news_analyst 24/3/0/0; fundamentals_analyst 92/5/0/0.
+      Downstream still blocked until resume because the cached research_manager
+      output predates this revalidation; resume re-runs research_manager.
+    - Boundary probes (read-only, real run evidence view + minimal tmp view):
+      +3.11 百分点 + 变动 against "下跌3.11个百分点" -> rejected value_not_found
+      [reason_code opposite_direction]; -3.11 百分点 against "上涨3.11个百分点"
+      -> rejected value_not_found [opposite_direction]; 31.1 百分点 (and -31.1)
+      -> rejected value_scale_mismatch/value_not_found; 0.311 百分点 (and -0.311)
+      -> rejected value_not_found; -3.11 % with unit "%" against the 百分点 quote
+      in minimal evidence -> rejected value_not_found (no false acceptance);
+      n09 (metric 前十大机构持股比例合计下跌幅度, value 3.11 百分点) -> verified;
+      news D19 (unit %) -> partial period/basis warning as before.
+    - assess_resume.py gate (300432_assess_resume_after_bugfix3.json):
+      resume_allowed=true, recommended_action=adjust_then_resume, evidence 28,
+      missing_critical=[], validation_blocking=1; blocked_roles still lists
+      research_manager because its cached output predates this revalidation
+      (expected; resume will re-run research_manager with the fixed validator).
+  Classification (AGENTS.md §6.0.1): validator_false_reject with
+  manual_adjustment_feasible=degrades_credibility — ref value/unit/metric/quote
+  are evidence-faithful; changing value to +3.11 flips the sign, unit to %
+  changes dimension, metric to 变动率 changes semantics; V-005 exemption would
+  bypass deterministic evidence. Fix-program path justified.

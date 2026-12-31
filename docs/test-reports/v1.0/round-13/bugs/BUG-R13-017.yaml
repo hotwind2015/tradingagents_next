@@ -1,0 +1,78 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-017
+title: "English number word + hyphenated duration ('ten-year high') is rejected as value_not_found for value 10 unit 'years' because direct matching only accepts digits"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "news_analyst / data_refs direct unit matching"
+symptom: |
+  KO news_analyst ref ko_margin_ten_year_high was rejected as
+  value_not_found:
+      value 10, unit "years",
+      quote "...its profit margin is at a ten-year high..."
+  The source text writes the number as the English word "ten" with a
+  hyphenated duration ("ten-year"), so no digit "10" exists to match. The
+  ref cannot be adjusted to a verbatim numeric quote without deleting it
+  (adjust has no delete), and changing value/unit cannot match either.
+expected: |
+  A direct reference with an English number word (one..twenty) followed by
+  a hyphen/space duration unit year(s)/month(s)/day(s)/quarter(s) should
+  match when the number word equals the reported integer value. A wrong
+  number word ("five-year" for 10 years), wrong unit ("ten-month" for
+  years), non-integer value, or word-boundary false positive ("tenth-year")
+  must still be rejected.
+reproduction:
+  - "news_analyst ko_margin_ten_year_high: value 10 unit years quote '...its profit margin is at a ten-year high...'"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/news_analyst.json
+suspected_area: "tradingagents/evidence/data_refs.py::_scan_value_with_unit + _english_number_word_unit_match"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+resolution: |
+  Added _ENGLISH_NUMBER_WORDS (one..twenty),
+  _ENGLISH_NUMBER_DURATION_UNITS (year(s)/month(s)/day(s)/quarter(s)) and
+  _english_number_word_unit_match(value, unit_text, text), called at the end
+  of _scan_value_with_unit. The word must equal the reported integer value
+  (positive) and match "\b<word>[\s-]+<base>s?\b" case-insensitively.
+  Non-integer values, wrong word, wrong unit, and "tenth-year" do not match.
+verification: |
+  probe 2026-12-30 (KO read-only): ko_margin_ten_year_high verified;
+  news_analyst 21 verified / 0 rejected.
+  Positive: (10, years, "ten-year high") True; (10, year, ...) True;
+  (10, years, "ten year high") True; (20, years, "twenty-year high") True.
+  Negative: (5, years, "ten-year high") False; (10, years, "five-year
+  high") False; (10, days, "ten-year high") False; (10, years,
+  "ten-month high") False; (10, years, "tenth-year high") False; (10.5,
+  years, "ten-year high") False; digit form "10 years" remains True.
+  Targeted tests added in tests/evidence/test_data_refs_direct_units_and_counts.py.
+created_at: "2026-12-30T11:20:00+08:00"
+notes: |
+  Classification: validator_false_reject. "ten-year high" is a legitimate
+  literal way to write 10 years in English; the validator only supported
+  digit forms. manual_adjustment_feasible = no because adjust cannot delete
+  a ref and no digit "10" exists in the evidence text to quote.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 017 specific: scan(10, years, "ten-year high") True; negatives
+      five-year, ten-month, tenth-year, days, 10.5 all False; KO
+      ko_margin_ten_year_high not rejected.

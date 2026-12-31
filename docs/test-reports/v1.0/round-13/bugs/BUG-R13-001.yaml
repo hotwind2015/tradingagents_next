@@ -1,0 +1,148 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-001
+title: "Direct data_ref with unit 百分点 is falsely rejected (value_not_found) when evidence text writes 个百分点; literal scan does not tolerate the classifier 个 before 百分点"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_054949_eaa04a"
+ticker: "300432"
+lang: "zh-CN"
+preset: default
+phase: "analysts / data_refs validation"
+symptom: |
+  sentiment_analyst n09 is rejected with failure_kind=value_not_found although the
+  value and unit match evidence ev-0028 verbatim:
+    ref_id: n09
+    metric: 前十大机构持股比例合计下跌幅度
+    value: 3.11
+    unit: 百分点
+    period: 2026年三季度
+    quote: 机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点
+    evidence_ids: ["ev-0028"]
+  ev-0028 raw_payload.articles[18].title contains exactly
+  "机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点".
+  validation --run-id reports:
+    - n09 前十大机构持股比例合计下跌幅度: value_not_found | 报告值 3.11 百分点（2026年三季度）
+      | 证据值 3.11 百分点 | 上下文：…合计下跌3.11个百分点 | rejected, downstream_allowed=false
+  The closest_matches list already shows evidence value 3.11 with relative_diff 0.0 in
+  the quoted context, so the value is present; only the unit token scan fails.
+  Root cause (read-only probe, tests/manual/round-13/probe_baifendian.py):
+    - _unit_known_spec("百分点") -> known=False.
+    - _extra_unit_tokens("百分点") includes "百分点".
+    - _iter_numbers_with_unit_labels on "3.11个百分点" yields text_unit=None because
+      _match_unit_suffix sees tail "个百分点" and token "百分点" does not start it.
+    - _literal_number_unit_match(3.11, "百分点", text) builds
+      number\s*百分点, which does not match "3.11个百分点" (the classifier 个 sits
+      between the number and 百分点). So both _scan_value_with_unit and
+      _match_direct_in_text return False; the evidence fallback also fails (a stray
+      "个" breaks the literal token), and _probe_scale_candidates / cross-dimension
+      find nothing, ending in value_not_found.
+  Old run comparison: 20261226_021308_ebf58c (same ticker 300432, pre-8bf5004 data_refs)
+  had r11 with the same value/unit/quote and was verified (old _value_in_text accepted
+  any plain 3.11 in the evidence payload). Under the §6.8.9 direct direction (literal
+  content+unit match accepted even for unregistered units), this is a validation false
+  positive that blocks downstream (exit=1 after all four analysts).
+expected: |
+  A direct data_ref whose value and unit agree with evidence ("3.11" + "个百分点"
+  written as "3.11个百分点" vs declared unit "百分点") should be accepted. The unit
+  scan / literal number+unit scan must tolerate the Chinese classifier "个" before
+  "百分点" (i.e. match "3.11个百分点" for unit "百分点", and likewise accepted forms
+  such as "3.11 百分点" / "3.11个百分点" where the declared unit is "百分点" or
+  "个百分点"; English "3.11 percentage points" for "percentage points"/"pp" if in
+  scope). n09 should become verified (or partial with a documented warning), not
+  rejected value_not_found, and sentiment_analyst should not block downstream.
+  True rejections (wrong number, wrong unit dimension, 10x/0.1x, opposite direction)
+  must remain rejected.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 tests/manual/round-13/probe_baifendian.py"
+  - "Observes literal=False, scan=False, direct matched=False for q='机构风向标 | 富临精工(300432)2026年三季度已披露前十大机构持股比例合计下跌3.11个百分点', unit='百分点', value=3.11."
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang zh-CN validation --run-id 20261229_054949_eaa04a (with PYTHONUTF8=1) shows sentiment_analyst n09 rejected value_not_found."
+  - Read-only revalidation: validate_data_refs([n09], evidence_view over ev-0028) -> rejected value_not_found with current code; with the pre-8bf5004 data_refs module -> verified.
+evidence:
+  log: runs/20261229_054949_eaa04a/run.log
+  report: runs/20261229_054949_eaa04a/outputs/sentiment_analyst.json
+  review: tests/manual/round-13/300432_run1_validation.txt
+suspected_area: "tradingagents/evidence/data_refs.py::_literal_number_unit_match / _match_unit_suffix / _iter_numbers_with_unit_labels (Chinese 个百分点 vs declared 百分点)"
+classification: validator_false_reject
+manual_adjustment_feasible: degrades_credibility
+impact: analysis
+owner: program
+created_at: '2026-12-29T14:15:00+08:00'
+verification: |
+  Fixed and verified by the program session (2026-12-29).
+
+  Root cause fix in tradingagents/evidence/data_refs.py:
+    - _unit_key now normalizes 百分点 / 个百分点 / percentage points / pp to one
+      literal-only unit key (百分点), never converted against %.
+    - _EXTRA_LITERAL_UNITS gained 百分点 / percentage points / pp (百分点 already
+      present as 个百分点).
+    - _match_unit_suffix tolerates the classifier 个 and the English forms
+      (percentage points / pp) for the 百分点 unit.
+    - _literal_number_unit_match builds a shared pattern
+      (个百分点|百分点|percentage points|pp) tolerating 个 / spaces.
+
+  Targeted tests (tests/evidence/test_data_refs.py):
+    - test_bug_r13_001_baifendian_classifier (n09 3.11 百分点 vs "3.11个百分点")
+      -> verified.
+    - test_baifendian_unit_variants_match_direct_quote: 3.11个百分点 / 3.11百分点 /
+      3.11 个百分点 / 3.11 percentage points / 3.11 pp -> verified.
+    - test_baifendian_unit_variants_still_reject_bad_refs: 31.1 百分点 (10x),
+      3.11 % (wrong dimension), 0.311 百分点 (0.1x) -> rejected.
+
+  Regression matrix:
+    - 44-case counterexample matrix (.planning/archive/.../data-refs-direction):
+      44/44 passed.
+    - pytest tests: 593 passed (47.14s).
+    - tradingagents selftest --suite flow: 11/11 passed.
+
+  Read-only revalidation (no runs/ modified):
+    - runs/20261229_054949_eaa04a sentiment_analyst n09 -> verified;
+      full-role revalidation status=partial, rejected=[], downstream_allowed=true.
+    - runs/20261226_021308_ebf58c sentiment_analyst r11 (same value/unit/quote)
+      -> verified.
+    - CLI validation --run-id 20261229_054949_eaa04a shows sentiment_analyst
+      rejected 0; only market_analyst's 9 input_missing derived refs remain
+      (model errors, adjusted by the test session, not part of this bug).
+
+test_session_retest: |
+  Test session re-verified the fix read-only on 2026-12-29 (no runs/ outputs hand-edited):
+    - probe tests/manual/round-13/probe_baifendian.py after fix:
+      known={'raw':'百分点','key':'百分点','dimension':'','known':False,'percent_like':False,'multiplier':1.0},
+      literal=True, scan=True, direct matched=True.
+    - CLI validation --run-id 20261229_054949_eaa04a after fix (saved at
+      tests/manual/round-13/300432_validation_after_bugfix.txt):
+      sentiment_analyst data_refs partial (verified 23, partial 3, rejected 0,
+      exempted 0), rules warning (3); n09 is verified and untouched/unexempted.
+      market_analyst still had 9 rejected derived refs (model formula binding
+      errors, not this bug); fundamentals/news unchanged.
+    - To be refreshed by run --resume after market_analyst adjustments; expected
+      sentiment_analyst remains verified for n09 (23/3/0/0) with downstream_allowed=true.
+resolution: |
+  Program bug confirmed (not a test misjudgement): the evidence literally
+  contains "3.11个百分点" and the ref declares value 3.11 unit 百分点; the
+  classifier 个 broke both the unit-suffix scan and the literal number+unit
+  match, yielding a false value_not_found. Fixed by unifying the 百分点 unit
+  key (中/英/量词) and tolerating 个 / English forms in both matching paths.
+  Bad values (wrong number, 10x/0.1x, wrong dimension, opposite direction)
+  remain rejected.
+
+  Boundary re-review (avoid over-relaxing):
+    - 百分点 stays dimension-less/unknown (unit_dimension("百分点") == ""),
+      % stays ratio; _unit_equivalent(3.11,"百分点",3.11,"%") == False, so the
+      百分点 vs % distinction is NOT relaxed.
+    - percentage points / pp are not in _PERCENT_UNIT_KEYS and
+      _is_percent_unit(...) == False, so they are never treated as %.
+    - English boundary check: "ppl"/"ppx"/"ppm" do NOT match pp; only "pp"
+      with a word boundary matches.
+    - _match_unit_suffix now returns the literal form actually seen in the
+      text (个百分点 / 百分点 / percentage points / pp) instead of the longest
+      candidate "percentage points", so downstream context stays faithful.
+    - 44-case matrix and 593 pytest still pass after this refinement.
+notes: |
+  Round 13 batch 1, first ticker 300432. Run paused at analysts stage (exit=1,
+  downstream blocked: sentiment_analyst rejected n09, market_analyst rejected 9 derived
+  refs). The market_analyst derived_unverified [input_missing] items are model errors
+  (formula used bare names ATR/close/sma50 while inputs listed ref_ids r_atr/r_close/...;
+  each formula computes the reported value correctly when bound to the ref_ids, e.g.
+  r_atr 0.6692475369933928 / r_close 12.88 * 100 = 5.1957 % vs reported 5.196 %,
+  r_high_1222 13.88 / r_low_1127 11.55 rebound = 20.17 %). They will be fixed by
+  adjust after this program bug is fixed; they are not part of this bug.

@@ -1,0 +1,170 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-002
+title: "adjust CLI cannot atomically correct a derived data_ref that needs both formula rebinding and value fix (single-field revalidation rejects each order without allow_unverified)"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_054949_eaa04a"
+ticker: "300432"
+lang: "zh-CN"
+preset: default
+phase: "analysts / adjust + data_refs validation"
+symptom: |
+  After BUG-R13-001 was fixed and 8 of 9 market_analyst derived formula bindings were
+  corrected via adjust --file (adj-0001..adj-0008, all confirmed=false,
+  allow_unverified=false), one ref remains rejected:
+    r_vol_ratio_1224  成交量相对2026-12-24倍数  0.506 倍
+    inputs  ["r_volume", "r_vol_1224"]
+    formula "vol_1229/vol_1224"  (bare names unbound to inputs)
+  Evidence ev-0026 raw_payload.data matches:
+    r_volume    data[0].volume = 31842371.0  (2026-12-29)
+    r_vol_1224  data[3].volume = 60950975.0  (2026-12-24)
+  Correct formula is r_volume/r_vol_1224 = 0.5224259497079415 -> reported value should be
+  rounded to 0.522 (same 3-decimal convention as r_vol_ratio_prev 0.827). The reported
+  value 0.506 has no evidence support (0.506 * 60950975 = 30841193.35; no such volume
+  in ev-0026; narrative table and paragraph also repeat 0.506).
+  This needs a simultaneous edit of formula and value on the same data_ref. Every
+  single-field adjust attempt is rejected by apply_data_ref_adjustment's immediate
+  revalidation of the candidate ref (dry_run=True and dry_run=False behave the same):
+    - field=formula new_value="r_volume/r_vol_1224"
+      -> ValueError: 修正被证据校验拒绝：派生公式计算结果 0.522426 倍 与报告值 0.506 倍 不一致
+         (derived_unverified / value_mismatch)
+    - field=value new_value="0.522"
+      -> ValueError: 修正被证据校验拒绝：派生计算的输入缺失或不可用：-
+         (derived_unverified / input_missing, because old formula names are still unbound)
+    - field=inputs new_value="r_volume, r_vol_1224"
+      -> ValueError: same input_missing (formula still uses vol_1229/vol_1224)
+  No field ordering can succeed because each step validates the whole ref and rejects on
+  the other broken field. The only CLI workaround would be --allow-unverified on an
+  intermediate step, which would create a manual_override/exempted audit record for a
+  deterministic evidence-backed correction; docs/validation-guide.zh-CN.md explicitly
+  says derived formula/value errors should be fixed with formula/inputs/value/unit and
+  not bypassed with V-005 exemption. TEST_PLAN also says pause/confirm when
+  --allow-unverified is required.
+  Secondary observation: market_analyst.fields.core_signals.volume and narrative repeat
+  "0.506" (narrative has 2 occurrences; core_signals.volume has 1). narrative is in
+  _TEXT_FIELDS and can be corrected by adjust, but core_signals is not in _TEXT_FIELDS
+  (same class of residual as Round 12 core_findings, see round-12 README). It does not
+  itself block validation but would leave an inconsistent 0.506 in the analyst payload
+  used by reporter.
+expected: |
+  adjust should support an atomic multi-field correction for one data_ref (for example a
+  --file item that carries a fields mapping {formula, value}, or grouping multiple
+  field entries for the same ref and validating the fully-edited ref once before
+  accepting), producing normal applied audit records with no allow_unverified/manual
+  override. With that, r_vol_ratio_1224 can be set to formula="r_volume/r_vol_1224"
+  and value=0.522 atomically and validate as verified; narrative "0.506" can then be
+  replaced with "0.522" via normal text adjust (2 occurrences).
+  Please also advise whether core_signals.volume (0.506) should be made adjustable
+  (structured text field) or recorded as a residual model-output inconsistency like
+  Round 12 core_findings.
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.run.adjustments import apply_data_ref_adjustment; apply_data_ref_adjustment('runs/20261229_054949_eaa04a','market_analyst','r_vol_ratio_1224','formula','r_volume/r_vol_1224','probe',dry_run=True)"
+    -> ValueError: 修正被证据校验拒绝：派生公式计算结果 0.522426 倍 与报告值 0.506 倍 不一致
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.run.adjustments import apply_data_ref_adjustment; apply_data_ref_adjustment('runs/20261229_054949_eaa04a','market_analyst','r_vol_ratio_1224','value','0.522','probe',dry_run=True)"
+    -> ValueError: 修正被证据校验拒绝：派生计算的输入缺失或不可用：-
+  - |
+    .venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang zh-CN validation --run-id 20261229_054949_eaa04a
+    -> market_analyst rejected 1: r_vol_ratio_1224 derived_unverified [input_missing]
+  - Read-only recomputation in tests/manual/round-13/300432_dryrun_formula_only.json.
+evidence:
+  log: runs/20261229_054949_eaa04a/run.log
+  report: runs/20261229_054949_eaa04a/outputs/market_analyst.json
+  review: tests/manual/round-13/300432_validation_after_adjust8.txt
+  dryrun: tests/manual/round-13/300432_dryrun_formula_only.json
+  adjust_file: tests/manual/round-13/300432_adjust_formula_8.json
+suspected_area: "tradingagents/run/adjustments.py::apply_data_ref_adjustment / apply_adjustment_file (single-field immediate revalidation; no atomic multi-field item)"
+classification: derived_calc
+manual_adjustment_feasible: 'no'
+resolution: |
+  Program capability gap confirmed (not a model-side issue): the derived ref
+  r_vol_ratio_1224 has two coupled errors (bare-name formula unbound to inputs
+  AND value 0.506 unsupported by evidence) that must be fixed together, but
+  apply_data_ref_adjustment validated the whole ref after every single-field
+  edit, so no ordering could succeed without an --allow-unverified exemption
+  (which is inappropriate for deterministic evidence-backed corrections).
+
+  Fixed by adding an optional ``fields`` mapping to apply_data_ref_adjustment
+  (applies all fields at once, validates once) and supporting a ``fields`` item
+  in apply_adjustment_file (--file). Single-field behaviour is unchanged; the
+  audit record uses status=applied (no V-005 exemption).
+impact: analysis
+owner: program
+created_at: '2026-12-29T14:45:00+08:00'
+verification: |
+  Fixed and verified by the program session (2026-12-29).
+
+  Root cause: apply_data_ref_adjustment accepted one field per call and
+  revalidated the whole ref immediately, so a derived ref needing both formula
+  rebinding and a value fix was rejected at each intermediate state (formula ->
+  value_mismatch, value/inputs -> input_missing).
+
+  Fix in tradingagents/run/adjustments.py:
+    - apply_data_ref_adjustment gains an optional ``fields: {field: value}``
+      mapping. When supplied, all listed fields are applied to the ref together
+      and the ref is validated once, producing a single applied audit record
+      (status=applied, no allow_unverified / manual_override / exempted).
+    - Audit record for multi-field: field="formula+value", old/new are dicts,
+      fields_applied=[...], ref_after is the full normalized ref.
+    - apply_adjustment_file accepts an item carrying ``fields`` mapping (instead
+      of field/new_value); single-field items are unchanged.
+    - item_failed label uses "+".join(sorted(fields)) for multi-field items.
+    - i18n key errors.adjust.fields_required added to zh-CN/en-US.
+
+  Targeted tests (tests/run/test_adjust_multi_field.py, 10 cases):
+    - positive: derived ref formula+value atomic -> verified, status=applied,
+      fields_applied=[formula,value], ref_after snapshot correct.
+    - negative: multi-field wrong value / wrong dimension (unit=元) / 10x ->
+      rejected (no write).
+    - single-field path unchanged; single-field mid-state still rejected.
+    - dry-run does not write and matches apply.
+    - --file fields mapping works; empty fields rejected; V-005 not triggered.
+
+  Regression:
+    - pytest tests: 613 passed (603 + 10 new).
+    - selftest --suite flow: 11/11 passed.
+    - CLI dry-run on real run 20261229_054949_eaa04a with --file fields mapping:
+      adj-0009 formula+value preview, no write.
+
+notes: |
+  Round 13 batch 1, first ticker 300432. BUG-R13-001 (百分点/个百分点 direct ref
+  false rejection) is fixed_verified and was retested by the test session:
+  sentiment_analyst n09 is verified, sentiment_analyst now 23 verified / 3 partial /
+  0 rejected / 0 exempted. The 8 unambiguous formula fixes were applied via
+  adjust --file --dry-run + apply (adj-0001..adj-0008, all confirmed=false,
+  allow_unverified=false). Only r_vol_1224 remains blocked by this adjust workflow
+  limitation. Risk of leaving residual: market_analyst rule_validation failed on
+  r_vol_1224 (1 blocking issue), downstream_allowed=false, run cannot resume.
+  Reported to main session via session-bridge [TEST_ISSUE] handoff_id ho-20261229-r13-02
+  (run_id 20261229_054949_eaa04a). No next ticker started while this bug is open.
+
+test_session_retest: |
+  Test session re-verified the multi-field fix on 2026-12-29 (no runs/ hand edits):
+    - adjust --file tests/manual/round-13/300432_adjust_r_vol_ratio_1224.json
+      --dry-run (output saved at 300432_adjust_r_vol_ratio_1224_dryrun.txt):
+      #1 adj-0009 market_analyst.formula+value {'formula': 'vol_1229/vol_1224',
+      'value': 0.506} -> {'formula': 'r_volume/r_vol_1224', 'value': 0.522};
+      #2 adj-0009 market_analyst.narrative 为12-24的0.506倍 -> 为12-24的0.522倍.
+    - apply (output saved at 300432_adjust_r_vol_ratio_1224_apply.txt): 2 items
+      applied, RC=0, adj-0009 (status=applied, field=formula+value,
+      allow_unverified=false, confirmed=false, fields_applied=[formula,value],
+      no manual_override/exempted) and adj-0010 (narrative text replacement).
+    - CLI validation --run-id 20261229_054949_eaa04a
+      (300432_validation_after_adjust9.txt): market_analyst data_refs verified
+      (verified 46, partial 0, rejected 0, exempted 0), rules passed (0);
+      sentiment_analyst partial (verified 23, partial 3, rejected 0, exempted 0)
+      with n09 verified; news 24/3/0/0; fundamentals 92/5/0/0.
+      market_analyst downstream_allowed=true.
+    - market_analyst.json read-only check: r_vol_1224 fields value=0.522,
+      formula='r_volume/r_vol_1224', inputs=['r_volume','r_vol_1224'];
+      narrative '0.506' count=0, '0.522' count=2; core_signals.volume still has
+      one 0.506 (left as residual model-output inconsistency per Round 12
+      core_findings precedent, recorded in evidence/README, not hand-edited).
+    - assess_resume.py gate (300432_assess_resume_after_adjust.json):
+      resume_allowed=true, recommended_action=adjust_then_resume, evidence 28
+      present, missing_critical=[], validation_blocking=1. Note: reasons still
+      names sentiment_analyst because its cached JSON predates revalidation;
+      resume path will re-run analysts and the fixed validator accepts n09.
+    - Marked fixed_verified; resumed run 20261229_054949_eaa04a with the same
+      config/lang/--set and --resume (no --ticker).

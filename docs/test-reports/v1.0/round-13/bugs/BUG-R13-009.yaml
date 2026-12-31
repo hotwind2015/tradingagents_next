@@ -1,0 +1,78 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-009
+title: "units.yaml puts % / 倍 / x / times / bps / ratio in the same 'ratio' dimension and derived_refs._dim_vector treats ratio as dimensionless, so switching a derived ref's unit between 倍/%/ratio/x without changing the value is not rejected"
+status: open
+severity: question
+run_id: "20261229_054949_eaa04a"
+ticker: "300432"
+lang: "zh-CN"
+preset: default
+phase: "market_analyst / derived refs dimension check"
+symptom: |
+  During BUG-R13-002 testing the program session found that a derived ref
+  whose unit is switched between 倍 / % / ratio / x with the value unchanged
+  is NOT rejected by dimension_mismatch (0.522 vol/vol verified as 倍, %,
+  ratio and x alike). Semantically 0.522 倍 != 0.522%.
+
+  Root cause: config/validation/units.yaml lists "%", "倍", "x", "times",
+  "bps" and "ratio" in the same "ratio" dimension, while
+  tradingagents/evidence/derived_refs.py::_dim_vector() treats the ratio
+  dimension as an empty vector {} (dimensionless), so no dimension mismatch
+  is raised when the unit label changes without converting the value.
+expected: |
+  A derived ref that changes unit label without converting the value should
+  not silently pass. The physical/semantic unit contract needs a distinction
+  between dimensionless ratio units (倍 / x / times / ratio) and percent
+  (%), so that 0.522 倍 vs 0.522 % is caught. This is the same family as the
+  §6.9 "unit contract: split physical dimension from semantic type / count
+  unit" work item, so handle it there rather than in isolation.
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.derived_refs import _dim_vector; from tradingagents.evidence.data_refs import unit_dimension; print(unit_dimension('倍'), unit_dimension('%'), unit_dimension('ratio')); print(_dim_vector({'dimension':'ratio'}))"
+    -> ratio ratio ratio / {} (dimensionless)
+evidence:
+  log: runs/20261229_054949_eaa04a/run.log
+  report: runs/20261229_054949_eaa04a/outputs/market_analyst.json
+  raw: runs/20261229_054949_eaa04a/raw/ev-0026.json
+suspected_area: "config/validation/units.yaml (ratio dimension) + tradingagents/evidence/derived_refs.py::_dim_vector"
+classification: observation
+manual_adjustment_feasible: 'yes'
+impact: text_only
+owner: program
+created_at: '2026-12-29T23:10:00+08:00'
+notes: |
+  Recorded in docs/test-reports/v1.0/round-13/README.md §5 (2026-12-29) and
+  docs/analysis-roadmap.zh-CN.md §6.9.1 (6th item, to be evaluated with the
+  unit subsystem).
+
+  classification = observation (not a run blocker): in real runs 倍/x/% are
+  mostly legitimate usage; the risk only surfaces when the unit label is
+  changed without converting the value. Same source as the §6.9 unit
+  contract work item.
+
+  manual_adjustment_feasible = yes (the value is right; only the label is
+  wrong). Deferred to the next bug-fix batch / §6.9 unit subsystem per
+  main-session decision (2026-12-29): do NOT modify config/ or tradingagents/
+  while the current batch runs.
+
+  Program assessment (2026-12-30, after formal unfreeze) — conclusion only,
+  no code change this round:
+    - The symptom still reproduces: a derived ref with formula a/b verifies
+      with unit 倍 / % / ratio / x alike when the value is unchanged
+      (probe 2026-12-30: all four return status=verified).
+    - Root cause confirmed: units.yaml lists "%" / "倍" / "x" / "times" /
+      "bps" / "ratio" in one "ratio" dimension, and
+      derived_refs._dim_vector() treats the ratio dimension as dimensionless.
+      A minimal fix would have to split the ratio dimension into
+      "dimensionless ratio" (倍/x/times/ratio) vs "percent" (%), which changes
+      the unit contract used by derived_refs and the ratio<->percent
+      conversion convention used across validation (a 0.467 ratio vs 46.7%
+      comparison is intentionally supported today). That is exactly the
+      §6.9 "unit contract: split physical dimension from semantic type / count
+      unit" work item and should be handled there rather than in isolation.
+    - Classification remains observation (not a run blocker): real runs use
+      倍 / x / % legitimately; the risk only appears when a unit label is
+      changed without converting the value, which the analyst output rarely
+      does.
+    - Status: open (deferred to the §6.9 unit subsystem); no program change
+      in this batch.

@@ -1,0 +1,90 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-016
+title: "Evidence tool coverage.records count (S26, value 104) is rejected as value_not_found because the validator only scans raw payload text, which contains only the insider_transactions array"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "fundamentals_analyst / data_refs count validation"
+symptom: |
+  KO fundamentals_analyst ref S26 was rejected as value_not_found:
+      value 104, unit "transactions", basis "transaction",
+      metric "Insider transaction record count",
+      period "2025-02-20 to 2026-11-27",
+      quote '"coverage": {"start_date": "2025-02-20T00:00:00",
+             "end_date": "2026-11-27T00:00:00", "records": 104}'
+      evidence ev-0006
+  ev-0006 raw_payload only has insider_transactions (length 104); the
+  "coverage"/"records" JSON comes from the evidence tool response
+  (tradingagents/evidence/context/tools.py returning entry.coverage), not
+  from the raw file, so the validator's raw-only text scan cannot find 104.
+expected: |
+  A record-count ref whose quote is coverage metadata ("records": N) should
+  be accepted when an array in the evidence has length N and a
+  semantically related field path, with the quote start/end dates matching
+  the array's record date span. A forged count (105), a wrong date span,
+  or evidence without such an array must still be rejected.
+reproduction:
+  - "fundamentals_analyst S26: value 104 unit transactions quote '\"coverage\": {\"start_date\": \"2025-02-20T00:00:00\", \"end_date\": \"2026-11-27T00:00:00\", \"records\": 104}' evidence ev-0006"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/fundamentals_analyst.json
+  raw: runs/20261230_013855_26e948/raw/ev-0006.json
+suspected_area: "tradingagents/evidence/data_refs.py::_array_length_count_match + tradingagents/evidence/context/tools.py coverage metadata"
+classification: evidence_tool_defect
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+resolution: |
+  Extended the existing _array_length_count_match path: for a count-unit ref,
+  the quote must contain an explicit coverage label:number pair (records,
+  etc., via _COUNT_QUOTE_LABEL_PATTERN), the number must match value, an
+  array in the referenced evidence must have length == value and a field path
+  sharing semantic tokens with the ref (unit/metric/basis/label), and when
+  the quote carries start_date/end_date the array's records_date_span must
+  match those dates (_coverage_quote_dates / _array_span_matches). Matching
+  returns True, which validate_data_refs maps to partial + warning
+  warn_count_array_length (NOT verified, per the conservative §6.8.9
+  direction). A wrong count, wrong dates, or no matching array returns
+  None and falls through to the normal rejection.
+verification: |
+  probe 2026-12-30 (KO read-only): S26 no longer rejected; fundamentals_analyst
+  0 rejected (D18/D20/D23/D25/D06/D07/D26/D27 verified; S26 partial).
+  Direct helper: (S26 base, 104) True; wrong value 105 -> None and rejected;
+  wrong end date 2026-11-28 -> None and rejected; wrong start date
+  2025-02-21 -> None and rejected; quote without records label -> rejected;
+  evidence without array (ev-0002) -> rejected.
+  Targeted tests added in tests/evidence/test_data_refs_direct_units_and_counts.py.
+created_at: "2026-12-30T11:20:00+08:00"
+notes: |
+  Classification rationale: the value 104 is real and comes from the
+  evidence tool's own coverage metadata, while the validator only sees raw
+  payload text. This is an evidence-tool/validator contract mismatch
+  (evidence_tool_defect) rather than a pure validator false reject; the
+  program-side compatibility is the minimal safe fix (option (b) from the
+  batch list would only hide the metadata and still leave the validator
+  unable to verify it). The result stays partial + warning rather than
+  verified so an array length count is never presented as a verbatim value.
+  manual_adjustment_feasible = no: raw has no literal "104", so a verbatim
+  quote cannot be produced.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 016 specific: KO S26 partial + warning count array length, not rejected;
+      negatives value 105, wrong end date 2026-11-28, evidence ev-0002 without
+      matching array all rejected.

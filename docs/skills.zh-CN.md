@@ -196,6 +196,6 @@ skills/
 
 ## 9. 候选：全流程分析 skill
 
-> 2026-12-23 记录，待 Round 11 真实 run 测试完成后、发版前安排实施；当前尚未创建。
+> 2026-12-23 记录，待 Round 11 真实 run 测试完成后、发版前安排实施；当前尚未创建。Round 13（2026-12-29~30）已 10/10 通过，该 skill 是发版前剩余候选工作（是否发版前实施待用户确认）。
 
 目标是在具备 agent 环境时，用一个 skill 串联“标的/配置/语言确认 → `run` → 审计与校验 → 代理修订或逐项人工确认豁免 → `run --resume` → 最终报告交付”，复用 `run-audit`、`validation-triage`、`derived-value-audit`、`report-finalize-triage` 和 V-005 豁免机制；遇到疑似程序 bug 时停止并请用户选择处理方式。默认保持 validation blocking 开启，不绕过校验、不自动提交。详细设计记录见 [`../docs/analysis-roadmap.zh-CN.md`](analysis-roadmap.zh-CN.md) §6.5。

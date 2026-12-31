@@ -20,7 +20,9 @@ evidence:
   log: runs/<run_id>/run.log
   report: runs/<run_id>/report/<file>.md
   review: runs/<run_id>/report/attempts/<NNN>/review.json
-suspected_area: ""    # report template / validation / data_refs / provider / skills
+suspected_area: ""    # report template / validation / data_refs / derived / provider / skills
+classification: ""    # validator_false_reject（校验器误拒）/ derived_calc（派生复算）/ evidence_tool_defect（证据读取顺序、日期解析、工具契约等非校验器缺陷）/ model_error（模型输出错）/ observation（已知非阻断观察项，见 AGENTS.md §6.0.1）
+manual_adjustment_feasible: ""  # yes（人工 adjust 可修正，优先走人工修订并记录）/ no（无法人工修正）/ degrades_credibility（修正能绕过校验但会降低报告可信度）；validator_false_reject 时必填
 impact: text_only     # text_only / analysis
 owner: program        # program / test / user
 resolution: ""

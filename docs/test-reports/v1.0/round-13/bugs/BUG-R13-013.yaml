@@ -1,0 +1,72 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-013
+title: "A currency-prefixed amount followed by a descriptive price-dimension noun ('$147 price target') has its unit overwritten by 'price', causing unit_dimension_mismatch against the model's correct USD unit"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "sentiment_analyst / data_refs unit suffix scan"
+symptom: |
+  KO sentiment_analyst ref_014: value 147, unit "USD",
+  quote "kept its $147 price target" -> unit_dimension_mismatch
+  (report 147 USD vs evidence unit "price").
+  _iter_numbers_with_unit_labels("kept its $147 price target") returned
+  (147.0, 'price', 1.0); _scan_value_with_unit(147.0, "USD", ...) was
+  False while _scan_value_with_unit(147.0, "price", ...) was True.
+expected: |
+  When a number carries an explicit currency prefix ($ / US$ / USD / EUR
+  ...), the currency is its unit. A trailing descriptive noun of the
+  "price" dimension (price / target / index) must not override it.
+  Other currency symbols must still not match: "€147 price target" against
+  USD is rejected; "EUR" against "$147" is rejected.
+reproduction:
+  - "sentiment_analyst ref_014: value 147 unit USD quote 'kept its $147 price target'"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/sentiment_analyst.json
+suspected_area: "tradingagents/evidence/data_refs.py::_iter_numbers_with_unit_labels + _currency_prefix_before"
+classification: validator_false_reject
+manual_adjustment_feasible: 'yes'
+impact: text_only
+owner: program
+resolution: |
+  _iter_numbers_with_unit_labels keeps its pre-existing behavior (trailing
+  "price" noun). Instead _scan_value_with_unit adds a context fallback: for
+  a known ref unit of dimension amount/price, when a number is followed by
+  a price-dimension noun ("price" / "target" / "index") and preceded by an
+  explicit currency prefix, the prefix currency is used for _unit_equivalent
+  comparison (via _currency_prefix_before). A different currency or a scale
+  suffix ("$147 million") still fails; a "price" ref keeps its pre-existing
+  True behavior and "$/share" / "USD/share" do not match the bare price
+  target.
+verification: |
+  probe 2026-12-30: scan(147, USD, "$147 price target") True;
+  scan(147, USD, "€147 price target") False; scan(147, EUR, "$147 price
+  target") False; scan(147, price, "$147 price target") True (unchanged);
+  scan(147, $/share or USD/share, "$147 price target") False;
+  scan(147, USD, "$147 million price target") False;
+  scan(262, $/share, "$262 target") True (unchanged).
+  KO run read-only re-validation: sentiment ref_014 verified.
+  Targeted tests added in tests/evidence/test_data_refs_direct_units_and_counts.py.
+created_at: "2026-12-30T10:18:00+08:00"
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 013 specific: scan(147, USD, "$147 price target") True; negatives
+      EUR vs "$147" False, USD vs "€147 price target" False,
+      USD vs "$147 million price target" False; price unit unchanged True.

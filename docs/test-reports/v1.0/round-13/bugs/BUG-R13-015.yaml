@@ -1,0 +1,94 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-015
+title: "Unregistered English count nouns separated from the number by modifier words ('64 Straight Dividend Raises', 'roughly 3,600 U.S. restaurants') are rejected as value_not_found"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "news_analyst / sentiment_analyst / data_refs direct unit matching"
+symptom: |
+  KO news_analyst refs were rejected as value_not_found:
+      ko_feed_dividend_raises_64: value 64, unit "raises",
+        quote "...Has 64 Straight Dividend Raises..."
+      ko_kfc_restaurants_3600: value 3600, unit "restaurants",
+        quote "...roughly 3,600 U.S. restaurants..."
+      sentiment_analyst ref_008 has the same dividend-raises quote.
+  The number and the unregistered count noun are separated by 1-2 modifier
+  words ("Straight Dividend", "U.S."), so literal adjacency matching fails.
+expected: |
+  Only for an unregistered literal count noun (not in units.yaml and not a
+  currency/ratio/dimension unit), allow up to 3 non-numeric modifier words
+  between the number and the noun, with the number matching exactly. Wrong
+  value, wrong number, or a registered unit must not enter this path; the
+  BUG-R13-010 report-days behavior must be preserved.
+reproduction:
+  - "news_analyst ko_feed_dividend_raises_64: value 64 unit raises quote 'Has 64 Straight Dividend Raises'"
+  - "news_analyst ko_kfc_restaurants_3600: value 3600 unit restaurants quote 'roughly 3,600 U.S. restaurants'"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/news_analyst.json
+  raw: runs/20261230_013855_26e948/raw/ev-0013.json
+suspected_area: "tradingagents/evidence/data_refs.py::_scan_value_with_unit + _is_unregistered_count_noun + _modifier_separated_count_match"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+resolution: |
+  _scan_value_with_unit now calls _modifier_separated_count_match only when
+  _is_unregistered_count_noun(unit_text) is True (unregistered ASCII count
+  noun, not an extra literal unit, not a dimensioned unit). The helper matches
+  "<number> <0-3 modifier words> <noun>" in text, with the number compared
+  EXACTLY (math.isclose rel_tol=0, abs_tol=1e-9) to value; the noun must end
+  at a non-letter boundary. "roughly" is not part of the match; the existing
+  approximate-anchor path is untouched.
+verification: |
+  probe 2026-12-30 (KO read-only): ko_feed_dividend_raises_64,
+  ko_kfc_restaurants_3600 and sentiment ref_008 verified; news_analyst 21
+  verified / 0 rejected.
+  Positive: (64, raises, "Has 64 Straight Dividend Raises") True;
+  (3600, restaurants, "roughly 3,600 U.S. restaurants") True;
+  (64, raises, "Has 64 Raises") True.
+  Negative: (3500, restaurants, same quote) False; (64, raises,
+  "Has 65 Straight Dividend Raises") False; (64, restaurants, "Has 64
+  Raises") False; (64, raises, "Has 64 Shares") False.
+  BUG-R13-010 regression: (3, report days, "It fell on 3 of its last 4
+  report days.") True; (4, ...) True; (5, ...) False; (3, report shares,
+  ...) False.
+  Targeted tests added in tests/evidence/test_data_refs_direct_units_and_counts.py
+  (positive + negative + BUG-R13-010 regression).
+created_at: "2026-12-30T11:20:00+08:00"
+notes: |
+  Known pre-existing observation (NOT introduced by this fix): the negative
+  example `_scan_value_with_unit(64, "shares", "Has 64 Straight Dividend
+  Raises")` still returns True, and `_scan_value_with_unit(64, "shares",
+  "Has 64 Raises")` also returns True. This comes from the pre-existing
+  known-unit bare-number branch (a known unit accepts a matching bare number
+  anywhere in the text when no text unit is found); "shares" is a registered
+  unit and `_is_unregistered_count_noun("shares")` is False, so it never
+  enters the new modifier path. Tightening that branch is out of scope for
+  BUG-R13-015 (broader regression risk) and is recorded as an observation.
+  The new modifier path itself rejects wrong values, wrong numbers and wrong
+  unregistered nouns.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 015 specific: scan(64, raises, "Has 64 Straight Dividend Raises") True;
+      scan(3600, restaurants, "roughly 3,600 U.S. restaurants") True;
+      negatives 3500, 65, mismatched noun, report-days 5 all False;
+      report-days 3 regression True. Known observation "64 shares" True is
+      pre-existing HEAD bare-number known-unit behavior, not required to fix.
