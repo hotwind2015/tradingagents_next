@@ -1068,3 +1068,96 @@ def test_finalize_allows_analysis_impact_issue_addressed_by_applied_fix(tmp_path
     assert audit["validation"]["after"] == []
     assert "user-initiated re-analysis" not in " ".join(audit["validation_errors"])
     assert audit["literal_replacements_applied"] == 1
+
+
+def _multi_section_draft() -> str:
+    return (
+        "# 300432\n\n"
+        "## 1. 核心观点\n\n"
+        "资金流出 147.6 亿元。[ev-0001]\n\n"
+        "## 4. 新闻与情绪\n\n"
+        "资金流出 147.6 亿元。[ev-0001]\n\n"
+        "## 6. 数据限制\n\n"
+        "资金流出 147.6 亿元。[ev-0001]\n"
+    )
+
+
+def _per_section_replacements():
+    return normalize_literal_replacements(
+        [
+            {
+                "id": f"lr-{index:04d}",
+                "scope": {
+                    "mode": "section",
+                    "section": section,
+                    "occurrence": "all",
+                },
+                "old": "147.6 亿元",
+                "new": "14.76 亿元",
+                "expected_occurrences": 1,
+                "fixes_issues": ["i-0001"],
+                "evidence_ids": ["ev-0001"],
+            }
+            for index, section in enumerate(
+                ["1. 核心观点", "4. 新闻与情绪", "6. 数据限制"], start=1
+            )
+        ]
+    )
+
+
+def test_section_replacements_cover_all_occurrences_without_leftovers():
+    """每个章节一条 section 替换覆盖同一 old 的全部出现 -> 最终 0 残留。"""
+    draft = _multi_section_draft()
+    updated, results = apply_literal_replacements(
+        draft, _per_section_replacements()
+    )
+
+    assert [result["status"] for result in results] == [
+        "applied",
+        "applied",
+        "applied",
+    ]
+    assert [result["remaining_outside_scope"] for result in results] == [0, 0, 0]
+    assert "147.6 亿元" not in updated
+    assert updated.count("14.76 亿元") == 3
+    assert ProjectManager._literal_replacement_errors(results, updated, draft) == []
+
+
+def test_section_replacement_single_section_still_reports_final_leftovers():
+    """反例：只替换一个章节，最终报告仍有 old -> 仍报 leftover。"""
+    draft = _multi_section_draft()
+    updated, results = apply_literal_replacements(
+        draft, _per_section_replacements()[:1]
+    )
+
+    assert results[0]["status"] == "applied"
+    assert results[0]["remaining_outside_scope"] == 2
+    assert updated.count("147.6 亿元") == 2
+    errors = ProjectManager._literal_replacement_errors(results, updated, draft)
+    assert any("left 2 occurrence" in error for error in errors)
+
+
+def test_finalize_accepts_per_section_replacements_covering_all_occurrences(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TRADINGAGENTS_VALIDATION_BLOCKING", "1")
+    draft = _multi_section_draft()
+    ctx = _finalize_ctx(tmp_path, draft)
+    manager = ProjectManager()
+    review = _pm_review(
+        "Section 1 核心观点",
+        _per_section_replacements(),
+    )
+
+    final = manager.finalize_report(ctx, draft, review)
+
+    assert final.fields["generated_files"]
+    audit = final.fields["report_metadata"]
+    assert audit["status"] == "passed"
+    assert audit["validation"]["after"] == []
+    assert audit["literal_replacements_applied"] == 3
+    assert [
+        result["remaining_outside_scope"]
+        for result in audit["application"]["literal_replacements"]
+    ] == [0, 0, 0]
+    assert not any("outside its scope" in warning for warning in audit["warnings"])

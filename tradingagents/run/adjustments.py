@@ -73,10 +73,10 @@ def _load_output(run_dir: Path, role_id: str) -> tuple[RoleOutput, Path]:
     return output, path
 
 
-def _coerce_new_value(field: str, new_value: str) -> Any:
+def _coerce_new_value(field: str, new_value: Any) -> Any:
     if field == "value":
         try:
-            return float(new_value.replace(",", "").strip())
+            return float(str(new_value).replace(",", "").strip())
         except ValueError as exc:
             raise ValueError(
                 get_i18n().t("errors.adjust.value_not_numeric", value=new_value)
@@ -84,7 +84,7 @@ def _coerce_new_value(field: str, new_value: str) -> Any:
     if field == "evidence_ids":
         values = [
             item
-            for item in re.split(r"[,;\s]+", new_value.strip())
+            for item in re.split(r"[,;\s]+", str(new_value).strip())
             if item
         ]
         if not values:
@@ -93,16 +93,22 @@ def _coerce_new_value(field: str, new_value: str) -> Any:
             )
         return values
     if field == "inputs":
-        values = [
+        if new_value is None:
+            return []
+        if isinstance(new_value, (list, tuple)):
+            return [
+                str(item).strip()
+                for item in new_value
+                if str(item).strip()
+            ]
+        text = str(new_value).strip()
+        if not text:
+            return []
+        return [
             item
-            for item in re.split(r"[,;\s]+", new_value.strip())
+            for item in re.split(r"[,;\s]+", text)
             if item
         ]
-        if not values:
-            raise ValueError(
-                get_i18n().t("errors.adjust.inputs_empty")
-            )
-        return values
     return new_value
 
 
@@ -147,6 +153,7 @@ def apply_data_ref_adjustment(
     new_value: str,
     reason: str,
     *,
+    fields: dict[str, str] | None = None,
     evidence_ids: list[str] | None = None,
     author: str = "user",
     allow_unverified: bool = False,
@@ -156,21 +163,43 @@ def apply_data_ref_adjustment(
     confirmed: bool = False,
     new_unit: str | None = None,
 ) -> dict[str, Any]:
-    """Apply one audited correction to a role's ``data_refs`` entry."""
+    """Apply one audited correction to a role's ``data_refs`` entry.
+
+    When ``fields`` (a ``{field: new_value}`` mapping) is supplied, all listed
+    fields are applied to the ref together and the ref is validated once, so a
+    derived ref that needs both ``formula`` rebinding and a ``value`` fix can be
+    corrected atomically instead of being rejected at each intermediate step.
+    """
     run_path = Path(run_dir)
-    if field not in _ADJUSTABLE_FIELDS:
-        raise ValueError(
-            get_i18n().t(
-                "errors.adjust.adjustable_fields",
-                fields=", ".join(sorted(_ADJUSTABLE_FIELDS)),
-            )
+    multi_field = bool(fields)
+    if multi_field:
+        target_fields = dict(fields or {})
+        invalid = sorted(
+            key for key in target_fields if key not in _ADJUSTABLE_FIELDS
         )
+        if invalid:
+            raise ValueError(
+                get_i18n().t(
+                    "errors.adjust.adjustable_fields",
+                    fields=", ".join(sorted(_ADJUSTABLE_FIELDS)),
+                )
+            )
+        if not target_fields:
+            raise ValueError(get_i18n().t("errors.adjust.fields_required"))
+    else:
+        if field not in _ADJUSTABLE_FIELDS:
+            raise ValueError(
+                get_i18n().t(
+                    "errors.adjust.adjustable_fields",
+                    fields=", ".join(sorted(_ADJUSTABLE_FIELDS)),
+                )
+            )
     if not reason or not reason.strip():
         raise ValueError(get_i18n().t("errors.adjust.reason_required"))
 
     output, output_path = _load_output(run_path, role_id)
-    fields = output.fields
-    refs = fields.get("data_refs")
+    fields_dict = output.fields
+    refs = fields_dict.get("data_refs")
     if not isinstance(refs, list):
         raise ValueError(
             get_i18n().t("errors.adjust.no_data_refs", role_id=role_id)
@@ -189,10 +218,20 @@ def apply_data_ref_adjustment(
         )
 
     ref = dict(refs[ref_index])
-    old_value = ref.get(field)
     old_unit = ref.get("unit")
-    coerced = _coerce_new_value(field, new_value)
-    ref[field] = coerced
+    if multi_field:
+        old_values = {key: ref.get(key) for key in target_fields}
+        coerced_map = {
+            key: _coerce_new_value(key, value)
+            for key, value in target_fields.items()
+        }
+        for key, coerced in coerced_map.items():
+            ref[key] = coerced
+        coerced = coerced_map
+    else:
+        old_values = ref.get(field)
+        coerced = _coerce_new_value(field, new_value)
+        ref[field] = coerced
     if new_unit is not None and str(new_unit).strip():
         ref["unit"] = str(new_unit).strip()
     if evidence_ids:
@@ -231,14 +270,18 @@ def apply_data_ref_adjustment(
         confirmed or (source == "cli" and allow_unverified and bool(rejected))
     )
 
-    adjustment_id = f"adj-{len(fields.get('manual_adjustments', [])) + 1:04d}"
+    if multi_field:
+        audit_field = "+".join(sorted(target_fields))
+    else:
+        audit_field = field
+    adjustment_id = f"adj-{len(fields_dict.get('manual_adjustments', [])) + 1:04d}"
     adjustment = {
         "adjustment_id": adjustment_id,
         "run_id": run_path.name,
         "role_id": role_id,
         "ref_id": ref_id,
-        "field": field,
-        "old": old_value,
+        "field": audit_field,
+        "old": old_values,
         "new": coerced,
         "old_unit": old_unit,
         "new_unit": ref.get("unit"),
@@ -258,6 +301,8 @@ def apply_data_ref_adjustment(
             "rejected": rejected,
         },
     }
+    if multi_field:
+        adjustment["fields_applied"] = sorted(target_fields)
 
     if dry_run:
         preview_output = output.model_copy(deep=True)
@@ -287,10 +332,10 @@ def apply_data_ref_adjustment(
         }
 
     refs[ref_index] = normalized
-    fields["data_refs"] = refs
+    fields_dict["data_refs"] = refs
     # Append the audit record before revalidation so a per-item manual
     # exemption is visible to the validation layer during the same adjustment.
-    fields.setdefault("manual_adjustments", []).append(adjustment)
+    fields_dict.setdefault("manual_adjustments", []).append(adjustment)
     validation = validate_output_data_refs(output, evidence_view, role_id)
     try:
         run_validation_rules(output, evidence_view, role_id)
@@ -469,10 +514,21 @@ def apply_adjustment_file(
         field = item.get("field")
         reason = item.get("reason")
         new_value = item.get("new_value", item.get("new"))
-        if not role_id or not field or not reason or new_value is None:
-            raise ValueError(
-                get_i18n().t("errors.adjust.item_fields_required", index=index)
-            )
+        fields_map = item.get("fields")
+        if isinstance(fields_map, dict):
+            if not role_id or not fields_map or not reason:
+                raise ValueError(
+                    get_i18n().t("errors.adjust.item_fields_required", index=index)
+                )
+            multi_fields: dict[str, Any] | None = {
+                str(key): value for key, value in fields_map.items()
+            }
+        else:
+            multi_fields = None
+            if not role_id or not field or not reason or new_value is None:
+                raise ValueError(
+                    get_i18n().t("errors.adjust.item_fields_required", index=index)
+                )
         allow_unverified = bool(item.get("allow_unverified", False))
         confirmed = bool(item.get("confirmed", False))
         if allow_unverified and not confirmed:
@@ -481,14 +537,52 @@ def apply_adjustment_file(
                     "errors.adjust.item_confirmation_required", index=index
                 )
             )
-        if allow_unverified and str(field) in _TEXT_FIELDS:
+        if allow_unverified and str(field or "") in _TEXT_FIELDS:
             raise ValueError(
                 get_i18n().t(
                     "errors.adjust.item_text_field_unverified", index=index
                 )
             )
         try:
-            if field in _TEXT_FIELDS:
+            if multi_fields is not None:
+                ref_id = item.get("ref_id")
+                if not ref_id:
+                    raise ValueError(
+                        get_i18n().t("errors.adjust.dataref_requires_ref_id")
+                    )
+                evidence_ids = item.get("evidence_ids")
+                if isinstance(evidence_ids, str):
+                    evidence_ids = [
+                        value
+                        for value in re.split(r"[,;\s]+", evidence_ids)
+                        if value
+                    ]
+                result = apply_data_ref_adjustment(
+                    run_dir=run_dir,
+                    role_id=str(role_id),
+                    ref_id=str(ref_id),
+                    field="",
+                    new_value="",
+                    reason=str(reason),
+                    fields={
+                        key: (
+                            value
+                            if key == "inputs"
+                            and isinstance(value, (list, tuple, type(None)))
+                            else str(value)
+                        )
+                        for key, value in multi_fields.items()
+                    },
+                    evidence_ids=evidence_ids,
+                    author=author,
+                    allow_unverified=allow_unverified,
+                    dry_run=dry_run,
+                    source="file",
+                    source_file=str(path),
+                    confirmed=confirmed,
+                    new_unit=item.get("new_unit"),
+                )
+            elif field in _TEXT_FIELDS:
                 old_text = item.get("old_text", item.get("old"))
                 if not old_text:
                     raise ValueError(
@@ -537,12 +631,17 @@ def apply_adjustment_file(
                     new_unit=item.get("new_unit"),
                 )
         except Exception as exc:
+            field_label = (
+                "+".join(sorted(multi_fields))
+                if multi_fields is not None
+                else field
+            )
             raise ValueError(
                 get_i18n().t(
                     "errors.adjust.item_failed",
                     index=index,
                     role_id=role_id,
-                    field=field,
+                    field=field_label,
                     error=exc,
                 )
             ) from exc

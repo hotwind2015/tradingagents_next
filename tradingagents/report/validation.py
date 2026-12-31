@@ -908,6 +908,16 @@ def apply_literal_replacements(
     for index, replacement in enumerate(replacements, start=1):
         updated, result = _apply_literal_replacement(updated, replacement, index)
         results.append(result)
+    # ``occurrence="all"`` leftovers must be judged on the final report after
+    # every replacement has been applied: a PM review may cover the same old
+    # text with one section-scoped replacement per containing section, and an
+    # earlier step must not be failed for copies a later step removes.
+    for result in results:
+        if result.get("status") == "applied" and result.get("occurrence") == "all":
+            old = str(result.get("old") or "")
+            result["remaining_outside_scope"] = len(
+                _find_literal_matches(updated, old)
+            )
     return updated, results
 
 
