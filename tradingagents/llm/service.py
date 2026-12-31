@@ -13,6 +13,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 
 from tradingagents.llm.config import ResolvedLLMConfig, resolve_llm_config
+from tradingagents.utils import get_i18n
 from tradingagents.llm.registry import create_llm_client
 
 TIERS = ("quick", "deep")
@@ -81,4 +82,6 @@ class LLMService:
     @staticmethod
     def _check_tier(tier: str) -> None:
         if tier not in TIERS:
-            raise ValueError(f"Unknown model tier: {tier!r}")
+            raise ValueError(
+                get_i18n().t("errors.unknown_model_tier", tier=tier)
+            )

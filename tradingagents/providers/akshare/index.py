@@ -188,14 +188,7 @@ class AKShareIndexProvider:
 
         except Exception as e:
             logger.warning(f"Index fetch failed for {symbol}: {e}")
-            return [RawEvidence(
-                evidence_type="index_raw",
-                provider="akshare_index",
-                method="akshare_index_failed",
-                params={"symbol": symbol},
-                summary=f"Index {symbol} fetch failed: {e}",
-                raw_payload={"error": str(e)},
-            )]
+            return []
 
     # -------------------------------------------------------------------------
     # sector_raw: Sector/industry/concept boards

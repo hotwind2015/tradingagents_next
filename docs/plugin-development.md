@@ -45,7 +45,7 @@ Keep evidence type names consistent: `data.required`, `RawEvidence.evidence_type
 
 ## 3. Data Provider Example
 
-A data provider implements the `DataProvider` interface. Declare the evidence types it supports and return a list of `RawEvidence` objects from `fetch()`. If a required evidence type cannot be fetched, the run is aborted.
+A data provider implements the `DataProvider` interface. Declare the evidence types it supports and return a list of `RawEvidence` objects from `fetch()`. When a source is unavailable, returns no records, or has an empty result, return an empty list `[]` instead of a placeholder `RawEvidence` with an empty or `error` / `withheld` payload; `DataRouter` skips such results and writes neither raw evidence files nor `evidence_manifest.json` items. The run is aborted only when every provider for a required evidence type raises an error.
 
 ```python
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
@@ -108,6 +108,11 @@ Plugin constructors receive `provider`, `model`, `base_url`, `api_key`, `tempera
 Built-in providers include the OpenAI-compatible family (`openai`, `deepseek`, `qwen`, `glm`, `minimax`, `openrouter`, `ollama`, and others), `anthropic`, `google`, and `mock` for local validation. API keys come from `.env` or environment variables; endpoints and runtime parameters come from `models.quick`, `models.deep`, and `models.provider_args`. Anthropic and Google require optional dependencies:
 
 ```bash
+# uv (from the project root)
+uv sync --extra anthropic
+uv sync --extra google
+
+# pip
 pip install tradingagents[anthropic]
 pip install tradingagents[google]
 ```
@@ -154,7 +159,7 @@ class CustomProjectManager(ProjectManager):
 
 The executor looks up the project manager plugin using `team.project_manager`. For a custom project manager, use the same ID for its key under `roles`, `team.project_manager`, and the plugin class's `role_id`.
 
-The local `mock_test_v2.yaml` uses `project_manager` as the team configuration key but declares `mock_pm` as the role's `role_id`. With the current lookup behavior, this does not load the custom manager whose ID is `mock_pm`. The copyable recipe below aligns all three IDs.
+When defining a custom project manager, use the same ID for the `roles` key, `team.project_manager`, and the plugin class `role_id`. `examples/02_custom_role` and `examples/04_full_team_simple` follow this convention.
 
 ## 6. Jinja2 Templates
 
@@ -259,179 +264,75 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 This example uses a Mock provider and Mock LLM, so it does not require a real model API key. If the provider also returns Mock data, no market-data service is needed. In a real role, parse the actual model response and cite only `evidence_id` values present in the evidence manifest.
 
-## 8. `smoke_v2.yaml` and `mock_test_v2.yaml`
+## 8. Runnable examples
 
-| Local example | What it demonstrates | Requirements |
+The `examples/` directory provides progressively deeper examples. Examples do not have to use the product's LangChain/LangGraph role implementations; start with `RoleBase` + `.j2` + a plain LLM message.
+
+| Example | What it demonstrates | How to run |
 | --- | --- | --- |
-| `smoke_v2.yaml` | A full team using built-in roles, `yfinance`, and `openai`, covering market, fundamental, and news analysis, bull/bear research, and project management. It is a reference for built-in components, not a custom-plugin example. | Network access, available data sources, and credentials for an OpenAI-compatible API. |
-| `mock_test_v2.yaml` | A smaller recipe using the `mock` data provider and LLM, useful for understanding custom plugin wiring. | The corresponding local Mock plugin files. |
+| `examples/01_minimal_provider` | Minimal `DataProvider` and canonical news payload | `python examples/01_minimal_provider/smoke.py` |
+| `examples/02_custom_role` | Custom role + `.j2` + plain LLM message + simple PM | `tradingagents run --ticker DEMO --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role` |
+| `examples/03_validation_rule` | Deterministic validation rule | `python examples/03_validation_rule/smoke.py` |
+| `examples/04_full_team_simple` | Three analysts + simple PM, offline with mock provider/LLM | `tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple` |
 
-In a working tree that contains the local test fixtures, run `smoke_v2.yaml` with:
+`02` and `04` use a mock provider and mock LLM, so they do not require an API key. Examples follow the current main branch; during v1.0 release preparation, `plan` and the example commands were re-verified on the current code (see [`examples/README.md`](../examples/README.md) and [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md)).
+
+For validation rule development, `tradingagents validation`, `tradingagents adjust` (including the V-005 per-item manual-confirmation exemption), and PM/finalize gates, see [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) and [`manual-review.zh-CN.md`](manual-review.zh-CN.md); for Agent skills, see [`skills.zh-CN.md`](skills.zh-CN.md).
+
+### Offline Verification Commands
 
 ```bash
-tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
+# 1. Offline flow regression (no network or LLM)
+tradingagents selftest --suite flow
+
+# 2. Standalone example smoke scripts
+python examples/01_minimal_provider/smoke.py
+python examples/03_validation_rule/smoke.py
+
+# 3. Offline example runs with mock provider/LLM
+tradingagents run --ticker DEMO \
+  --config examples/02_custom_role/config.yaml \
+  --plugin-dir examples/02_custom_role
+tradingagents run --ticker DEMO \
+  --config examples/04_full_team_simple/config.yaml \
+  --plugin-dir examples/04_full_team_simple
+
+# 4. Read-only plan inspection before a real run
+tradingagents plan --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role
 ```
 
-The `tests/` and `plugins/` directories are excluded from the GitHub repository, so these local example paths may not exist after cloning. Create your own plugin and configuration files using the examples in this guide.
-
-## 9. Testing & Mock Plugin Isolation Rules
+### Mock Plugin Isolation & Maintenance
 
 **Critical**: Test and mock code must never leak into production packages (`tradingagents/`).
 
 | ❌ Forbidden | ✅ Required |
 |--------------|-------------|
-| Defining `Mock*`, `Test*`, `Fake*` classes in `tradingagents/` | Place test plugins in `tests/plugins/` or `examples/XX_xxx/plugins/` |
-| Importing mock implementations from production modules | Load test plugins via `--plugin-dir tests/plugins` or `--plugin-dir examples/.../plugins` |
-| Shipping mock code in PyPI package | Keep `tests/` and `examples/` out of distribution |
+| Defining `Mock*`, `Test*`, `Fake*` classes in `tradingagents/` | Place test plugins in `tests/` or example plugin directories (`examples/02_custom_role/`, `examples/04_full_team_simple/`) |
+| Importing mock implementations from production modules | Load test/example plugins via `--plugin-dir` |
+| Shipping mock code in the PyPI package | Keep `tests/` and `examples/` out of the distribution |
 
-### Directory Structure for Test Plugins
+`examples/` places plugins by type directly under the example directory (for example `providers/`, `roles/`, `templates/`, `rules/`); `tests/` holds the tracked pytest suite and its minimal test plugins/fixtures (local run evidence and manual scripts are archived outside the repository and are not tracked).
 
-```
-tests/
-└── plugins/
-    ├── providers/
-    │   └── mock_provider.py
-    ├── llm/
-    │   └── mock_llm.py
-    └── roles/
-        └── mock_roles.py
-```
+> **Mock evolves with logic** — When you change orchestration, context, or plugin contracts, update the corresponding mock plugins in `examples/` **in the same change**. This keeps offline examples accurate regression guards.
 
-### Usage in Tests
-
-```python
-from tradingagents.run.plugin_manager import PluginManager
-from pathlib import Path
-
-pm = PluginManager()
-pm.discover_all([Path(__file__).parent / "plugins"])
-MockLLM = pm.get("llm", "mock")
-llm = MockLLM()
-```
-
-### Examples as Living Tests
-
-Each example in `examples/XX_xxx/` contains a complete, runnable plugin set under `plugins/`. These serve dual purpose:
-- **Documentation**: Users copy them as starting points
-- **Regression tests**: CI runs `tradingagents dev test --plugin-dir examples/XX_xxx/plugins --mock`
-
-This ensures examples stay working and demonstrate real plugin patterns.
-
-## 10. Examples-Driven Development Workflow
-
-### Standard R&D Flow
-
-Every change follows a **two-stage verification** pipeline:
-
-```mermaid
-graph LR
-    A[Code/Config Change] --> B[Mock Test<br/>examples/XX_xxx]
-    B --> C{Logic OK?}
-    C -- No --> A
-    C -- Yes --> D[Real Network Test<br/>config/default.yaml]
-    D --> E{Result Expected?}
-    E -- No --> A
-    E -- Yes --> F[Commit/Release]
-```
-
-### Mock vs Real Configuration Mapping
-
-| Aspect | Mock Stage (`examples/XX_xxx/`) | Real Stage (`config/default.yaml`) |
-|--------|----------------------------------|------------------------------------|
-| **Recipe** | `examples/XX_xxx/recipe.yaml` | `config/default.yaml` |
-| **Data Provider** | `mock` | `yfinance` (or production provider) |
-| **LLM** | `mock` llm | `openai` / compatible API |
-| **Plugin Loading** | `--plugin-dir examples/XX_xxx/plugins` | Official entry_points (zero config) |
-| **Run Command** | `tradingagents dev test --mock` | `tradingagents run` |
-
-### Examples Catalog (Standardized)
-
-| Example | Mock Test Focus | Real Test Verification |
-|---------|-----------------|------------------------|
-| `01_minimal` | Core orchestration, evidence flow, report gen | Basic team with built-ins |
-| `02_custom_role` | Role plugin, `configure()`, new `prepare_context` | Custom analyst in real team |
-| `03_custom_provider` | Provider plugin, `provider_args`, `get_raw()` | Real data source integration |
-| `04_custom_llm` | LLM plugin, `provider_args` passthrough | Production LLM (OpenAI/Azure/etc.) |
-| `05_args_extension` | Full `args`/`provider_args`/`model provider_args` chain | Production configs with custom params |
-| `06_rich_context` | `get_raw()`, `get_prior_fields()`, shared state, LangGraph prep | Real analysis with full context |
-| `07_langgraph_analyst` | Analyst internal StateGraph | Complex multi-step reasoning |
-| `08_plugin_packaging` | entry_points, local override, versioning | PyPI publish, team sharing |
-| `09_full_team` | Full ensemble: all roles, multi-provider, multi-model | Production-grade run |
-
-### Three-Stage Validation Command
-
-Each example **must** pass all three stages:
-
-```bash
-# 1. Spec validation (plugin contracts)
-tradingagents dev validate --plugin-dir examples/XX_xxx/plugins
-
-# 2. Mock test (logic verification, no network)
-tradingagents dev test --plugin-dir examples/XX_xxx/plugins --ticker AAPL --mock
-
-# 3. Real run (end-to-end with real data/LLM)
-tradingagents run --ticker AAPL --config examples/XX_xxx/recipe.yaml --plugin-dir examples/XX_xxx/plugins
-```
-
-### CI Integration
-
-```yaml
-# .github/workflows/ci.yml (concept)
-- name: Validate All Examples
-  run: |
-    for ex in examples/*/; do
-      tradingagents dev validate --plugin-dir "$ex/plugins"
-      tradingagents dev test --plugin-dir "$ex/plugins" --ticker AAPL --mock
-    done
-```
-
-### Mock Maintenance Principle
-
-> **Mock evolves with logic** — When you change orchestration, context, or plugin contracts, update the corresponding mock plugins in `examples/XX_xxx/plugins/` **in the same PR**. This keeps mock tests as accurate regression guards.
-
-### Directory Structure Standard
-
-```
-examples/
-├── 01_minimal/
-│   ├── recipe.yaml
-│   ├── plugins/          # Optional: only if custom plugins needed
-│   └── README.md
-├── 02_custom_role/
-│   ├── plugins/
-│   │   └── roles/
-│   │       └── my_analyst.py
-│   ├── recipe.yaml
-│   └── README.md
-...
-├── shared/
-│   ├── mock_data/        # Shared mock payloads for --mock mode
-│   └── scripts/
-│       └── run_all_examples.sh
-```
-
----
-
-This convention ensures **mock tests are first-class citizens**, not afterthoughts, and prevents the "mock drift" problem where mocks become stale and give false confidence.
-
-## 11. Evidence Schema & Template Value Paths
+## 9. Evidence Schema & Template Value Paths
 
 When a run executes, fetched evidence is saved under `runs/<run_id>/raw/ev-XXXX.json`. The file contains the serialized `EvidenceItem` fields and the provider's `raw_payload`.
 
-### 11.1 Evidence JSON Structure
+### 9.1 Evidence JSON Structure
 
 The top level contains evidence identity/provenance fields (such as `evidence_id`, `evidence_type`, `provider`, and `method`), available parameters and metadata, and `raw_payload`. The payload shape is provider- and method-specific.
 
 The current `EvidenceStore` does **not** generate `_template_meta`, `jinja_paths`, or `_evidence_meta`. Do not rely on or document those as part of the current file format.
 
-### 11.2 Discovering the Actual Schema
+### 9.2 Discovering the Actual Schema
 
 - Use the Evidence tools `list_evidence_types` and `get_evidence_schema` to inspect evidence available in the current run, including provider/method-specific fields and shared documentation status.
 - Run `tradingagents evidence type-report --task-id <run_id>` to review shared evidence-type configuration coverage. It can report candidate configuration but does not write or overwrite the official configuration.
 - Keep provider schemas separate. Shared `fields` describe cross-provider semantics when available; they are not a required-field list and do not imply every provider returns every field.
 - If JSON contains embedded CSV, identify its CSV columns explicitly. CSV columns are not JSON top-level fields, and should only be reported as available when actually parsed or inspected.
 
-### 11.3 Using Payloads in Jinja2 Templates
+### 9.3 Using Payloads in Jinja2 Templates
 
 Inspect the actual provider schema or raw file before referencing fields. Use bracket notation for dictionary keys that may conflict with methods such as `values`, `keys`, or `items`:
 
@@ -447,13 +348,22 @@ Inspect the actual provider schema or raw file before referencing fields. Use br
 {% endfor %}
 ```
 
-### 11.4 Provider Best Practice
+### 9.4 Provider Best Practice
 
 When implementing a new `DataProvider`, ensure `RawEvidence.raw_payload` is a **JSON-serializable dict**. Report-critical evidence types must use the canonical schemas below rather than passing provider-specific variations (`Close` / `close` / `c`, CSV / list, `"N/A"` strings) through to the model.
 
-`DataRouter` calls `tradingagents/providers/canonical.py` before persisting evidence. Recognized source shapes are normalized; unrecognized payloads fall back to the original payload with `run.canonical_payload_failed`, and schema violations are logged as `run.canonical_schema_warning`.
+Providers must return `[]` when data is unavailable (fetch failure, no records, or empty result) instead of returning an empty payload or a placeholder `RawEvidence` containing only `error` / `withheld`; `DataRouter` filters placeholder payloads and skips persistence, so they never appear in `runs/<run_id>/raw/` or `evidence_manifest.json`. Missing evidence must be disclosed by analysts as a data gap, never fabricated.
 
-### 11.5 Canonical Payload Contract
+`DataRouter` calls `tradingagents/providers/canonical.py` before persisting evidence:
+
+- Recognized source shapes are normalized to canonical payloads.
+- Conversion failures fall back to the original payload and log `run.canonical_payload_failed`.
+- Payloads that fail canonical schema validation log `run.canonical_schema_warning`, exposing provider issues early.
+- Provider-specific types such as `financials_raw` that lack minimal envelope fields log `run.canonical_envelope_warning` (warning only; the analysis is not blocked).
+
+Provider-specific fields belong in that provider's schema; only semantics valid across roles and sources belong in `config/evidence_types/`. Evidence index/schema tools must reflect actual fields.
+
+### 9.5 Canonical Payload Contract
 
 Canonical fields use lowercase `snake_case`. Numeric fields must be JSON numbers or `null`, never formatted strings such as `"N/A"` or `"1.2B"`. Time series are sorted ascending by date.
 
@@ -561,6 +471,14 @@ macro_raw                -> data.0.value
 
 #### Provider-specific types
 
-`financials_raw`, `fundamentals_raw`, `insider_raw`, and `sentiment_social_*` are not semantically normalized across providers yet. They must still be JSON-serializable dicts, document their fields and units in the provider schema, and keep the `financials_raw` envelope (`statement_type`, `freq`, `csv`). Statement line-item names may remain provider-native. Do not present provider-specific fields as canonical fields.
+`financials_raw`, `fundamentals_raw`, `insider_raw`, and `sentiment_social_*` are not semantically normalized across providers yet. They must still:
+
+- use a JSON-serializable dict;
+- document field meanings, units, and provider/method scope in the provider schema;
+- keep the `financials_raw` envelope fields `statement_type`, `freq`, `csv`; statement line-item names may remain provider-native;
+- preferably add `periods`, `period_format`, `row_count`, `sort`, and `latest_data_date` so downstream does not have to guess the latest period; missing fields log `run.canonical_envelope_warning` without blocking the analysis;
+- keep financial CSV in provider order (for example AKShare Sina is descending); evidence tools select the latest N rows by period column (`报告日` / `report_date` / `date`) rather than file order, but provider `periods` / `sort` metadata is still recommended;
+- avoid emitting both duplicate `fields` and `raw_table` in one payload, which would double-count tokens in evidence tools;
+- never present provider-specific fields as canonical fields.
 
 Every provider change must include canonical payload tests and a `DataRouter` persistence test.

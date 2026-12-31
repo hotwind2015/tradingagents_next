@@ -16,10 +16,14 @@ from tradingagents.llm.rate_limiter import (
 try:  # pragma: no cover - 依赖缺失时由 registry 给出安装提示
     from langchain_google_genai import ChatGoogleGenerativeAI
 except ImportError as exc:  # pragma: no cover
+    from tradingagents.utils import get_i18n
+
     raise ImportError(
-        "Provider 'google' requires the optional dependency "
-        "'langchain-google-genai'. Install it with: "
-        "pip install tradingagents[google]"
+        get_i18n().t(
+            "errors.llm_provider_dependency_missing",
+            provider="google",
+            package="langchain-google-genai",
+        )
     ) from exc
 
 

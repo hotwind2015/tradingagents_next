@@ -1,0 +1,209 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-004
+title: "Cumulative-quarter date format (2026年第1-3季度) is not parsed by record_dates, so top-level record lists silently fall back to raw ascending order; model writes stale indices and source_path validation rejects"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_104859_87f804"
+# first fix present in uncommitted working tree (visibility for 600036+ runs)
+ticker: "000333"
+lang: "zh-CN"
+preset: default
+phase: "news_analyst / evidence read order (date sort)"
+symptom: |
+  news_analyst R27/R28/R29 on ev-0010 (macro GDP) reported GDP YoY for
+  2026 Q1-Q3 / Q1-Q2 / Q1 with source_path data[82]/[81]/[80] (correct values
+  4.6 / 4.7 / 5.0 %), but the model had originally written data[14]/[13]/[12]
+  which point to 2009 data (8.5 / 7.3 / 6.4). source_path validation rejected
+  value_not_found; the test session classified this as "model output error"
+  and fixed the indices by adjust (value unchanged, still correct).
+
+  Investigation (program session, 2026-12-29) shows the indices are not a
+  model mistake but a consequence of the evidence tool returning the array in
+  ASCENDING order (oldest first):
+    - ev-0010 raw_payload.data has 83 rows, date ascending
+      (data[0] = 2006年第1季度 ... data[82] = 2026年第1-3季度).
+    - AGENTS.md §10 / sort_payload_record_lists require top-level dated
+      record lists to be returned newest-first at read time.
+    - sorted_records_desc() aborts the whole sort when ANY row's date fails
+      normalize_date() (it returns the original list).
+    - normalize_date("2026年第1-3季度") == None (and "第1-2季度" == None):
+      the date parser only matched single quarters (2026Q3 / 2026年第三季度),
+      not the cumulative-quarter spelling used by AKShare macro data.
+    - So 62/83 rows unparsed -> sort abandoned -> tool returned ascending
+      order -> the model assumed newest-first and wrote low indices.
+
+  Note the test session's manual fix corrected the indices (value/unit were
+  already right), which masked the sorting bug. Next macro ticker would hit
+  the same false rejection unless the date parser is fixed.
+expected: |
+  The date parser should recognise cumulative-quarter spellings and sort
+  them newest-first, so the tool presents 2026 first and the model's indices
+  land on the right rows. It should not be a one-off patch for one spelling:
+  Chinese date expressions are an open set. Known variants that must all
+  normalise to the END quarter's date (e.g. 第1-3季度 -> 2026-09-30):
+    - 2026年第1-3季度 / 第1至3季度 / 第1到3季度
+    - 2026年第1—3季度 (full-width dash) / 第1~3季度 (tilde)
+    - 2026年1-3季度 (no 第)
+    - 2026年一至三季度 (Chinese numerals)
+    - 2026Q1-Q3 / 2026Q1-3 / 2026Q1~Q3
+  And more generally: "截至"/"截止到"/"截止" prefixes (e.g. "截至2026年9月",
+  "截止到2026年第3季度") and other approximate Chinese date spellings should
+  be classified/normalised rather than left unparsed (per main session
+  "举一反三": previous fixes added one spelling at a time without
+  considering near-equivalents).
+  Also: sorted_records_desc's "abort on any unparseable date" fallback is a
+  latent risk — consider whether unparseable rows should be sorted to the
+  end instead of aborting the whole list (to be evaluated with the §6.9
+  validation refactor; do not change silently here).
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.record_dates import normalize_date; print(normalize_date('2026年第1-3季度')); print(normalize_date('2026年第1-2季度'))"
+    -> None / None (before fix)
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "import json; d=json.load(open('runs/20261229_104859_87f804/raw/ev-0010.json',encoding='utf-8'))['raw_payload']['data']; print(d[0]['date'], d[82]['date'])"
+    -> 2006年第1季度 / 2026年第1-3季度 (raw ascending)
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.record_dates import sort_payload_record_lists; import json; d=json.load(open('runs/20261229_104859_87f804/raw/ev-0010.json',encoding='utf-8'))['raw_payload']; print(sort_payload_record_lists(d)['data'][0]['date'])"
+    -> 2006年第1季度 (sort aborted, still ascending)
+evidence:
+  log: runs/20261229_104859_87f804/run.log
+  report: runs/20261229_104859_87f804/outputs/news_analyst.json
+  raw: runs/20261229_104859_87f804/raw/ev-0010.json
+suspected_area: "tradingagents/evidence/record_dates.py::_parse_date_parts / sorted_records_desc"
+classification: evidence_tool_defect
+manual_adjustment_feasible: 'yes'
+impact: analysis
+owner: program
+created_at: '2026-12-29T19:00:00+08:00'
+notes: |
+  Reported by the main session on 2026-12-29 during the 000333 run. The test
+  session had already applied a manual adjust (indices only, values already
+  correct) and continued to 600036. Per AGENTS.md §6.0.1 the classification
+  is NOT "model output error": the ref values were right and the wrong
+  indices came from the evidence tool returning the list in the wrong
+  (ascending) order because a cumulative-quarter date spelling was not
+  parsed.
+
+  classification = evidence_tool_defect (corrected by main session):
+  the root cause is record_dates not recognising the cumulative-quarter
+  spelling -> sorted_records_desc aborts sorting -> the evidence tool
+  returns ascending order, violating the AGENTS.md §10 read-view contract
+  (top-level dated record lists must be returned newest-first). This is a
+  evidence read-order / tool-contract defect, NOT a validator false reject:
+  the validator correctly rejected source_path against the read view it was
+  given.
+
+  manual_adjustment_feasible = yes (corrected by main session):
+  the test session already fixed the indices successfully via adjust --file
+  (value/unit were already correct), and the run passed afterwards. Manual
+  adjustment was feasible and did not reduce credibility, so the second
+  "must fix program" condition is NOT met.
+
+  Status: the first fix already applied in the working tree (record_dates.py
+  cumulative-quarter patterns for 第1-3季度 / 第1至3季度 / 第1到3季度 /
+  第1—3季度 / 第1~3季度 / 年1-3季度 / 一至三季度 / Q1-Q3 variants, mapped to
+  the end quarter's date) is kept as a PREVENTIVE fix to avoid hitting the
+  same false rejection on later tickers. Verified: ev-0010 sorts newest-first
+  after the fix (data[0] = 2026年第1-3季度 4.6); 3 targeted tests added to
+  tests/evidence/test_record_dates.py; full pytest 625 passed; flow 11/11.
+
+  NOT an open blocker for the current batch (600036/JPM/KO are running).
+
+  Open scope (deferred until batch 1 ends / test session pauses, to be
+  confirmed with the main session): extend to the broader family of Chinese
+  date spellings (截至/截止到/截止 prefixes, 至/到/~/-/— separators, Chinese
+  numerals) rather than one spelling at a time, and evaluate the
+  sorted_records_desc "abort on unparseable" fallback (sort to end vs keep
+  original order). Do NOT modify tradingagents/ code or re-run the full test
+  suite while a test run is in progress (new runs load the working tree).
+
+  Main-session review correction (2026-12-29, per AGENTS.md §6.0.1):
+    - manual_adjustment_feasible = yes (not degrades_credibility): the test
+      session already corrected the source_path indices via adjust --file
+      (adj-0001..0003 then adj-0004..0006 -> data[0]/[1]/[2].gdp_yoy); value
+      and unit were already right with evidence support, the run passed after
+      the fix and report credibility did not drop. This is the
+      "manual adjustment feasible, fix first and record it" case.
+    - classification = evidence_tool_defect (not validator_false_reject): the
+      source_path validator is not wrong to reject an index that does not
+      match the read view. The root cause is the evidence read-order / date
+      parser defect: record_dates does not parse cumulative-quarter spellings
+      -> sorted_records_desc abandons sorting -> the tool returns ascending
+      order, violating the AGENTS.md §10 newest-first read-view contract ->
+      the model writes low indices assuming newest-first. Keep this distinct
+      from validator false rejects in statistics.
+    - Working tree note: 600036 onward runs (from ~20:21 on 2026-12-29) start
+      from a working tree that already contains the uncommitted BUG-R13-001
+      .. BUG-R13-004 fixes added around 18:00/19:20 (BUG-R13-004 first fix:
+      cumulative-quarter patterns + 3 tests in tests/evidence/test_record_dates.py;
+      full pytest 625 passed / flow 11/11 at that time). The wider Chinese date
+      classification (截至/截止到/截止 prefixes, 至/到/~/-/— separators, Chinese
+      numerals, sorted_records_desc abort fallback) will be done after Batch 1
+      finishes, not while runs are in progress.
+    - Test-session note: the test session has already applied the manual index
+      correction and the 000333 run passed (adj-0004..0006, 228/54/0/0, PM
+      approved); the root-cause defect remains open for the program session
+      to fix.
+
+  Program fix (2026-12-30, after formal unfreeze):
+    - Broadened the Chinese date classification in record_dates._parse_date_parts:
+      - strips descriptive prefixes 截至 / 截止到 / 截止至 / 截止;
+      - supports Chinese-numeral months (2026年九月 / 2026年九月15日).
+      Cumulative-quarter variants and the 至/到/~/-/— separators were already
+      handled by the first fix; single quarters and ISO/compact dates are
+      unchanged (regression-tested).
+    - Added tests/evidence/test_record_dates.py::test_date_prefix_and_chinese_month_variants
+      (截至2026年9月 / 截止到2026年第3季度 / 截止2026年9月30日 / 2026年九月 /
+      2026年九月15日, plus invalid-date negatives).
+    - sorted_records_desc "abort on any unparseable date -> keep original order"
+      is KEPT unchanged: the existing test
+      test_unparseable_date_still_keeps_original_order locks it, and the root
+      cause was the parser, not the fallback. Changing it to "sort unparseable
+      rows to the end" is deferred to the §6.9 validation refactor.
+    - Verification (2026-12-30): targeted tests pass; full pytest 633 passed;
+      selftest --suite flow 11/11 passed.
+    - Status: fixed (program fix landed; awaiting test-session re-verification
+      before fixed_verified).
+
+  Follow-up (2026-12-30, main-session review): standard A-share reporting
+  period labels were still returning None, now covered:
+    - 2026三季报 / 2026年三季报 -> 20260930; 2026一季报 / 2026年一季报 -> 20260331
+    - 2026中报 / 2026半年报 / 2026年半年度 -> 20260630; 2026年报 -> 20261231
+    - 2026年前三季度 / 2026年1-9月 / 2026年1至9月 / 2026年1~9月 -> 20260930
+    - 2026年上半年 / 2026年1-6月 -> 20260630; 2026年1-3月 -> 20260331
+    - 2026年度 / 2026年 (alone) -> 20261231 with precision 6 (year precision;
+      locked by test)
+    - trailing 累计 / 合计 / 小计 suffix stripped before parsing
+    - Added tests/evidence/test_record_dates.py::test_standard_report_period_labels
+      (positive + negatives; also locks 2026年9月 -> 20260901 month precision and
+      2026年第三季度 -> 20260930 unchanged).
+    - Verification (2026-12-30): targeted 20 passed; full pytest 635 passed;
+      selftest --suite flow 11/11 passed.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 09:26] dev fix batch complete; no code/template/config/tests/.env
+  edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_fixes_20261230.py / .txt (114 checks PASS, 0 FAIL) at
+      data_refs.py 09:20 / derived_refs.py 08:52 / record_dates.py 09:19.
+    - Targeted pytest: tests/evidence/test_record_dates.py
+      tests/evidence/test_data_refs_currency_units_and_markers.py
+      tests/evidence/test_data_refs_direction_matrix.py
+      tests/run/test_adjust_multi_field.py tests/evidence/test_data_refs.py
+      -> 113 passed in 7.56s.
+    - Date variants (all -> expected): cumulative quarters 第1-3/第1至3/第1到3/
+      第1—3/第1~3/年1-3/一至三/Q1-Q3/Q1-3/Q1~Q3 -> 20260930; prefixes 截至/截止到/
+      截止 stripped (截至2026年9月 -> 20260901, 截止到2026年第3季度 -> 20260930,
+      截至2026年9月30日 -> 20260930); Chinese month 2026年九月 -> 20260901,
+      2026年九月15日 -> 20260915; report labels 2026三季报/2026年三季报 -> 20260930,
+      2026一季报 -> 20260331, 2026中报/半年报/半年度/上半年/1-6月 -> 20260630,
+      2026年报/年度/年 -> 20261231 (precision 6), 2026年前三季度/1-9月/1至9月/1~9月
+      -> 20260930, 1-3月/1-9月累计/合计/小计 -> 20260331/20260930; 2026第三季度,
+      2026Q3 unchanged. Invalid month/quarter still None (2026年13月, 2026Q5,
+      not-a-date, 2026年九月32日). Note: day overflow 2026年2月30日 -> 20260230 is
+      the pre-existing calendar behavior (ISO 2026-02-30 -> 20260230 too), not
+      changed by this fix.
+    - Real sample: 000333 ev-0010 sorted_records_desc -> data[0]=2026年第1-3季度
+      (4.6), data[1]=2026年第1-2季度, data[-1]=2006年第1季度, len 83 unchanged;
+      mixed unparseable rows still keep original order (locked behavior kept).

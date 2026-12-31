@@ -1,0 +1,101 @@
+id: BUG-R04-002
+title: "en-US report finalize blocked: PM literal_replacements use ASCII space but draft uses U+202F narrow no-break space -> stale_target; 10 impact=analysis 10x unit errors unresolved"
+status: fixed
+severity: fixable
+run_id: "20261217_063804_150769"
+ticker: "600036"
+lang: en-US
+preset: default
+phase: finalize
+symptom: |
+  R04-XL-02 resumed successfully through all 9 roles (0 rejected / 0 blocking
+  in data_refs and rule validation), but finalize_report() failed at 15:33:13.
+
+  The PM review (attempt 001) correctly detected 10 high-severity,
+  impact=analysis issues: the English draft overstates Chinese "亿元" amounts
+  by 10x because the reporter rendered 亿元 directly as "billion CNY" without
+  the 1 亿 = 0.1 billion conversion, e.g.:
+
+    - perpetual capital bond: "230 billion CNY" (evidence: 230亿元 = 23 billion)
+    - interim dividend: "263.04 billion CNY" (evidence: 263.04亿元 = 26.304 billion)
+    - NPL ABS: "2.88 billion CNY" (evidence: 2.88亿元 = 0.288 billion)
+    - main-force outflows: "~16.6 billion CNY" (evidence: ~11.37亿元 = ~1.14 billion)
+    - super-large-order outflow: "10.7 billion CNY" (evidence: 10.72亿元 = 1.072 billion)
+
+  The PM proposed 7 correct literal_replacements (new values are evidence-backed
+  and correct), but every one failed because its `old` string is NOT verbatim
+  in the draft:
+
+    Final report validation failed: literal replacement lr-0001 targets text
+    that is absent from the draft; ... 'proactive capital management (230 billion
+    CNY perpetual bond at 1.90%, 2.88 billion CNY NPL ABS at 1.95%)'; ...
+    unresolved high-severity review issues: ... analysis-impacting review issues
+    require user-initiated re-analysis ...
+
+  Root cause (confirmed by codepoint inspection, see
+  tests/manual/round-04/xl02_unicode_check.txt): the draft uses U+202F
+  NARROW NO-BREAK SPACE between number and unit (53 occurrences, e.g.
+  "230\u202fbillion", "16.6\u202fbillion"), while the PM review emits a regular
+  ASCII space U+0020 in its literal_replacements `old` text. After normalizing
+  U+202F -> space, 6 of 7 PM `old` strings match the draft verbatim; lr-0007
+  additionally differs by markdown bold markers (draft "sheet:**" vs PM
+  "sheet:"). Because literal-replacement application uses exact matching,
+  all 7 are flagged stale_target and the run cannot finalize.
+expected: |
+  Two related behaviours need to be correct for en-US cross-language runs:
+
+  1. PM review literal_replacements must use `old` text that is verbatim in the
+     draft, including the exact whitespace characters (U+202F narrow no-break
+     space) and markdown markers the reporter emits. Either the PM review
+     prompt must require copying `old` verbatim from the supplied draft, or the
+     literal-replacement matcher must normalize U+202F/NBSP (and equivalent
+     markdown emphasis) when locating `old`.
+  2. Separately, the reporter should not emit 10x 亿元->billion unit errors in
+     en-US reports. This is a known v1.0 limitation
+     (report_numeric_scale/narrative_amount_scale only recognize 亿元/亿);
+     here it is recorded for completeness, not as a new blocker.
+reproduction:
+  - "python -m tradingagents.cli.main --lang en-US run --resume 20261217_063804_150769 --config config/default_cn.yaml --set models.deep.request_timeout=600"
+  - "Any en-US report where the model emits U+202F between number and unit and PM review proposes literal_replacements: all replacements become stale_target and finalize fails."
+evidence:
+  log: runs/20261217_063804_150769/run.log
+  stdout: tests/manual/round-04/R04-XL-02.resume.stdout.log
+  review: runs/20261217_063804_150769/report/attempts/001/review.json
+  draft: runs/20261217_063804_150769/report/attempts/001/draft.md
+  history: runs/20261217_063804_150769/report/review_history.json
+  analysis: tests/manual/round-04/xl02_unicode_check.txt
+  draft_vs_pm: tests/manual/round-04/xl02_draft_vs_pm.txt
+suspected_area: report template / PM review
+impact: analysis
+owner: program
+resolution: |
+  Fixed both sides of the issue:
+
+  1. Literal-replacement matching (tradingagents/report/validation.py) now
+     normalizes presentation-only differences when locating `old`:
+     Unicode spaces (U+202F narrow no-break space, NBSP, en/em/thin spaces,
+     ideographic space) are treated as ASCII space, and Markdown emphasis
+     markers (`*`, `_`) are ignored. Matches are mapped back to the original
+     report offsets, so replacements preserve the report's actual characters
+     and do not leave unbalanced `**`/`_` markers behind. This applies to
+     section/context/report scopes and to the stale_target / already_satisfied
+     checks (new `literal_text_contains` helper in project_manager.py).
+     Genuinely absent `old` text still fails with stale_target.
+  2. templates/review/pm_review_spec.yaml now requires `old` to be copied
+     verbatim from the draft, preserving exact whitespace (including U+202F or
+     NBSP), punctuation, and Markdown emphasis markers.
+verification: |
+  - Replayed all 7 PM literal_replacements from
+    runs/20261217_063804_150769/report/attempts/001/review.json against
+    attempts/001/draft.md via apply_literal_replacements(): 7/7 status=applied,
+    matched/replaced 1 occurrence each; all 7 `new` strings present in output;
+    remaining "230 billion CNY" count 0; no unbalanced emphasis markers.
+  - `.venv/Scripts/python.exe -m pytest -q tests/report/test_literal_replacements.py tests/report/test_adjustment_log.py tests/report/test_langgraph_generator.py` -> 87 passed.
+  - Added regression tests for U+202F/NBSP + Markdown emphasis matching and
+    for genuinely absent text still being reported absent.
+  - py_compile passed for validation.py and project_manager.py; YAML parse
+    passed for templates/review/pm_review_spec.yaml.
+  - No run outputs were hand-edited. The existing R04-XL-02 review cache is
+    bound to draft_sha256; a fresh PM review is required before resume.
+created_at: "2026-12-17T15:33:13+08:00"
+resolved_at: "2026-12-17T16:10:00+08:00"

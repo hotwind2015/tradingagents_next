@@ -11,7 +11,7 @@ from tradingagents.roles.base import RoleBase, RoleOutput
 from tradingagents.roles.debate import (
     coerce_text,
     finalize_debate,
-    format_turn,
+    format_debate_history,
     load_debate_config,
     normalize_key_points,
     prepare_evidence,
@@ -26,6 +26,8 @@ from tradingagents.utils.json_parser import extract_json
 logger = logging.getLogger(__name__)
 
 SIDES = ("bull", "bear")
+REBUTTAL_PHASES = ("bull_rebuttal", "bear_rebuttal")
+OPPONENT = {"bull": "bear", "bear": "bull"}
 
 
 def _coerce_text(value: Any) -> str:
@@ -145,6 +147,7 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
                 "debate_history": "",
                 "debate_round": 0,
                 "debate_side": "",
+                "turn_kind": "opening",
                 "max_key_points": debate_args.get("max_key_points", 10),
                 "max_evidence_per_claim": debate_args.get(
                     "max_evidence_per_claim", 3
@@ -157,7 +160,7 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
         return base
 
     def analyze(self, ctx) -> RoleOutput:
-        """执行 bull opening -> bear opening -> judge synthesis。"""
+        """执行多轮多空辩论（默认 2 轮）后输出 judge 综合。"""
         renderer = ctx.shared_state.get("prompt_renderer")
         if renderer is None:
             raise RuntimeError(
@@ -179,38 +182,44 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             ctx=ctx,
             debate=debate,
             sides=SIDES,
+            extra_phases=(
+                REBUTTAL_PHASES if debate["max_rounds"] > 1 else ()
+            ),
         )
 
         turns: list[dict[str, Any]] = []
-        transcript_sections: list[str] = []
         latest_by_side: dict[str, str] = {}
         budget_audit: dict[str, Any] = {}
-        for side in SIDES:
-            turn = run_phase(
-                owner=self,
-                renderer=renderer,
-                template=self.template,
-                label="research_manager",
-                base_ctx=base_ctx,
-                side=side,
-                llm=llms[side],
-                debate=debate,
-                evidence=evidence,
-                opponent_argument=turns[-1]["argument"] if turns else "",
-                latest_by_side=latest_by_side,
-                debate_history="\n\n".join(transcript_sections),
-                parse_side=self._parse_side_output,
-                model_config=configs[side],
-                audit=budget_audit,
-            )
-            turns.append(turn)
-            latest_by_side[side] = turn["argument"]
-            transcript_sections.append(
-                format_turn(
-                    "Bull opening" if side == "bull" else "Bear opening",
-                    turn,
+        for round_no in range(1, debate["max_rounds"] + 1):
+            for side in SIDES:
+                phase_key = side if round_no == 1 else f"{side}_rebuttal"
+                turn = run_phase(
+                    owner=self,
+                    renderer=renderer,
+                    template=self.template,
+                    label="research_manager",
+                    base_ctx=base_ctx,
+                    side=side,
+                    llm=llms[phase_key],
+                    debate=debate,
+                    evidence=evidence,
+                    opponent_argument=latest_by_side.get(
+                        OPPONENT[side], ""
+                    ),
+                    latest_by_side=latest_by_side,
+                    debate_history=format_debate_history(
+                        turns,
+                        debate=debate,
+                    ),
+                    debate_round=round_no,
+                    phase_key=phase_key,
+                    turn_kind="opening" if round_no == 1 else "rebuttal",
+                    parse_side=self._parse_side_output,
+                    model_config=configs[phase_key],
+                    audit=budget_audit,
                 )
-            )
+                turns.append(turn)
+                latest_by_side[side] = turn["argument"]
 
         result = run_judge(
             owner=self,
@@ -221,7 +230,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             llm=llms["judge"],
             debate=debate,
             evidence=evidence,
-            debate_history="\n\n".join(transcript_sections),
+            debate_history=format_debate_history(turns, debate=debate),
+            debate_round=debate["max_rounds"],
             model_config=configs["judge"],
             audit=budget_audit,
         )
@@ -251,6 +261,8 @@ class ResearchManager(LangChainAnalystMixin, RoleBase):
             label="research_manager",
             role_args=role_args,
             sides=SIDES,
+            extra_phases=REBUTTAL_PHASES,
+            round_limit=3,
         )
 
     @staticmethod

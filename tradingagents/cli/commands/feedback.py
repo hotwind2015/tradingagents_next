@@ -141,7 +141,7 @@ def _load_feedback_documents(
                 i18n.t(
                     "cli.subcommands.feedback.invalid_feedback",
                     path=feedback_path,
-                    error="root must be a JSON object",
+                    error=i18n.t(n("invalid_root")),
                 ),
                 file=sys.stderr,
             )

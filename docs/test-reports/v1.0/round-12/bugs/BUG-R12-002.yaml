@@ -1,0 +1,58 @@
+# Bug report for docs/test-reports/v1.0/round-12/bugs/
+id: BUG-R12-002
+title: "_threshold_claims misparses Chinese 成/成数 percentage wording (接近九成): bound=9.0 instead of 90, causing false value_not_found rejection of valid data_ref"
+status: fixed
+severity: fixable
+run_id: "20261226_021308_ebf58c"
+ticker: "300432"
+lang: "zh-CN"
+preset: default
+phase: "analysts"
+symptom: |
+  sentiment_analyst.r09 and news_analyst.r06 both cite ev-0028 with:
+    value=90.0, unit="%", quote="富临精工(300432)预期涨幅接近九成"
+  ev-0028 title/summary: "富临精工预期涨幅近90%" / "富临精工(300432)预期涨幅接近九成".
+  The validator parsed the quote as threshold_expression="接近九", threshold_bound=9.0
+  (no unit), then reported failure_kind=value_not_found, reason="值与 quote 中的阈值边界不一致",
+  rejected r09/r06 and blocked downstream (sentiment_analyst, news_analyst), exit=1.
+  Root cause: _THRESHOLD_AMOUNT_PATTERN in tradingagents/evidence/data_refs.py does not
+  recognise Chinese 成/成数 (tenths, 九成 = 90%) as a percentage unit, so the match captured
+  "接近九" without unit and converted the bound to 9.0% instead of 90%.
+expected: |
+  "接近九成" / "九成" / "近九成" should be parsed as a percentage threshold with bound 90
+  (semantics approx), matching value=90.0 unit=% -> mark ref partial with threshold_claims
+  warning (non-blocking per AGENTS §12), not rejected.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 -c \"from tradingagents.evidence.data_refs import _threshold_claims; print(_threshold_claims({'value':90.0,'unit':'%','quote':'富临精工(300432)预期涨幅接近九成'}))\""
+  - "Observed: [{'expression': '接近九', 'semantics': 'approx', 'bound': 9.0, 'quote_unit': '', 'ref_unit': '%'}]"
+  - "Expected: bound 90.0."
+  - "Run 300432 (20261226_021308_ebf58c): validation --run-id shows sentiment_analyst r09 / news_analyst r06 rejected value_not_found."
+evidence:
+  log: runs/20261226_021308_ebf58c/run.log
+  report: runs/20261226_021308_ebf58c/outputs/sentiment_analyst.json
+  review: ""
+suspected_area: "validation / data_refs threshold parsing (_THRESHOLD_AMOUNT_PATTERN, Chinese 成 percentage)"
+impact: text_only
+owner: program
+resolution: |
+  V-070 (implementation session ses_d81a1b762ffeNdb5lVCjGv44ws):
+  tradingagents/evidence/data_refs.py:
+  - _THRESHOLD_AMOUNT_PATTERN unit alternation adds Chinese 成 (九成 = 90%).
+  - _threshold_to_ref_unit converts 成 <-> percent units (x10 / /10); 成 + ref % -> bound 90.
+  - bare 成 percentages are accepted without a threshold prefix and default to
+    semantics=approx; explicit prefix semantics (lower/upper/approx) preserved.
+  No exemption or adjust applied; run 300432 cached outputs re-validate as partial.
+verification: |
+  Implementation: minimal repro _threshold_claims({'value':90.0,'unit':'%',
+  'quote':'富临精工(300432)预期涨幅接近九成'}) -> expression 接近九成, semantics approx,
+  bound 90.0, quote_unit 成; cases 近九成/九成/超九成/不足五成 parsed correctly;
+  pytest -q tests/evidence/test_data_refs.py tests/evidence/test_data_refs_v036_v038.py
+  tests/cli/test_validation_command.py tests/run/test_adjustments.py
+  tests/validation/test_prebuilt_rules.py -> 112 passed.
+  Read-only replay of runs/20261226_021308_ebf58c cached outputs with fixed code:
+  sentiment_analyst 39 verified / 5 partial / 0 rejected (r09 partial threshold_claims
+  bound 90 approx), news_analyst 9 / 11 / 0 (r06 partial bound 90 approx),
+  fundamentals 28/55/0, market 32/12/0; 0 exemptions.
+  Test session: resume 20261226_021308_ebf58c re-validates cached outputs (see matrix/README).
+created_at: "2026-12-26T10:25:00+08:00"
+resolved_at: "2026-12-26T10:29:35+08:00"

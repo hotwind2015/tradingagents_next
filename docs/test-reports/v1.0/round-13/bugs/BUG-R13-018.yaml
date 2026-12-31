@@ -1,0 +1,70 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-018
+title: "Full-width Roman numeral phase label ('Ⅱ期') in Chinese evidence is rejected as value_not_found because direct numeric scanning only matches Arabic digits"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_053534_37df35"
+ticker: "600276"
+lang: "zh-CN"
+preset: default
+phase: "news_analyst / data_refs direct numeric+unit matching"
+symptom: |
+  600276 news_analyst r_c_phase2 was rejected as value_not_found:
+       r_c_phase2: value 2, unit "期", period 2026-12-16, basis company,
+         quote "同意开展非囊性纤维化支气管扩张症和慢性阻塞性肺疾病的Ⅱ期临床试验。",
+         source_path "articles[18].summary", evidence_ids ["ev-0028"].
+  ev-0028 (600276 recent news, 20 articles) contains the announcement text with
+  the full-width Roman numeral "Ⅱ期临床试验" (U+2161); there is no Arabic
+  "2期" in the raw payload. "期" is an unregistered literal unit, and
+  _iter_numbers_with_unit_labels only scans _NUMBER_PATTERN (Arabic digits), so
+  the Roman numeral never participates in numeric scanning.
+  Note: the exact quote is verbatim in articles[19].summary; articles[18].summary
+  is another article on the same announcement that does not contain this exact
+  sentence (model source_path points to the sibling article).
+expected: |
+  Support Unicode full-width Roman numerals Ⅰ-Ⅻ / ⅰ-ⅻ (1-12) as the numeric
+  value when followed by an unregistered literal unit (e.g. "Ⅱ期" -> value 2,
+  unit 期), with exact value matching only. Wrong value, wrong unit and ASCII
+  "II" must still be rejected; the existing Arabic "2期" path must be unchanged.
+reproduction:
+  - "news_analyst r_c_phase2: value 2 unit 期 quote '同意开展非囊性纤维化支气管扩张症和慢性阻塞性肺疾病的Ⅱ期临床试验。' ev-0028"
+  - "ev-0028 raw articles[18]/articles[19] contain full-width Ⅱ (U+2161), no Arabic 2期"
+evidence:
+  log: runs/20261230_053534_37df35/run.log
+  report: runs/20261230_053534_37df35/outputs/news_analyst.json
+  raw: runs/20261230_053534_37df35/raw/ev-0028.json
+suspected_area: "tradingagents/evidence/data_refs.py::_roman_numeral_unit_match + _iter_numbers_with_unit_labels + _scan_value_with_unit"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+resolution: |
+  Added _roman_numeral_unit_match supporting Unicode full-width Roman numerals
+  Ⅰ-Ⅻ / ⅰ-ⅻ (1-12) + unregistered literal unit (e.g. 期); exact value match
+  only. Wrong value, wrong unit and ASCII "II" are rejected; the original
+  Arabic "2期" path is unchanged.
+verification: |
+  Dev verification 2026-12-30 (handoff ho-20261230-140525):
+  targeted pytest tests/evidence/test_data_refs_direct_units_and_counts.py -> 6 passed;
+  full pytest -> 648 passed; selftest --suite flow -> 11/11 passed.
+  Positive: Ⅱ期 value 2 unit 期 verified; 2期 verified.
+  Negative: value 3, unit 周, ASCII II rejected.
+created_at: "2026-12-30T14:05:00+08:00"
+notes: |
+  Quote is verbatim in articles[19].summary while source_path points to
+  articles[18].summary (same announcement, sibling article). Test session will
+  re-validate 600276 run 20261230_053534_37df35 read-only after this fix and
+  check whether the source_path mismatch requires a separate model_error adjust.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after dev handoff
+  ho-20261230-140525; no code/template/config/tests/.env edits, no runs/
+  hand-edits, no --allow-unverified):
+    - 600276 run 20261230_053534_37df35 read-only validation after the fix:
+      news_analyst data_refs verified 24 / partial 0 / rejected 0 / exempted 0,
+      rules passed 0 issues. r_c_phase2 (value 2, unit 期, quote Ⅱ期) is now
+      verified; no source_path adjust was needed for validation.
+    - fundamentals_analyst after the two source_path model_error adjusts:
+      67 verified / 9 partial / 0 rejected / 0 exempted (rules warning 9).
+    - sentiment_analyst remains rejected 4/2/1 (only ref_news_sample_size,
+      model_error pending adjust tool clear-inputs fix BUG-R13-019).

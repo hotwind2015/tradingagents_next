@@ -1,0 +1,48 @@
+# 单 Reporter 测试配置（使用 ReportRole）
+
+recipe:
+  id: "single_reporter_test"
+  version: "1.0"
+  description: "测试 ReportRole 生成标准报告"
+
+team:
+  analysts:
+    - "market_analyst"
+    - "sentiment_analyst"
+    - "news_analyst"
+    - "fundamentals_analyst"
+    - "research_manager"
+    - "trader"
+    - "risk_manager"
+  project_manager: "project_manager"
+  report_generator: 
+    - report_generator
+
+roles:
+  project_manager:
+    role_id: "project_manager"
+    consumes: []
+    produces: ["final_report"]
+    template: "project_manager.j2"
+    args: {}  # 不再需要 reporter 配置
+
+  report_generator:
+    role_id: "report_generator"
+    consumes: []
+    produces: ["report_files"]
+    template: "report_generator.j2"
+    display_name_key: "report.sections.report_generator"
+    args:
+      preset: "us-simple"
+      template_dir: "templates/report/us/simple"
+      output_formats: ["md", "html"]
+
+output:
+  lang: "zh-CN"
+
+models:
+  provider: "openai"
+  deep:
+    temperature: 0.2
+  quick:
+    temperature: 0.1

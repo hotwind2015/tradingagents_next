@@ -9,6 +9,7 @@ from typing import Any, Iterable
 
 from tradingagents.validation.loader import load_rules
 from tradingagents.validation.models import RuleContext, RuleDefinition, ValidationIssue
+from tradingagents.utils import get_i18n
 
 logger = logging.getLogger(__name__)
 
@@ -61,16 +62,18 @@ class RuleEngine:
                 results = rule.check(ctx) or []
             except Exception as exc:
                 logger.error(
-                    "Validation rule %s failed for %s: %s",
-                    rule.rule_id,
-                    ctx.role_id,
-                    exc,
+                    get_i18n().t(
+                        "validation.engine.rule_failed",
+                        rule_id=rule.rule_id,
+                        role_id=ctx.role_id,
+                        error=exc,
+                    )
                 )
                 issues.append(
                     ValidationIssue(
                         rule_id=rule.rule_id,
                         severity="error",
-                        message=f"rule failed: {exc}",
+                        message=get_i18n().t("validation.engine.issue_rule_failed", error=exc),
                         blocking=False,
                     )
                 )
@@ -147,9 +150,7 @@ def run_validation_rules(
     if not enforce_blocking and not _validation_only_warned:
         _validation_only_warned = True
         logger.warning(
-            "Validation-only mode is active "
-            "(TRADINGAGENTS_VALIDATION_BLOCKING=0): rules report issues "
-            "but do not block downstream roles."
+            get_i18n().t("validation.engine.validation_only_active")
         )
     blocking_issues = [
         issue
@@ -159,15 +160,17 @@ def run_validation_rules(
     if not log:
         return summary
     if blocking_issues:
-        lines = [f"{role_id} validation rejected:"]
+        lines = [get_i18n().t("validation.engine.validation_rejected", role_id=role_id)]
         for issue in blocking_issues:
             lines.append(f"  - {issue.rule_id}: {issue.message}")
         logger.warning("\n".join(lines))
     elif issues:
         logger.warning(
-            "%s validation: %s (%s issue(s)); see role output for details",
-            role_id,
-            summary["status"],
-            len(issues),
+            get_i18n().t(
+                "validation.engine.validation_summary",
+                role_id=role_id,
+                status=summary["status"],
+                count=len(issues),
+            )
         )
     return summary

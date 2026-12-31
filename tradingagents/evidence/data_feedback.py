@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
@@ -58,6 +59,24 @@ _TEXT_TYPE_HINTS = (
     ("fed ", "macro_raw"),
     ("cpi", "macro_raw"),
     ("yield curve", "macro_raw"),
+    ("全球宏观新闻", "news_raw_global"),
+    ("全球新闻", "news_raw_global"),
+    ("海外新闻", "news_raw_global"),
+    ("宏观", "macro_raw"),
+    ("gdp", "macro_raw"),
+    ("ppi", "macro_raw"),
+    ("pmi", "macro_raw"),
+    ("社融", "macro_raw"),
+    ("货币供应", "macro_raw"),
+    ("利润表", "fundamentals_raw_income"),
+    ("资产负债表", "fundamentals_raw_balance"),
+    ("现金流量表", "fundamentals_raw_cashflow"),
+    ("股东名册", "fundamentals_raw_insider"),
+    ("股东结构", "fundamentals_raw_insider"),
+    ("主要股东", "fundamentals_raw_insider"),
+    ("k线", "market_raw_kline"),
+    ("收盘价", "market_raw_kline"),
+    ("技术指标", "market_raw_indicators"),
     ("intraday", "market_raw_kline"),
     ("higher-frequency", "market_raw_kline"),
     ("volume profile", "market_raw_kline"),
@@ -199,6 +218,11 @@ def aggregate_data_feedback(
         type_definitions,
     )
     unread_by_role = _unread_types_by_role(outputs)
+    evidence_types_by_id = {
+        str(_evidence_value(item, "evidence_id")).casefold(): _evidence_type(item)
+        for item in evidence_items
+        if _evidence_value(item, "evidence_id") and _evidence_type(item)
+    }
 
     merged: dict[tuple[Any, ...], dict[str, Any]] = {}
     for role_id, output in outputs.items():
@@ -210,6 +234,7 @@ def aggregate_data_feedback(
             item["resolved_evidence_type"] = _resolve_evidence_type(
                 item,
                 known_names,
+                evidence_types_by_id,
             )
             key = _dedupe_key(item)
             existing = merged.get(key)
@@ -352,6 +377,7 @@ def _unread_types_by_role(outputs: Mapping[str, Any]) -> dict[str, set[str]]:
 def _resolve_evidence_type(
     item: dict[str, Any],
     known_names: Mapping[str, str],
+    evidence_types_by_id: Mapping[str, str] | None = None,
 ) -> str | None:
     explicit = item.get("suggested_evidence_type")
     if isinstance(explicit, str) and explicit.strip():
@@ -369,6 +395,21 @@ def _resolve_evidence_type(
         resolved = known_names.get(hint.casefold())
         if resolved:
             return resolved
+
+    if evidence_types_by_id:
+        referenced: dict[str, int] = defaultdict(int)
+        for ref_id in re.findall(r"\bev-\d+\b", text):
+            target = evidence_types_by_id.get(ref_id.casefold())
+            if not target:
+                continue
+            resolved = known_names.get(target.casefold())
+            if resolved:
+                referenced[resolved] += 1
+        if referenced:
+            return max(
+                referenced.items(),
+                key=lambda pair: (pair[1], -len(pair[0])),
+            )[0]
 
     for keyword, target in _TEXT_TYPE_HINTS:
         if keyword in text:
@@ -411,6 +452,13 @@ def _classify_status(
     if resolved in available_source_types or (
         canonical_candidates & available_canonical
     ):
+        return "insufficient_fields"
+    # A source type may be available while its canonical aliases are not
+    # resolved through provider/method (e.g. AKShare financials_raw).
+    source_canonicals = set()
+    for source in available_source_types:
+        source_canonicals.update(source_to_canonicals.get(source, set()))
+    if canonical_candidates & source_canonicals:
         return "insufficient_fields"
     return "missing_capability"
 

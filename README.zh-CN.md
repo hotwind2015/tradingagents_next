@@ -42,7 +42,7 @@ flowchart TD
     Evidence --> News["新闻分析师: news_impact"]
     Evidence --> Fundamentals["基本面分析师: fundamental_score"]
 
-    Market --> Research["研究经理: 多空辩论 -> research_conclusion"]
+    Market --> Research["研究经理: 多轮多空辩论 -> research_conclusion"]
     Sentiment --> Research
     News --> Research
     Fundamentals --> Research
@@ -70,13 +70,29 @@ flowchart TD
 
 ## 安装
 
-在项目根目录执行可编辑安装：
+`pyproject.toml` 同时支持 [uv](https://docs.astral.sh/uv/) 和 pip。建议使用虚拟环境隔离项目依赖。
+
+使用 uv（在项目根目录执行）：
+
+```bash
+uv sync                        # 按 pyproject.toml 创建/同步环境
+uv run tradingagents run --ticker AAPL
+```
+
+使用 pip（可编辑安装，仍然兼容）：
 
 ```bash
 pip install -e .
 ```
 
-建议在虚拟环境中安装，以隔离项目依赖。
+Anthropic / Google 模型的可选依赖：
+
+```bash
+uv sync --extra anthropic      # 或：pip install -e ".[anthropic]"
+uv sync --extra google         # 或：pip install -e ".[google]"
+```
+
+项目没有 `requirements.txt`；`pyproject.toml` 是 uv 和 pip 共用的唯一依赖来源。`uv sync` 可能会在项目根目录生成 `uv.lock` 锁文件。下文命令写作 `tradingagents ...`；如果使用 uv 且没有激活 `.venv`，请在命令前加 `uv run`（例如 `uv run tradingagents run --ticker AAPL`）。
 
 ## 快速开始
 
@@ -86,7 +102,12 @@ pip install -e .
 tradingagents run --ticker AAPL
 ```
 
-默认配置位于 `config/default.yaml`，使用 `yfinance` 获取行情、基本面和新闻数据，使用 `FRED` 获取宏观经济指标，通过 OpenAI 兼容的 LLM 提供者生成分析。运行前，在项目根目录创建 `.env` 并设置 API 密钥：
+默认配置位于 `config/default.yaml`，使用 `yfinance` 获取行情、基本面和新闻数据，使用 `FRED` 获取宏观经济指标，通过 OpenAI 兼容的 LLM 提供者生成分析。运行前，复制 `.env.example` 为 `.env` 并填写 API 密钥：
+
+```bash
+cp .env.example .env        # macOS/Linux
+Copy-Item .env.example .env # Windows PowerShell
+```
 
 ```dotenv
 # LLM（必需）
@@ -102,6 +123,8 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` 为可选项。请勿将包含真实密钥的 `.env` 文件提交到版本库。
 
+`TRADINGAGENTS_LLM_API_KEY`、`TRADINGAGENTS_LLM_MODEL`、`TRADINGAGENTS_LLM_BASE_URL` 是 `models.provider` 所指定主 provider（默认 `openai`）的回退配置。若某个档位单独指定了其他 provider（例如 `deep.provider: deepseek`），该档位必须在 YAML 中配置 `model`，并通过 `api_key_env` 或 provider 标准环境变量读取 Key（`deepseek` 使用 `DEEPSEEK_API_KEY`，`anthropic` 使用 `ANTHROPIC_API_KEY`，`google` 使用 `GOOGLE_API_KEY`，以此类推）。
+
 A 股分析可使用 `config/default_cn.yaml`，数据源切换为 AKShare（行情、财务、新闻、宏观），不需要 FRED：
 
 ```bash
@@ -109,6 +132,8 @@ tradingagents run --ticker 300432 --config ./config/default_cn.yaml
 ```
 
 当前 AKShare 插件没有 A 股社交情绪数据源，Sentiment Analyst 会明确披露该数据缺口。
+
+A 股行情快照会尽量从东方财富补充 PE/PB、总市值/流通市值、行业、总股本/流通股和上市日期；可通过 `akshare_kline` 的 `enrich_valuation` / `enrich_company_info` 关闭。
 
 `quick` 和 `deep` 可以分别使用不同的 provider、模型、端点和 Key 环境变量。API Key 仍通过 `.env` / 环境变量提供，`config/default.yaml` 或用户配置只保存端点与运行参数：
 
@@ -137,7 +162,19 @@ models:
       rpm: 20
 ```
 
-内置 provider 包括 OpenAI 兼容族、`anthropic`、`google` 和 `mock`。选择 `anthropic` / `google` 时需要安装可选依赖：`pip install tradingagents[anthropic]` 或 `pip install tradingagents[google]`。未指定 `api_key_env` 时，框架会按 provider 读取标准环境变量（如 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`）。
+`deepseek` 是内置的 OpenAI 兼容 provider，默认 `base_url` 为 `https://api.deepseek.com`，示例中的 `base_url` 可以省略。provider 级运行参数（如 `rpm`、`tpm`、`request_timeout`）放在 `models.provider_args.<provider>` 下；档位配置会覆盖 `provider_args`。
+
+内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`qwen-cn`、`glm`、`glm-cn`、`minimax`、`minimax-cn`、`openrouter`、`mistral`、`kimi`、`groq`、`nvidia`、`ollama`、`xai`、`openai_compatible`）、`anthropic`、`google` 和 `mock`。选择 `anthropic` / `google` 时需要安装可选依赖：`pip install tradingagents[anthropic]` / `pip install tradingagents[google]`，使用 uv 时为 `uv sync --extra anthropic` / `uv sync --extra google`（在源码目录中也可用 `pip install -e ".[anthropic]"`）。未指定 `api_key_env` 时，框架会按 provider 读取标准环境变量（如 `OPENAI_API_KEY`、`DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`）。
+
+### 模型选择建议
+
+长报告分析和逐条证据引用对模型的长上下文能力、指令遵循和数字抄写稳定性要求较高。`quick` 档位可以使用较轻量的模型；`deep` 档位（研究裁决、风险裁决、Reporter）建议选择各家的旗舰或次旗舰通用模型，例如 OpenAI GPT-5 系列、Anthropic Claude Sonnet/Opus、Google Gemini Pro、DeepSeek V3/R1、Qwen-Max 等，具体可用型号以你的服务商为准。
+
+报告使用目标输出语言，因此语言能力也值得考虑：英文报告（`--lang en-US`）建议使用对英文理解和写作能力更强的模型，如 ChatGPT / Claude；中文报告（`--lang zh-CN`，默认）建议使用对中文能力更强的模型，如 Qwen / DeepSeek。请与上面的长上下文、指令遵循和数字稳定性建议结合考虑；没有单一模型在所有语言和 provider 上都最优。
+
+**默认推荐的数据源 + 报告语言组合**：AKShare 分析 A 股 → 中文报告（`zh-CN`，`config/default_cn.yaml` 默认）；Yahoo / yfinance + FRED 分析美股 → 英文报告（`--lang en-US`）。不推荐跨语言报告（例如 A 股英文报告）：单位、量词和术语转换无法穷举，容易产生表达偏差。详见 [`docs/configuration.zh-CN.md`](docs/configuration.zh-CN.md) §4.1。
+
+> **测试提示**：本项目测试中观察到 NVIDIA `nemotron-3-ultra-550b-a55b` 在长报告任务里出现过数值放大（如把 17.32 亿写成 173.2 亿）、单位/期间抄写偏差和引用简写（如 `ev-0002/03`）；该观察仅针对本项目的长报告场景，不代表模型在其他任务上的整体表现。平台的 `data_refs`、`report_numeric_scale` 和引用校验会拦截这些问题，但会增加人工复核和修正成本。若使用该模型或同类模型，建议把 `deep` 档位换成更强的模型，并保留默认阻断模式；出报告后重点抽查金额、单位和证据引用。
 
 ### 自定义配置和插件
 
@@ -147,9 +184,9 @@ models:
 tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir=./my_plugins
 ```
 
-完整的 provider、LLM、role 插件实现、Jinja2 模板和 Mock 配方示例见[插件开发参考](docs/plugin-development.zh-CN.md)。项目本地的 `tests/` 与 `plugins/` 示例目录不会发布到 GitHub，因此指南中包含了可自行复制的示例。
+完整的 provider、LLM、role 插件实现、Jinja2 模板和 Mock 配方示例见[插件开发参考](docs/plugin-development.zh-CN.md)。`tests/` 中的测试套件（不随发行包分发）与 `plugins/` 示例目录不在 PyPI 包内，因此指南中包含了可自行复制的示例。
 
-后续分析能力演进方向见[分析能力演进路线图](docs/analysis-roadmap.zh-CN.md)：PM 编排配置、Research Manager 多空辩论和专业分析师扩展。
+后续分析能力演进方向见[分析能力演进路线图](docs/analysis-roadmap.zh-CN.md)：Research Manager 多轮辩论、专业分析师扩展和校验逻辑纠偏。
 
 ## 配置说明
 
@@ -158,9 +195,12 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 - `roles`：角色 ID、输入/输出数据、提示词模板和模型档位（`quick` 或 `deep`）。
 - `team`：参与分析的角色列表和最终报告角色。
 - `data.provider_chain`：每类证据使用的数据提供者及其顺序。
-- `models.provider`：默认 LLM 提供者 ID；`models.quick` 和 `models.deep`：不同模型档位，可分别设置 `provider`、`model`、`base_url`、`api_key_env`、`temperature`、`max_tokens`、`timeout`、`rpm` 等；`models.provider_args`：按 provider 分组的高级参数。
+- `models.provider`：默认 LLM 提供者 ID；`models.quick` 和 `models.deep`：不同模型档位，可分别设置 `provider`、`model`、`base_url`、`api_key_env`、`temperature`、`max_tokens`、`timeout`、`rpm` 等；`models.provider_args`：按 provider 分组的高级参数（如 `rpm`、`tpm`、`request_timeout`）。
+- 有界分析循环会用 `langchain_core.messages.trim_messages` 裁剪历史，并在每次请求前截断过大的工具结果；可选控制项为 `max_context_tokens`（默认 `900000`）、`max_tool_output_tokens`（默认 `30000`）和 `max_context_retries`（默认 `3`），可配置在 `models.quick` / `models.deep` 或 `models.provider_args.<provider>` 下。若 provider 仍返回上下文超限，循环会以更小预算有限重试。
 - `output.lang`：报告语言，例如 `zh-CN` 或 `en-US`。
 - `prompt_persistence`：提示词保存策略，可设为 `full`、`digest` 或 `off`。
+
+当工具结果超过 `max_tool_output_tokens` 时，平台会在发给模型前截断，并在运行日志中记录类似 `research_manager_bear 工具 get_evidence_fields 输出从 94563 tokens 截断以适配模型上下文窗口` 的提示。这是正常的有界上下文预算保护，不是程序错误：完整证据仍原样保存在 `runs/<run_id>/raw/`，模型仍可继续用 `get_evidence_fields` 按字段读取需要的内容。可通过 `models.quick.max_tool_output_tokens` / `models.deep.max_tool_output_tokens`（或 `models.provider_args.<provider>.max_tool_output_tokens`）以及相关的 `max_context_tokens` / `max_context_retries` 调整限制。
 
 命令行也可以直接覆盖配置项：
 
@@ -203,10 +243,10 @@ tradingagents run --ticker AAPL --plugin-dir=./my_plugins --plugin-dir=./my_more
 若运行中断，可使用原运行 ID 继续执行：
 
 ```bash
-tradingagents run --ticker AAPL --resume <run_id>
+tradingagents run --resume <run_id>
 ```
 
-### 编排模式与计划
+## 编排模式与计划
 
 PM 的分析师编排配置位于 `roles.project_manager.args.orchestration`：
 
@@ -260,17 +300,34 @@ TRADINGAGENTS_VALIDATION_BLOCKING=0
 ## 命令行参数
 
 ```text
-tradingagents run --ticker <标的代码>
+tradingagents run (--ticker <标的代码> | --resume <run_id>)
   [--config <YAML路径>]
   [--plugin-dir <插件目录> ...]
   [--lang <语言代码>]
   [--set KEY=VALUE ...]
-  [--resume <run_id>]
 
 tradingagents plan [--config <YAML路径>] [--set KEY=VALUE ...] [--format table|json] [--output <路径>]
 
+tradingagents status --run-id <run_id> [--format text|json] [--output <路径>]
+
+tradingagents selftest --suite flow [--format markdown|json] [--output <路径>] [--workdir <路径>]
+
 tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
+
+tradingagents evidence {list,show,graph,verify,type-report} ... --task-id <run_id>
+
+tradingagents validation --run-id <run_id> [--role <role_id>] [--format text|json] [--attempt <n>] [--suggest-corrections <路径>]
+
+tradingagents adjust --run-id <run_id> [--role <role_id> --ref-id <ref_id> --field <字段> --new-value <值> --reason <原因>] [--file <路径>] [--allow-unverified] [--dry-run]
 ```
+
+校验、修正与续跑的完整流程见 [`docs/user-guide.zh-CN.md`](docs/user-guide.zh-CN.md)、[`docs/manual-review.zh-CN.md`](docs/manual-review.zh-CN.md) 和 [`docs/validation-guide.zh-CN.md`](docs/validation-guide.zh-CN.md)。
+
+## 发版说明与文档
+
+- [发版说明索引](docs/release-notes/README.md)
+- [v1.0.0 发版说明](docs/release-notes/1.0.0.zh-CN.md)
+- [项目文档索引](docs/README.md)
 
 ## 项目结构
 
@@ -278,8 +335,31 @@ tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-D
 config/          默认 YAML 配置
 templates/       内置分析角色及报告模板
 i18n/            按领域分层的多语言文案（zh-CN、en-US）
+skills/          OpenCode Agent 使用的项目级 skills
 tradingagents/   CLI、编排、配置、角色、数据、LLM 和报告实现
+docs/            用户、开发、校验和发版文档
+examples/        可运行的 provider / role / 校验规则 / 完整团队示例
+tests/           内部测试套件和测试插件（不随发行包分发）
 ```
+
+## 开发流程
+
+本项目采用**示例驱动开发**模式：
+
+```bash
+# 1. 离线流程回归（不联网、不调用 LLM）
+tradingagents selftest --suite flow
+
+# 2. 离线示例 smoke 检查
+python examples/01_minimal_provider/smoke.py
+python examples/03_validation_rule/smoke.py
+
+# 3. 离线示例运行（mock provider/LLM，不需要 API Key）
+tradingagents run --ticker DEMO --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role
+tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple
+```
+
+示例目录和 mock 与真实配置对照见 [`examples/README.md`](examples/README.md) 和[插件开发参考](docs/plugin-development.zh-CN.md)。
 
 ## 开源协议
 

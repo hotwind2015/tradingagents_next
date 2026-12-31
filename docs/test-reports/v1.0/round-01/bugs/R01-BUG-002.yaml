@@ -1,0 +1,39 @@
+id: R01-BUG-002
+title: "600036 news refs flagged by threshold parser and fund-flow scale rule"
+status: fixed
+severity: fixable
+run_id: "20261214_071722_ab2918"
+ticker: "600036"
+lang: zh-CN
+preset: default
+phase: analysts
+symptom: |
+  news_analyst data_refs dr-006 and dr-007 were rejected as threshold claims
+  because the quote contains the table header "（万元）". The values were also
+  10x too large: -48.89/-46.77 亿元 instead of -4.888861/-4.67745 亿元.
+expected: |
+  A unit label in a table header must not be treated as a threshold claim.
+  The model should convert the quote table from 万元 to 亿元 and cite the
+  correct values.
+reproduction:
+  - "Run 600036 with config/default_cn.yaml"
+  - "Inspect news_analyst data_refs dr-006/dr-007 and validation output"
+evidence:
+  log: runs/20261214_071722_ab2918/run.log
+  report: runs/20261214_071722_ab2918/outputs/news_analyst.json
+  review: ""
+suspected_area: data_refs threshold parsing / model unit conversion
+impact: analysis
+owner: test
+resolution: |
+  Threshold parser false positive fixed: a bare unit label such as （万元） is
+  no longer parsed as a threshold claim. The remaining dr-006/dr-007 values
+  are model 10x errors; adjust to -4.888861 and -4.67745 亿元 and retest.
+verification: |
+  tests/evidence/test_data_refs.py: 44 passed. Threshold parsing now ignores
+  unit labels; news_fund_flow_scale still correctly flags the 10x value.
+  CN-01 rerun 20261214_071722_ab2918 passed: news_analyst dr-006/dr-007 keep
+  the evidence unit (-48888.61 / -46774.5 万元) and validate with 0 rejections;
+  the final report and validation both pass.
+created_at: "2026-12-14T15:40:00Z"
+resolved_at: "2026-12-15T08:31:56Z"

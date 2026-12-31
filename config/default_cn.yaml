@@ -71,14 +71,19 @@ roles:
         max_reads: 10
         lineage_depth: 1
       debate:
-        max_rounds: 1
+        max_rounds: 2
         max_tool_rounds_per_turn: 1
         max_output_repairs: 1
         max_citations_per_turn: 24
         max_key_points: 10
         max_evidence_per_claim: 3
+        history_mode: last_round
+        max_history_chars: 8000
+        history_earlier_turn_chars: 1200
         bull_model_tier: quick
         bear_model_tier: quick
+        bull_rebuttal_model_tier: quick
+        bear_rebuttal_model_tier: quick
         judge_model_tier: deep
 
   # === Price Structure Layer ===
@@ -194,6 +199,9 @@ data:
       # Prefer Sina/Tencent; Eastmoney is heavily rate-limited.
       sources: ["sina", "tx", "em"]
       snapshot_sources: ["sina", "em"]
+      # Merge PE/PB/market cap and company identity from Eastmoney when present.
+      enrich_valuation: true
+      enrich_company_info: true
     akshare_indicators:
       # Long enough to compute 200-day moving averages.
       look_back_days: 365
@@ -230,6 +238,9 @@ models:
   deep: {temperature: 0.2, max_tokens: 32768}
   provider_args:
     openai:
-      request_timeout: 300
+      request_timeout: 600
+      # 长响应启用流式传输：部分 OpenAI 兼容网关在 ~30 秒无响应字节时
+      # 会断开非流式连接。设为 false 可回退到非流式请求。
+      streaming: true
       # 可选：provider 级 TPM 配额（每分钟 token 数）。
       # tpm: 200000

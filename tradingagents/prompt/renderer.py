@@ -29,8 +29,10 @@ class PromptRenderer:
         self.env.globals['current_date'] = datetime.now().strftime("%Y-%m-%d")
         self.env.globals['current_datetime'] = datetime.now()
         
-        # 注册支持 ensure_ascii 的 tojson filter
-        def tojson_filter(value, ensure_ascii=True):
+        # 注册支持 ensure_ascii 的 tojson filter。
+        # 默认不转义非 ASCII 字符：中文若被写成 \\uXXXX 会成倍增加 prompt
+        # token，并让模型在解码状态下拷贝数字和单位，实测会放大数值抄写错误。
+        def tojson_filter(value, ensure_ascii=False):
             return json.dumps(value, ensure_ascii=ensure_ascii)
         
         self.env.filters['tojson'] = tojson_filter

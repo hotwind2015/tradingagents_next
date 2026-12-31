@@ -1,0 +1,42 @@
+# Bug report for docs/test-reports/v1.0/round-12/bugs/
+id: BUG-R12-001
+title: "units.yaml quantity whitelist lacks 辆/千辆/万辆/亿辆, causing false unsupported_unit rejection of valid vehicle-count data_ref"
+status: fixed
+severity: fixable
+run_id: "20261225_070638_7070b6"
+ticker: "300750"
+lang: "zh-CN"
+preset: default
+phase: "analysts"
+symptom: |
+  news_analyst.r30 (metric "越南河内待换电池的摩托车数量", value 700.0, unit "万辆",
+  evidence_ids ["ev-0005"], quote "越南河内700万辆摩托要换电池 中国“小电驴”的机会来了？" matching
+  ev-0005 title verbatim) was rejected with failure_kind=unsupported_unit:
+  "无法识别单位“万辆”。该指标建议使用 亿元 / 万元 / % / 日期 ... 最近证据值：700（ev-0005）".
+  The value and unit are correct and match the evidence; downstream was blocked with exit=1.
+expected: |
+  Legitimate common quantity units for vehicle counts (辆/千辆/万辆/亿辆) should be accepted by the
+  data_refs unit whitelist, so r30 validates as verified (or partial) and does not block downstream.
+reproduction:
+  - "Run 300750 on commit fc915ff with config/default_cn.yaml; news_analyst produces r30 with unit 万辆."
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang zh-CN validation --run-id 20261225_070638_7070b6"
+  - "Observe news_analyst data_refs rejected: r30 unsupported_unit despite quote matching ev-0005 verbatim."
+evidence:
+  log: runs/20261225_070638_7070b6/run.log
+  report: runs/20261225_070638_7070b6/outputs/news_analyst.json
+  review: ""
+suspected_area: "validation / units whitelist (config/validation/units.yaml quantity dimension)"
+impact: text_only
+owner: program
+resolution: |
+  V-066 (implementation session ses_d81a1b762ffeNdb5lVCjGv44ws): added vehicle count units to
+  config/validation/units.yaml quantity dimension: 辆: 1, 千辆: 1000, 万辆: 10000, 亿辆: 100000000
+  (same class as V-037 台/万台/部/万部). No Python source change. Not a model data error; no V-005
+  exemption applied.
+verification: |
+  Implementation: _unit_supported/unit_dimension return True/quantity for all four units;
+  re-validated cached news_analyst fields.data_refs against run evidence_manifest.json + raw/ ->
+  verified 30 / partial 14 / rejected 0 / exempted 0, r30 now verified; pytest -q tests/evidence -> 176 passed.
+  Test session: resume 20261225_070638_7070b6 with cached news_analyst output re-validated (see round-12 matrix/README).
+created_at: "2026-12-25T15:49:08+08:00"
+resolved_at: "2026-12-25T15:53:00+08:00"

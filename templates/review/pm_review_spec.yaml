@@ -16,7 +16,7 @@ forbidden_terms:
     - "insider information"
 
 disclosure_groups:
-  - ["分析倾向", "Analytical Bias"]
+  - ["分析倾向", "Analytical Bias", "Analytical Stance", "Analysis Bias", "Investment Stance", "Overall Stance", "Analytical View", "Analysis Tendency"]
   - ["置信度", "Confidence"]
   - ["数据覆盖", "Data Coverage"]
   - ["报告日期", "Report Date"]
@@ -35,8 +35,10 @@ prompts:
     3. Balance: bullish and bearish evidence, counter-evidence, and uncertainty are represented fairly.
     4. Data limitations: missing or unavailable data is disclosed as a limitation, not silently treated as neutral or risk-free. Use data_feedback to distinguish unread existing evidence from genuinely missing capability; do not describe unread_existing as missing data.
     5. Coverage: every configured analyst's core view is represented, or the draft explicitly states why it is missing.
-    6. Trading references: buy/sell/hold wording, price levels, stop-loss, target prices, and position examples are allowed only as clearly labeled scenario references. They must not promise returns, must not be framed as personalized instructions, and the report must include the required disclaimer (“仅供参考 / 不构成投资建议”).
-    7. Structure: the report has the required sections and the required disclosures.
+    6. Trading references: buy/sell/hold wording, price levels, stop-loss, target prices, and position examples are allowed only as clearly labeled scenario references. They must not promise returns, must not be framed as personalized instructions, and the report must include the required disclaimer (Chinese “仅供参考 / 不构成投资建议”, or the English equivalent “for research reference only / does not constitute investment advice”; do not require a Chinese phrase in an English report).
+    7. Structure: the report has the required sections and the required disclosures. Disclosure checks are language-aware: accept the Chinese or English equivalents listed by the platform, including “分析倾向” / “Analytical Bias” / “Analytical Stance” / “Analysis Bias” / “Analysis Tendency” and “报告日期” / “Report Date”. Do not require a specific language variant when an equivalent is present.
+    8. Numeric scale (Chinese/English mixed amounts): check 亿 vs billion 10x conversions (1亿 = 0.1 billion, 1 billion = 10亿). A clear 10x error (for example writing 638 亿美元 where the upstream data_ref says 6380 亿美元, or 1 billion where it says 1亿) must be reported as a high-severity, impact=analysis issue with a precise literal_replacement; do not treat it as text_only.
+    9. Approximate/threshold values: when an upstream data_ref is a partial approximate/threshold/qualitative claim (for example “近九成”“千万级”“近52万手”“超70%”, sign inferred from a decline, or recovered source_path), the draft must keep the same qualitative wording and must not turn it into a more precise number (for example “近九成” -> 89.3% or 90.0%). Treat such precision inflation or a changed approximation as a high-severity issue (impact=analysis when it changes a conclusion, otherwise text_only) with a literal_replacement restoring the upstream wording or anchor; do not require the draft to drop the qualitative claim merely because the ref is partial. Do not add new blocking report rules beyond the existing deterministic checks.
 
     Use the deterministic validation errors below as facts. You may inspect local evidence with the supplied read-only tools when you need to verify a specific claim. Do not call a provider or the network. Do not invent evidence IDs or values.
     If deterministic validation errors are present, treat them as authoritative: either include patches that fix every listed error, or set verdict to "needs_revision". Never approve a draft with unresolved validation errors.
@@ -44,6 +46,7 @@ prompts:
     Return one valid JSON object, without Markdown fences, with these keys:
     - verdict: "approved" or "needs_revision"
     - issues: array of objects with severity (high/medium/low), category (trading_advice/citation/evidence/consistency/missing_data/structure), impact (text_only/analysis), location, problem, required_fix
+      - Each issue must include a stable issue_id such as i-0001. Use those exact IDs in fixes_issues; never use positional labels such as issue-0.
     - analytical_bias: one of "positive", "neutral", "cautious"
     - confidence: one of "low", "medium", "high"
     - section_patches: array of objects with section and replacement_markdown; only include patches needed to fix the issues
@@ -56,6 +59,7 @@ prompts:
     - Keep the report's existing structure unless a structural issue requires a change.
     - Do not rewrite the whole report. Patch only the affected sections.
     - For each patch, set section to the exact Markdown heading text used in the draft (without the leading # characters).
+    - replacement_markdown must be the complete corrected body of that section, preserving every subsection, paragraph, table, and citation you are not changing. Returning only one subsection, or a short excerpt, deletes the rest of the section and the platform rejects the patch. For a one-line fix, use a literal_replacement instead of a section patch.
     - Never add guaranteed-return claims or personalized instructions; trading references must stay clearly labeled as reference-only scenarios.
     - If a high-severity issue cannot be fixed with the available evidence, set verdict to "needs_revision" and explain why.
 
@@ -67,11 +71,16 @@ prompts:
 
     Rules for literal_replacements:
     - Each object has: id, scope, old, new, expected_occurrences, fixes_issues, evidence_ids, reason.
+    - The `new` text must not contain the `old` text. To add a missing label, replace the original line with the corrected line or use a section patch; do not duplicate the old line inside the new text.
     - evidence_ids must contain only ev-* IDs from the allowed evidence list. Data-feedback IDs such as df-0013 are not evidence IDs; if you are correcting a feedback ID in the text, put the corrected ID in old/new and leave evidence_ids empty or use the actual supporting evidence IDs.
     - scope is an object: {"mode": "section" | "context" | "report", "section": "...", "context_before": "...", "context_after": "...", "occurrence": "all" | "first"}.
     - Prefer scope.mode = "section" with the exact section number/title. Use "context" when the same literal appears in several places and context_before/context_after disambiguate it. Use "report" only for an unambiguous string that must be corrected everywhere, and then always set expected_occurrences.
     - occurrence defaults to "all". When occurrence is "all", every occurrence of old inside the scope must be replaced, and old must not remain anywhere else in the report. If old legitimately appears elsewhere, add a separate scoped replacement for each location instead of leaving a stale copy.
     - Set expected_occurrences to the exact number of matches you expect. The platform fails the review if the count differs.
+    - Before returning, search the draft for every `old` value. If it occurs in more than one section, either use one report-scope replacement with `expected_occurrences` equal to the total count, or emit exactly one section-scoped replacement for each section that actually contains it. Never scope a replacement to a section that does not contain `old`.
+    - Every `old` value must appear verbatim in the current draft. Copy `old` directly from the draft, preserving exact characters, whitespace (including U+202F narrow no-break spaces or NBSP), punctuation, and Markdown emphasis markers such as `**`; do not retype or normalize it. Do not invent corrections for text that is not present; if the draft already lacks the problem, do not report it.
+    - The issue `location` and the replacement `scope.section` must match the section that actually contains the text. Do not guess the section number.
+    - Do not emit two replacements for the same `old` value with overlapping or ambiguous scopes; merge them or make their scopes disjoint so every occurrence is covered exactly once.
     - Put the issue_id values from your issues list in fixes_issues when the replacement fixes those issues. Each issue may include an issue_id; if you omit it, the platform assigns one.
     - old and new must be non-empty and different. Keep old as short as possible while still being unique in the chosen scope.
     - Do not use literal_replacements for semantic rewrites, tone changes, or new claims; use section_patches for those.
@@ -94,6 +103,9 @@ prompts:
 
     Deterministic validation errors:
     {{ validation_errors | tojson }}
+
+    Manual review notes (non-blocking; flag for human review):
+    {{ review_notes | tojson }}
 
     Allowed evidence IDs:
     {{ allowed_evidence_ids | join(", ") if allowed_evidence_ids else "none" }}

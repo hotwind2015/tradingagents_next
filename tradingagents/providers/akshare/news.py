@@ -15,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 
+from tradingagents.providers.akshare import _em_client
 from tradingagents.providers.akshare._common import (
     classify_akshare_error,
     get_provider_i18n_key,
@@ -80,29 +81,9 @@ GLOBAL_NEWS_SINA_COL_MAP = {
 # Eastmoney search API used directly for company news.  The akshare wrapper
 # currently strips "(<em>" and "</em>)" as whole strings, which also removes
 # the original parentheses from titles.  Calling the same endpoint with empty
-# preTag/postTag keeps the source text intact.
+# preTag/postTag keeps the source text intact; the shared Eastmoney client adds
+# browser impersonation, warmup cookies and a dynamic JSONP callback.
 _EASTMONEY_SEARCH_URL = "https://search-api-web.eastmoney.com/search/jsonp"
-_EASTMONEY_CALLBACK = "jQuery35101792940631092459_1764599530165"
-_EASTMONEY_HEADERS = {
-    "accept": "*/*",
-    "accept-encoding": "gzip, deflate, br, zstd",
-    "accept-language": "en,zh-CN;q=0.9,zh;q=0.8",
-    "cache-control": "no-cache",
-    "connection": "keep-alive",
-    "host": "search-api-web.eastmoney.com",
-    "pragma": "no-cache",
-    "sec-ch-ua": '"Chromium";v="142", "Google Chrome";v="142", "Not_A Brand";v="99"',
-    "sec-ch-ua-mobile": "?0",
-    "sec-ch-ua-platform": '"Windows"',
-    "sec-fetch-dest": "script",
-    "sec-fetch-mode": "no-cors",
-    "sec-fetch-site": "same-site",
-    "user-agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/142.0.0.0 Safari/537.36"
-    ),
-}
 
 
 def _clean_news_text(value: Any) -> str:
@@ -128,13 +109,15 @@ def _repair_ticker_title(title: str, symbol: str) -> str:
     )
 
 
-def _fetch_eastmoney_company_news(symbol: str, limit: int) -> list[dict[str, Any]]:
+def _fetch_eastmoney_company_news(
+    symbol: str,
+    limit: int,
+    *,
+    impersonate: str | None = None,
+    attempts: int | None = None,
+    delay: float | None = None,
+) -> list[dict[str, Any]]:
     """Fetch company news directly from Eastmoney with original punctuation."""
-    try:
-        from curl_cffi import requests as http_requests
-    except ImportError:
-        import requests as http_requests
-
     page_size = max(1, min(int(limit or 10), 100))
     inner_param = {
         "uid": "",
@@ -155,21 +138,23 @@ def _fetch_eastmoney_company_news(symbol: str, limit: int) -> list[dict[str, Any
         },
     }
     params = {
-        "cb": _EASTMONEY_CALLBACK,
         "param": json.dumps(inner_param, ensure_ascii=False),
-        "_": "1764599530176",
     }
-    headers = {
-        **_EASTMONEY_HEADERS,
-        "referer": f"https://so.eastmoney.com/news/s?keyword={symbol}",
+    client_kwargs: dict[str, Any] = {
+        "headers": {"Referer": f"https://so.eastmoney.com/news/s?keyword={symbol}"},
+        "timeout": 20.0,
     }
-    response = http_requests.get(
-        _EASTMONEY_SEARCH_URL, params=params, headers=headers, timeout=20
+    if impersonate:
+        client_kwargs["impersonate"] = impersonate
+    if attempts:
+        client_kwargs["attempts"] = attempts
+    if delay is not None:
+        client_kwargs["delay"] = delay
+    payload = _em_client.get_json(
+        _EASTMONEY_SEARCH_URL, params, **client_kwargs
     )
-    response.raise_for_status()
-    text = response.text.strip()
-    match = re.search(r"^[^(]*\((.*)\)\s*;?\s*$", text, re.DOTALL)
-    payload = json.loads(match.group(1) if match else text)
+    if not isinstance(payload, dict):
+        raise ValueError(f"东财新闻返回非预期结构: {type(payload).__name__}")
     cms = (payload.get("result") or {}).get("cmsArticleWebOld")
     if isinstance(cms, dict):
         items = cms.get("list") or []
@@ -218,6 +203,15 @@ class AKShareNewsProvider:
         self.global_lookback_days = kwargs.get("global_lookback_days", 7)
         self.global_article_limit = kwargs.get("global_article_limit", 20)
         self.global_topics = kwargs.get("global_topics", "financial_markets,economy_macro,economy_monetary")
+        self.em_impersonate = kwargs.get(
+            "em_impersonate", _em_client.DEFAULT_IMPERSONATE
+        )
+        self.em_host_attempts = int(
+            kwargs.get("em_host_attempts", _em_client.DEFAULT_HOST_ATTEMPTS)
+        )
+        self.em_request_delay = float(
+            kwargs.get("em_request_delay", _em_client.DEFAULT_REQUEST_DELAY)
+        )
 
     def fetch(self, req: DataRequest) -> list:
         results = []
@@ -256,7 +250,13 @@ class AKShareNewsProvider:
 
         # 1. 东财搜索 API 直连（保留原始标题标点，避免 akshare 包装层的括号 bug）
         try:
-            articles = _fetch_eastmoney_company_news(symbol, limit)
+            articles = _fetch_eastmoney_company_news(
+                symbol,
+                limit,
+                impersonate=self.em_impersonate,
+                attempts=self.em_host_attempts,
+                delay=self.em_request_delay,
+            )
             if articles:
                 summary = i18n.t(
                     "providers.akshare.news.news_summary",
@@ -354,15 +354,12 @@ class AKShareNewsProvider:
         except Exception as e:
             logger.warning(f"财新新闻获取失败 {symbol}: {e}")
 
-        # If all failed, return empty evidence
-        return [RawEvidence(
-            evidence_type="news_raw",
-            provider=self.provider_id,
-            method="akshare_news_failed",
-            params={"symbol": req.ticker},
-            summary=f"No news data available for {req.ticker}",
-            raw_payload={"articles": []},
-        )]
+        # If all failed, skip persistence instead of storing empty evidence
+        logger.info(
+            "No news data available for %s; skipping evidence",
+            req.ticker,
+        )
+        return []
 
     # -------------------------------------------------------------------------
     # global_news_raw: Global/macro news
@@ -474,14 +471,12 @@ class AKShareNewsProvider:
         all_articles = self._serialize_articles(all_articles)
 
         if not all_articles:
-            return [RawEvidence(
-                evidence_type="global_news_raw",
-                provider=self.provider_id,
-                method="akshare_global_news_failed",
-                params={"as_of_date": as_of_date, "topics": topics},
-                summary=f"No global news found between {start_date} and {as_of_date}",
-                raw_payload={"articles": [], "sources_tried": sources_tried},
-            )]
+            logger.info(
+                "No global news found between %s and %s; skipping evidence",
+                start_date,
+                as_of_date,
+            )
+            return []
 
         i18n = get_i18n()
         summary = i18n.t(

@@ -45,7 +45,7 @@ my_plugins/
 
 ## 3. 数据提供者示例
 
-数据提供者实现 `DataProvider` 接口。每个实现应声明自己能提供的证据类型，并在 `fetch()` 中返回 `RawEvidence` 列表。必需数据获取失败时，运行会中止。
+数据提供者实现 `DataProvider` 接口。每个实现应声明自己能提供的证据类型，并在 `fetch()` 中返回 `RawEvidence` 列表。 Provider 无法提供数据（抓取失败、无记录或空结果）时应返回空列表 `[]`，不要返回空载荷或带 `error` / `withheld` 标记的占位 `RawEvidence`；`DataRouter` 会跳过这些结果，不落盘也不写入 `evidence_manifest.json`。必需数据的所有提供者都抛出异常时，运行才会中止。
 
 ```python
 from tradingagents.providers.base import DataProvider, DataRequest, RawEvidence
@@ -108,6 +108,11 @@ class MockLLM(BaseLLMClient):
 内置 provider 包括 OpenAI 兼容族（`openai`、`deepseek`、`qwen`、`glm`、`minimax`、`openrouter`、`ollama` 等）、`anthropic`、`google` 和用于本地验证的 `mock`。API Key 通过 `.env` 或环境变量提供；端点与运行参数通过 `models.quick` / `models.deep` / `models.provider_args` 配置。Anthropic 和 Google 需要安装可选依赖：
 
 ```bash
+# uv（在项目根目录执行）
+uv sync --extra anthropic
+uv sync --extra google
+
+# pip
 pip install tradingagents[anthropic]
 pip install tradingagents[google]
 ```
@@ -152,30 +157,32 @@ class CustomProjectManager(ProjectManager):
     template = "review/pm_review_custom.yaml"
 ```
 
-当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。
-
-当前本地 `mock_test_v2.yaml` 将项目经理的 `team` 配置键写为 `project_manager`，而对应角色声明的 `role_id` 是 `mock_pm`。按当前执行器的查找方式，这不会调用 ID 为 `mock_pm` 的自定义项目经理。下方可复制的配方已将三个 ID 对齐，供自定义项目经理使用。
+当前执行器按 `team.project_manager` 的值查找项目经理插件。自定义项目经理时，建议让 `roles` 中的配置键、`team.project_manager` 和插件类的 `role_id` 使用同一个 ID。`examples/02_custom_role` 和 `examples/04_full_team_simple` 已按这个约定组织。
 
 ### 5.1 辩论式分析角色
 
 当角色需要多个独立立场互相质疑、再由 judge 综合时，复用 `tradingagents/roles/debate.py`，不要复制执行代码。`ResearchManager` 和 `RiskManager` 是内置参考实现。
 
-角色侧的职责只有三件事：
+角色侧的职责只有四件事：
 
 1. 定义 `sides`（例如 `("bull", "bear")` 或 `("aggressive", "conservative", "neutral")`）
-2. 在 `prepare_context()` 注入上游输出和辩论占位变量
-3. 在 `analyze()` 中依次调用 `load_debate_config` → `prepare_evidence` → `resolve_phase_models` → `run_phase` → `run_judge` → `finalize_debate`
+2. 多轮辩论时声明额外阶段（例如 `extra_phases=("bull_rebuttal", "bear_rebuttal")`），并用 `round_limit` 限制可配置轮数
+3. 在 `prepare_context()` 注入上游输出和辩论占位变量（`debate_round`、`turn_kind`、`opponent_arguments`、`debate_history` 等）
+4. 在 `analyze()` 中依次调用 `load_debate_config` → `prepare_evidence` → `resolve_phase_models` → `run_phase`（按轮循环）→ `run_judge` → `finalize_debate`
 
 模板在同一条 YAML 下声明 `debate` 段，每个阶段提供 `prompts.system/user/forced_final/output_repair`：
 
 ```yaml
 debate:
-  max_rounds: 1
+  max_rounds: 1                 # RM 支持 1-3（默认 2）；Risk 固定 1
   max_tool_rounds_per_turn: 1
   max_output_repairs: 1
   max_citations_per_turn: 24
   max_key_points: 10
   max_evidence_per_claim: 3
+  history_mode: last_round      # last_round | full
+  max_history_chars: 8000
+  history_earlier_turn_chars: 1200
   aggressive_model_tier: quick
   conservative_model_tier: quick
   neutral_model_tier: quick
@@ -185,6 +192,8 @@ debate:
   # conservative / neutral / judge 同理
 ```
 
+多轮辩论的阶段名与 `max_rounds` 对应：第 1 轮执行 `sides` 中的开篇阶段，第 2..N 轮执行额外阶段（如 `bull_rebuttal` / `bear_rebuttal`），最后由 judge 综合。`run_phase(phase_key=..., turn_kind=..., debate_round=...)` 可让同一份统计和模板区分开篇与 rebuttal。
+
 约定：
 
 - 各辩论方输出 `argument` + `key_points: [{claim, evidence_ids}]`，`cited_evidence` 由平台汇总
@@ -192,7 +201,8 @@ debate:
 - `max_key_points` / `max_evidence_per_claim` / `max_citations_per_turn` 会渲染进阶段提示词，模板应明确写出上限
 - user 消息应重申 `{{ output_language }}`，避免模型跟随证据或上游分析的语言
 - judge 输出角色最终合同字段，并用 `key_evidence_summary` 派生最终引用
-- transcript 写入 `outputs/<role>_debate.json`，不改动角色对外输出字段
+- transcript 写入 `outputs/<role>_debate.json`，每轮 turn 记录 `round` / `phase`，不改动角色对外输出字段
+- `history_mode=last_round`（默认）保留最近一轮完整内容、更早轮次截断；`full` 保留全部但受 `max_history_chars` 总长度限制
 - `max_rounds` 超出已实现范围时必须显式报错，不能静默降级
 - 引用数、每条论点证据数和引用总数超限时只告警，不静默裁剪论点
 
@@ -298,18 +308,20 @@ tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir
 
 该示例使用 Mock provider 和 Mock LLM，不需要真实模型 API Key；若提供者也返回 Mock 数据，则不需要访问行情数据服务。实际角色应根据真实模型输出解析字段，并只引用证据清单中存在的 `evidence_id`。
 
-## 8. `smoke_v2.yaml` 和 `mock_test_v2.yaml` 示例的区别
+## 8. 可运行示例
 
-| 本地示例 | 展示内容 | 运行依赖 |
+仓库的 `examples/` 目录提供由浅入深的示例。示例不强制使用产品内部的 LangChain/LangGraph 角色实现，推荐从 `RoleBase` + `.j2` + 普通 LLM message 开始。
+
+| 示例 | 展示内容 | 运行方式 |
 | --- | --- | --- |
-| `smoke_v2.yaml` | 使用内置角色、`yfinance` 和 `openai` 的完整分析团队，包括行情、基本面、新闻、多空研究和项目经理。适合作为内置组件的配置参考，不是自定义插件示例。 | 网络、数据源可用性，以及 OpenAI 兼容 API 凭据。 |
-| `mock_test_v2.yaml` | 使用 `mock` 数据提供者和 LLM 的简化分析配方，适合作为自定义插件接线参考。 | 对应的本地 Mock 插件文件。 |
+| `examples/01_minimal_provider` | 最小 `DataProvider` 和 canonical news payload | `python examples/01_minimal_provider/smoke.py` |
+| `examples/02_custom_role` | 自定义 role + `.j2` 模板 + plain LLM message + 简单 PM | `tradingagents run --ticker DEMO --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role` |
+| `examples/03_validation_rule` | 确定性 validation rule | `python examples/03_validation_rule/smoke.py` |
+| `examples/04_full_team_simple` | 3 个分析角色 + 简单 PM，mock provider/LLM 离线运行 | `tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple` |
 
-例如，`smoke_v2.yaml` 可按本地路径运行：
+`02` 和 `04` 使用 mock provider 和 mock LLM，不需要 API Key。示例跟随当前主分支；v1.0 发版准备期间已在当前代码上复核 `plan` 和示例运行命令（结果记录见 [`../examples/README.md`](../examples/README.md) 与 [`release-checklist.zh-CN.md`](release-checklist.zh-CN.md)）。
 
-```bash
-tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
-```
+校验规则开发、`tradingagents validation`、`tradingagents adjust`（含 V-005 逐项人工确认豁免）以及 PM/finalize 门禁见 [`validation-guide.zh-CN.md`](validation-guide.zh-CN.md) 和 [`manual-review.zh-CN.md`](manual-review.zh-CN.md)；Agent skills 见 [`skills.zh-CN.md`](skills.zh-CN.md)。
 
 ## 9. Evidence Schema 与模板取值路径
 
@@ -350,11 +362,14 @@ tradingagents run --ticker AAPL --config tests/recipes/smoke_v2.yaml
 
 实现新 `DataProvider` 时，确保 `RawEvidence.raw_payload` 是 **可 JSON 序列化的 dict**。报告关键类型必须归一化到本节约定的 canonical schema；不能把 `Close` / `close` / `c`、CSV / list、`N/A` 字符串等差异直接留给模型处理。
 
+Provider 无法提供数据（抓取失败、无记录或空结果）时必须返回空列表 `[]`，不得返回空载荷或只带 `error` / `withheld` 标记的占位 `RawEvidence`；`DataRouter` 会过滤这类占位载荷并跳过落盘，不写入 `runs/<run_id>/raw/` 或 `evidence_manifest.json`。缺少该证据类型时由分析师按数据缺口披露，不得伪造数据。
+
 `DataRouter` 在落盘前调用 `tradingagents/providers/canonical.py`：
 
 - 能识别的源结构会被转换成 canonical payload；
 - 无法转换时回退到原始 payload，并记录 `run.canonical_payload_failed`；
-- 不符合 canonical schema 时记录 `run.canonical_schema_warning`，提前暴露 provider 问题。
+- 不符合 canonical schema 时记录 `run.canonical_schema_warning`，提前暴露 provider 问题；
+- `financials_raw` 等 provider-specific 类型缺少最小信封字段时记录 `run.canonical_envelope_warning`，只告警、不阻断本次分析。
 
 Provider 专属字段应在该 provider 的 schema 中说明；只有跨角色、跨来源成立的数据语义才放入 `config/evidence_types/`。Evidence 索引/schema 工具应如实反映实际字段。
 
@@ -481,6 +496,9 @@ macro_raw               -> data.0.value
 - 使用 JSON-serializable dict；
 - 在 provider schema 中明确字段含义、单位和 provider/method 限定；
 - `financials_raw` 保持 `statement_type`、`freq`、`csv` 三个 envelope 字段，CSV 行项目名称可以保留 provider 原始标签；
+- `financials_raw` 应尽量补充 `periods`、`period_format`、`row_count`、`sort`、`latest_data_date`，让下游不必靠“猜最新”。这些字段缺失时只记 `run.canonical_envelope_warning`，不阻断分析；
+- 财报 CSV 可以按 provider 原始顺序（例如 AKShare Sina 为降序）保存；证据工具会按 `报告日` / `report_date` / `date` 等期间列选择最新 N 行，不依赖文件顺序，但仍建议 provider 提供 `periods` / `sort` 元数据；
+- 同一 payload 内不要同时输出内容重复的 `fields` 与 `raw_table`，避免证据工具重复计入 token；
 - 不允许把 provider 字段差异伪装成 canonical 字段。
 
 新增或修改 provider 时，至少添加 canonical payload 测试和 `DataRouter` 落盘测试。不能只验证 provider 能返回数据，还要验证下游看到的结构符合本节合同。

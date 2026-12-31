@@ -1,0 +1,62 @@
+id: BUG-DRD-006
+title: Direct references with per-share unit 元/股 are falsely rejected value_not_found
+status: fixed_verified
+severity: blocker
+run_id: 20261228_113750_b33b0a
+ticker: 300308
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: "全新 300308 运行在分析师校验阶段被拒绝并阻断下游，共 3 条 rejected：\n1) fundamentals_analyst r_eps_26q3（基本每股收益\
+  \ 19.78 元/股，ev-0004）：\n   quote `\"指标\": \"基本每股收益\", \"20260930\": 19.78` 在 ev-0004\
+  \ 中逐字存在，\n   值 19.78 精确一致，但校验结果 value_not_found。\n2) fundamentals_analyst r_bvps_26q3（每股净资产\
+  \ 80.110579 元/股，ev-0004）：\n   quote `\"指标\": \"每股净资产\", \"20260930\": 80.110579`\
+  \ 逐字存在且值一致，\n   同样 value_not_found。\n3) sentiment_analyst r17（报收价格 375.83 元，ev-0028）：\n\
+  \   quote `中际旭创（300308.SZ）跌6.38%，报375.83元/股，股价创年内新低` 逐字存在，\n   原文含 `报375.83元/股`，校验结果\
+  \ value_not_found。\n同一 ref 仅把 unit 从 `元/股` 改为 `元` 时，r_eps/r_bvps 均变为 verified；\n\
+  说明 `元/股` 单位处理是直接原因。\n"
+expected: "直接引用按证据内容与单位一致即接受（docs/validation-guide.zh-CN.md §直接引用不再以\n单位注册表为门槛，明确列出\
+  \ 元/股 作为未注册但应字面匹配的单位）：\n- r_eps_26q3 / r_bvps_26q3（unit=元/股，quote 逐字且数值精确）应 verified（或至少\
+  \ partial），\n  不应 value_not_found；\n- r17（ref unit=元，quote/证据原文为 `375.83元/股`）应按同值同量纲接受为\
+  \ verified/partial，\n  不应 value_not_found；\n- JSON 字段式 quote（`\"指标\": \"基本每股收益\"\
+  , \"20260930\": 19.78`）在 quote 逐字且数值匹配时\n  不应因 `_mapping_quote_matches` 只支持 `container[key]:\
+  \ value` / `container.key: value`\n  而落入拒绝。\n"
+reproduction:
+- runs/20261228_113750_b33b0a（全新 300308 运行，19:37–19:47，分析师校验阶段停止）
+- read-only 单条复验：tests/manual/data-refs-direction/debug_quotes.py + _new300308_unit_probe.txt
+  显示 r17 unit=元/股 与 r_eps/r_bvps unit=元/股 均 qres.matched=False； 仅改 unit=元 后 r_eps/r_bvps
+  status=verified。
+- 原始 quote/evidence 对照见 tests/manual/data-refs-direction/out/_new300308_quote_debug.txt
+  与 _new300308_raw_ctx.txt。
+evidence:
+  log: tests/manual/data-refs-direction/out/_new300308_quote_debug.txt
+  report: tests/manual/data-refs-direction/out/_new300308_unit_probe.txt
+  review: tests/manual/data-refs-direction/out/_new300308_rejects.txt; tests/manual/data-refs-direction/out/_new300308_raw_ctx.txt
+suspected_area: 'tradingagents/evidence/data_refs.py::_unit_equivalent / _scan_value_with_unit
+  /
+
+  _literal_number_unit_match / _mapping_quote_matches；
+
+  `元/股` 在 _EXTRA_LITERAL_UNITS 中但不在 units.yaml，未知单位分支只允许字面相邻匹配，
+
+  且 `元` 与文本单位 `元/股` 不视为等价；JSON 字段式 quote 不被 _mapping_quote_matches 解析。
+
+  '
+impact: analysis
+owner: program
+created_at: '2026-12-28T19:55:00+08:00'
+notes: '同 run 另有一条 fundamentals_analyst r_top10_concentration derived_unverified
+
+  [basis_mismatch]：output basis=major_holders，inputs 为 r_top10_sum(major_holders)
+  +
+
+  r_shares_26q3(consolidated)，formula=r_top10_sum/r_shares_26q3*100。该条属模型输出口径
+
+  与 inputs 不一致（派生校验按严格口径拦截），暂不列为程序 bug；修复 元/股 后可观察模型
+
+  是否自行对齐 basis。若认为跨 major_holders/consolidated 的合法比率应允许，请一并说明。
+
+  '
+verified_at: '2026-12-28'
+verification: 复测通过：data_refs.py 更新后 r17/r_eps_26q3/r_bvps_26q3 单条校验均 verified（无警告）；44/44
+  反例矩阵通过；flow_selftest 11/11 通过。

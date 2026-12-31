@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from tradingagents.utils import get_i18n
 from tradingagents.evidence.view import EvidenceView
 from tradingagents.evidence.store import EvidenceStore, read_manifest_ticker
 from tradingagents.models.evidence import EvidenceManifest
@@ -35,7 +36,11 @@ class RunContextLoader:
         manifest_path = self.run_dir / "evidence_manifest.json"
         
         if not manifest_path.exists():
-            raise FileNotFoundError(f"Evidence manifest not found: {manifest_path}")
+            raise FileNotFoundError(
+                get_i18n().t(
+                    "errors.evidence_manifest_not_found", path=manifest_path
+                )
+            )
         
         manifest = EvidenceManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
         indexer = EvidenceIndexer(Path(self.run_dir) / "raw", manifest).scan()
@@ -79,7 +84,11 @@ class RunContextLoader:
                     cited_evidence=data.get("cited_evidence", []),
                 )
             except Exception as e:
-                print(f"Warning: Failed to load {json_file}: {e}")
+                print(
+                    get_i18n().t(
+                        "evidence.tools.load_warning", path=json_file, error=e
+                    )
+                )
         
         return outputs
     

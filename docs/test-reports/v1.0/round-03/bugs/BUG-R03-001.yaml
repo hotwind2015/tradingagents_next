@@ -1,0 +1,65 @@
+id: BUG-R03-001
+title: "R03-US-01 (NVDA) aborted at evidence collection: yfinance/Yahoo rate limited because proxy was not enabled"
+status: fixed
+severity: data_unavailable
+run_id: "20261217_003657_a5b54c"
+ticker: NVDA
+lang: en-US
+preset: default
+phase: evidence
+symptom: |
+  Run 20261217_003657_a5b54c (NVDA, en-US) aborted at the evidence stage before
+  any analyst started. yfinance fundamentals returned HTTP 429 ("Too Many
+  Requests. Rate limited. Try after a while.") for fundamentals_raw, and all
+  three financial statements returned "No market data for 'NVDA'". No fallback
+  provider was attempted and the run aborted:
+
+  08:37:27 [WARNING] tradingagents.data: Provider yfinance_fundamentals failed to
+    fetch fundamentals_raw: Too Many Requests. Rate limited. Try after a while..
+    Trying the next provider.
+  08:37:27 [ERROR] tradingagents.data: Unable to fetch required evidence type
+    'fundamentals_raw'. Check the network, provider configuration, or API rate limits.
+  08:37:27 [ERROR] tradingagents: Evidence retrieval failed; analysis was aborted.
+expected: |
+  Yahoo/yfinance data requires a proxy in this environment. With the proxy
+  enabled, NVDA evidence collection should succeed and the run should reach
+  analyst execution and produce a final en-US report.
+reclassification: |
+  Initially filed as a config/fallback gap (fixable, owner: program) and handed
+  off as ho-R03-001. Root cause identified by the user as environmental: the
+  proxy was not enabled, so Yahoo/yfinance was unreachable / rate limited. No
+  program or config change is required; the handoff has been cancelled (see
+  resolution).
+reproduction:
+  - "python -m tradingagents.cli.main --lang en-US run --ticker NVDA --config config/default.yaml --set models.deep.request_timeout=600"
+  - "With proxy off: yfinance fundamentals HTTP 429 at evidence collection -> abort"
+evidence:
+  log: runs/20261217_003657_a5b54c/run.log
+  stdout: tests/manual/round-03/R03-US-01.stdout.log
+  env: "HTTP_PROXY / HTTPS_PROXY / ALL_PROXY were empty at time of failure"
+suspected_area: environment (proxy not enabled for yfinance / Yahoo)
+impact: data_unavailable
+owner: user
+resolution: |
+  Root cause is environmental, not a program/config defect: the proxy required
+  for Yahoo/yfinance was not enabled. User is enabling the proxy. No source,
+  config, template or docs change is needed; handoff ho-R03-001 to the program
+  session is cancelled.
+verification: |
+  Proxy enabled by user and independently verified from the test shell (yfinance
+  NVDA info OK, 78 balance-sheet rows). Fresh run 20261217_004437_04814e collected
+  29 evidence items (no rate limit), completed 7/7 analysts after one --resume for
+  a transient LLM Connection error (339.8s, timeout 1/3), and produced a final
+  en-US report with PM verdict=approved, attempt 1 passed, 0 rejected data_refs,
+  22 citations, 0 manual-review items, 0 revision log entries.
+  Regression checks PASS:
+  - R01-BUG-001: en-US disclosure present ("Analytical Stance", "Disclaimer");
+    final validation passed, no missing-disclosure rejection.
+  - R01-BUG-005: adjustment_log count=0; no forced %->decimal-ratio rewrites.
+  - R01-BUG-009: review bound to draft sha256 (c78507ef...), 1 attempt, no stale
+    review reuse.
+  - R01-BUG-010: section 3 keeps all 6 subsections (3.1-3.6); 0 section patches.
+  Final report: runs/20261217_004437_04814e/report/NVDA_default_en-US_20261217_004437_04814e.md
+  No program/config change was made; environment-only fix (proxy).
+created_at: "2026-12-17T08:37:27+08:00"
+resolved_at: "2026-12-17T09:35:42+08:00"

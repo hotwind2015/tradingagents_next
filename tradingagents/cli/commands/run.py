@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from tradingagents.config.languages import normalize_language
 from tradingagents.config.settings import get_env_settings
 from tradingagents.logging.setup import is_error_logged
 from tradingagents.run.orchestrator import Orchestrator
@@ -24,7 +25,12 @@ def add_run_subparser(subparsers: argparse._SubParsersAction, i18n: I18n) -> Non
     )
     parser.add_argument("--ticker", help=i18n.t(n("ticker_help")))
     parser.add_argument("--config", type=Path, help=i18n.t(n("config_help")))
-    parser.add_argument("--lang", help=i18n.t("cli.lang_help"))
+    # 主 parser 已定义全局 --lang；子命令保留兼容入口，默认不覆盖全局值。
+    parser.add_argument(
+        "--lang",
+        default=argparse.SUPPRESS,
+        help=i18n.t("cli.lang_help"),
+    )
     parser.add_argument(
         "--plugin-dir",
         action="append",
@@ -62,7 +68,7 @@ def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
 
         cli_overrides = parse_set_args(args.set, i18n)
         if args.lang:
-            cli_overrides["output.lang"] = args.lang
+            cli_overrides["output.lang"] = normalize_language(args.lang)
 
         orchestrator = Orchestrator(
             ticker=args.ticker,
@@ -71,7 +77,12 @@ def run_run_command(args: argparse.Namespace, i18n: I18n) -> int:
             resume_run_id=args.resume,
             cli_plugin_dirs=args.plugin_dir,
         )
-        report_path = orchestrator.run()
+        try:
+            report_path = orchestrator.run()
+        finally:
+            release_lock = getattr(orchestrator, "release_lock", None)
+            if callable(release_lock):
+                release_lock()
         print(f"\n{i18n.t('cli.success', report_path=report_path)}")
         return 0
     except Exception as e:

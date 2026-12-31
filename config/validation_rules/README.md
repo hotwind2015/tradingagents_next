@@ -79,7 +79,7 @@ Python 规则必须定义 `RULE_ID` 和 `check(ctx)`。
 TRADINGAGENTS_VALIDATION_BLOCKING=0
 ```
 
-规则仍会执行并记录 issues，但不会阻断下游；恢复时删除该变量或设为 `1`。详见 [`docs/validation-guide.zh-CN.md`](../../docs/validation-guide.zh-CN.md) §10.1。
+规则仍会执行并记录 issues，但不会阻断下游；该开关同时抑制 PM 审核门禁和 `finalize_report()` 的最终校验错误（引用、章节、禁用词、披露项、字面替换未生效），原始错误仍保留在 `report_review.json` 的 `validation.after`，抑制项写入 `validation.suppressed_errors` / `warnings`。恢复时删除该变量或设为 `1`。详见 [`docs/validation-guide.zh-CN.md`](../../docs/validation-guide.zh-CN.md) §10.1。
 
 ## 当前预置规则
 

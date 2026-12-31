@@ -1,0 +1,67 @@
+id: BUG-DRD-005
+title: --suggest-corrections emits non-actionable placeholder adjustments for derived
+  rejects (empty formula/inputs, no-op basis, placeholder unit)
+status: fixed_verified
+severity: fixable
+run_id: 20261226_130426_9175ab / 20261226_121526_669300
+ticker: 600392 / 300308
+lang: zh-CN
+preset: default
+phase: validation / adjust
+symptom: "`_derived_suggestion_adjustment()` always returns a suggestion_adjustment,\
+  \ so\n`tradingagents validation --suggest-corrections` puts every derived rejection\
+  \ into\n`adjustments` even when no concrete replacement can be derived. Applying\
+  \ the\ngenerated file with `tradingagents adjust --file` fails:\n1) formula_invalid\
+  \ / dimension_mismatch -> field \"formula\", new_value \"\" :\n   adjust fails with\
+  \ \"派生公式无法求值：-（missing_formula）\".\n   Example 600392 fundamentals_analyst r_st_cover_gap\
+  \ (dimension_mismatch),\n   new_value \"\" in c_suggest_600392_zh.json.\n2) input_missing\
+  \ -> field \"inputs\", new_value [] : file adjust stringifies to \"[]\",\n   `_coerce_new_value(\"\
+  inputs\", \"[]\")` splits to [\"[]\"], revalidation rejects\n   input_missing again.\n\
+  \   Example 300308 fundamentals_analyst R_OCF_NI_2025.\n3) basis_mismatch with mixed\
+  \ input bases -> field \"basis\", new_value is\n   input_bases[0] which may equal\
+  \ the ref's current basis (no-op).\n   Example 600392 fundamentals_analyst r_ocf_to_np\
+  \ already has basis \"consolidated\",\n   inputs r_ocf_2026q3 (consolidated) + r_np_attr_2026q3\
+  \ (attributable); suggestion\n   proposes basis=\"consolidated\", adjust fails again\
+  \ with the same basis_mismatch.\n4) unknown_unit -> field \"unit\", new_value \"\
+  元 / 万元 / %\" is a placeholder list, not\n   a valid unit literal.\nClassification\
+  \ matrix C2 expects: unique solution -> adjustments; no unique solution ->\nmanual_review\
+  \ with recommended_field/alternative_fields (already implemented in\n_DERIVED_REASON_RECOMMENDED_FIELDS\
+  \ but bypassed when suggestion_adjustment is present).\n"
+expected: 'Only emit suggestion_adjustment when it carries a concrete, validated replacement
+
+  (e.g. value_mismatch -> computed value, period_mismatch -> expected_period,
+
+  unit_mismatch -> concrete unit, basis_mismatch -> basis that actually differs from
+
+  current and matches all inputs). For formula_invalid, dimension_mismatch,
+
+  input_missing, cycles, and mixed-basis/no-op basis cases, leave suggestion_adjustment
+
+  absent so --suggest-corrections places the item in manual_review with
+
+  recommended_field/alternative_fields (no empty/placeholder new_value in adjustments).
+
+  Applying every generated adjustment file to the run must not fail with an unchanged
+
+  or nonsensical value.
+
+  '
+reproduction:
+- 'Generate suggestions: .venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main
+  validation --run-id 20261226_130426_9175ab --suggest-corrections tests/manual/data-refs-direction/out/c_suggest_600392_zh.json'
+- 'Apply on a copied run with TRADINGAGENTS_RUNS_DIR=tests/manual/data-refs-direction/tmp_runs:
+  .venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main adjust --run-id 20261226_130426_9175ab
+  --file <suggest.json> --dry-run -> fails on item 1 (basis no-op).'
+- Single-item files tests/manual/data-refs-direction/tmp_c3_suggest_formula.json /
+  tmp_c3_suggest_inputs.json -> both fail with missing_formula / input_missing '[]'.
+evidence:
+  log: tests/manual/data-refs-direction/out/c_adjust_dryrun_600392_zh.txt
+  report: tests/manual/data-refs-direction/out/_suggest_quality.txt
+  review: tests/manual/data-refs-direction/out/c3_suggest_formula.txt; tests/manual/data-refs-direction/out/c3_suggest_inputs.txt
+suspected_area: tradingagents/evidence/data_refs.py::_derived_suggestion_adjustment;
+  tradingagents/cli/commands/validation.py::_build_suggestions
+impact: text_only
+owner: program
+created_at: '2026-12-28T16:30:00+08:00'
+verified_at: '2026-12-28'
+verification: 复测通过：44/44 反例矩阵；旧 run 只读回放误拒消除；C1/C2/C3/C4/C5 通过（详见 docs/test-reports/v1.0/data-refs-direction/README.md）

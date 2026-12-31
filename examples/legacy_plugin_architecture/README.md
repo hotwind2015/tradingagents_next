@@ -1,10 +1,14 @@
 # Legacy Plugin Architecture Example
 
-旧版插件架构完整示例（迁移前的可运行基线）。这是在插件化架构重构前，经过多轮验证可稳定运行的完整代码集。
+> **完整团队示例（简单实现）**：本示例使用 `RoleBase` + `.j2` 模板 + `llm_client.invoke()` 的简单角色路径，不依赖产品内部的 LangChain/LangGraph 分析角色实现。  
+> 当前正在补充 mock provider/LLM 配置，使其可以离线运行；在此之前，请以 `plan` 和插件发现检查为主。  
+> 产品完整代码本身就是最深层级的参考实现。
+
+旧版插件架构完整示例（迁移前的代码基线）。这里保留的是迁移前经过多轮验证的代码，用于理解简单角色架构和对比迁移后的设计。
 
 ## 目录结构
 
-```
+```text
 legacy_plugin_architecture/
 ├── providers/      # 数据提供者 - 仅 yfinance 单一数据源
 │   └── yfinance/   # 行情、基本面、新闻、快照
@@ -22,9 +26,10 @@ legacy_plugin_architecture/
     └── renderer.py
 ```
 
-## 快速运行（作为插件目录，零配置）
+## 历史运行命令（仅作参考）
 
-### 中文报告
+以下命令记录的是归档时的调用方式，当前版本不保证可运行：
+
 ```bash
 python -m tradingagents.cli.main run \
   --ticker AAPL \
@@ -33,23 +38,13 @@ python -m tradingagents.cli.main run \
   --lang zh-CN
 ```
 
-### 英文报告
+当前版本可以用只读方式检查配置解析：
+
 ```bash
-python -m tradingagents.cli.main run \
-  --ticker AAPL \
-  --config config/default.yaml \
-  --plugin-dir examples/legacy_plugin_architecture \
-  --lang en-US
+python -m tradingagents.cli.main plan \
+  --config examples/legacy_plugin_architecture/config/default.yaml \
+  --plugin-dir examples/legacy_plugin_architecture
 ```
-
-## 常用命令参考
-
-| 场景 | 命令 |
-|------|------|
-| 基础分析 | `python -m tradingagents.cli.main run --ticker AAPL --config config/default.yaml --plugin-dir examples/legacy_plugin_architecture --lang zh-CN` |
-| 指定模型 | `python -m tradingagents.cli.main run --ticker AAPL --config config/default.yaml --plugin-dir examples/legacy_plugin_architecture --lang zh-CN --set models.quick.model=gpt-4o` |
-| 恢复运行 | `python -m tradingagents.cli.main run --ticker AAPL --config config/default.yaml --plugin-dir examples/legacy_plugin_architecture --lang zh-CN --resume <run_id>` |
-| 证据查看 | `python -m tradingagents.cli.main evidence list --task-id <run_id> --runs-dir runs` |
 
 ## 与新架构对比
 

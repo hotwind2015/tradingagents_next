@@ -1,0 +1,50 @@
+id: R01-BUG-006
+title: "Revision log shows superseded manual adjustments and wrong intermediate conversion"
+status: fixed
+severity: fixable
+run_id: "20261214_071722_ab2918"
+ticker: "600036"
+lang: zh-CN
+preset: default
+phase: report
+symptom: |
+  The 600036 revision log listed every manual adjustment step for the same
+  field, including a wrong intermediate conversion:
+  "news_analyst dr-006 / value | 48888.61 万元 | -48.89 亿元", whose reason
+  claimed "-48888.61 万元 = -48.89 亿元". Later corrections fixed the data_ref
+  to -48888.61 万元, but readers still see the superseded wrong row and cannot
+  tell which change is final. A no-op row ("1.52亿股 -> 1.52亿股") was also
+  listed.
+expected: |
+  The revision appendix should show the net change per field. Repeated
+  corrections to the same field should collapse into one row with the first
+  original value and the final value, and no-op adjustments should be omitted.
+  The complete step history must stay in the role output for audit.
+reproduction:
+  - "Run 600036 with config/default_cn.yaml"
+  - "Adjust news_analyst dr-006/dr-007 several times, then finalize the report"
+  - "Inspect report/adjustment_log.md and report/<final>.md"
+evidence:
+  log: runs/20261214_071722_ab2918/run.log
+  report: runs/20261214_071722_ab2918/report/adjustment_log.md
+  review: runs/20261214_071722_ab2918/outputs/news_analyst.json
+suspected_area: report adjustment log / manual_adjustments rendering
+impact: text_only
+owner: program
+resolution: |
+  build_adjustment_log now collapses chained manual adjustments: when a later
+  adjustment's "old" equals the current row's "new" for the same role/ref/field,
+  the row keeps the first "old", takes the final "new", and appends a merged
+  count to the reason. Adjustments that do not change the displayed value are
+  skipped, and chains that end where they started are hidden. The full history
+  remains in each role's manual_adjustments.
+verification: |
+  tests/report/test_adjustment_log.py: 11 passed, including chain collapsing,
+  chained text edits, no-op skipping and reverted chains.
+  The 600036 appendix was regenerated deterministically (body unchanged,
+  body_sha256 verified) and now shows dr-006/dr-007 as
+  "48888.61 万元 -> -48888.61 万元 (合并 3 次修订)" with 13 rows instead of 21.
+  validate_report and tradingagents validation still pass; report attempt and
+  review_history hashes were refreshed.
+created_at: "2026-12-15T08:31:56Z"
+resolved_at: "2026-12-15T08:31:56Z"

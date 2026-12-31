@@ -1,0 +1,55 @@
+id: BUG-R11-002
+title: "assess_resume.py stale impact=analysis gate blocks resume after user-approved draft correction invalidates PM review cache"
+status: fixed
+severity: blocker
+run_id: 20261223_070443_e8433b
+ticker: AMZN
+lang: en-US
+preset: default
+phase: finalize
+symptom: |
+  After main session approved proxy correction of report_generator.draft_report
+  ("5.7×" -> "6.8×", 4 occurrences, adj-0002) and `adjust` invalidated the
+  project_manager cache, `skills/run-audit/scripts/assess_resume.py` still returns
+  `resume_allowed=false`, `recommended_action=ask_user_reanalysis`, with
+  `analysis_impact_issues` containing attempt 2's i-0001 ("Net debt surge described
+  as '5.7× surge from ~$17.3B'..."). It reads the persisted compatibility summary
+  `outputs/report_review.json` (attempt 2, status=failed, stale draft sha) and does
+  not check whether the current draft_report changed / PM review cache was cleared.
+  This creates a deadlock: the user-approved fix cannot be re-reviewed because
+  resume is blocked by the old review's issue.
+expected: |
+  When the draft_report has been corrected via `adjust` and the PM review cache
+  has been invalidated (project_manager.json removed / draft sha mismatch),
+  `assess_resume.py` should not treat the stale `outputs/report_review.json`
+  `impact=analysis` issues as still blocking resume; it should return
+  `resume_allowed=true` with `next_action=run_review` so the corrected draft can
+  be re-reviewed.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang en-US adjust --run-id 20261223_070443_e8433b --file tests/manual/round-11/AMZN_adjust_draft_net_debt_multiple.json"
+  - ".venv/Scripts/python.exe skills/run-audit/scripts/assess_resume.py runs/20261223_070443_e8433b --format json"
+evidence:
+  log: runs/20261223_070443_e8433b/run.log
+  report: runs/20261223_070443_e8433b/report/attempts/002/draft.md
+  review: runs/20261223_070443_e8433b/outputs/report_review.json
+  stdout:
+    - tests/manual/round-11/AMZN_adjust_draft_net_debt_multiple_apply.txt
+  triage_json: tests/manual/round-11/AMZN_assess_resume_after_fix.json
+suspected_area: "skills/run-audit/scripts/assess_resume.py (resume gate)"
+impact: analysis
+owner: program
+resolution: |
+  V-047 (by implementation session, uncommitted in working tree; HEAD remains cf57564):
+  assess_resume.py now ignores impact=analysis issues from outputs/report_review.json
+  when its draft sha256 differs from the current report_generator.fields.draft_report
+  sha256 (draft changed by adjust / PM cache invalidated). Falls back to
+  project_manager.json only if that matches current draft; otherwise returns no
+  analysis-impact issues and allows resume. Other gates unchanged.
+verification: |
+  Program-side: py_compile passed; pytest -q tests/skills 11 passed (including new
+  stale-review regression test); assess_resume on runs/20261223_070443_e8433b returns
+  resume_allowed=true, next_action=run_review, analysis_impact_issues=[]. Test-side:
+  confirmed after V-047; AMZN resume3 passed the resume gate and re-ran PM review
+  (attempt 3). Gate deadlock resolved.
+created_at: "2026-12-23T15:55:00+08:00"
+resolved_at: ""

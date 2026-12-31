@@ -42,7 +42,7 @@ flowchart TD
     Evidence --> News["News Analyst: news_impact"]
     Evidence --> Fundamentals["Fundamentals Analyst: fundamental_score"]
 
-    Market --> Research["Research Manager: bull/bear debate -> research_conclusion"]
+    Market --> Research["Research Manager: multi-round bull/bear debate -> research_conclusion"]
     Sentiment --> Research
     News --> Research
     Fundamentals --> Research
@@ -70,13 +70,29 @@ flowchart TD
 
 ## Installation
 
-Run an editable install from the project root:
+`pyproject.toml` works with both [uv](https://docs.astral.sh/uv/) and pip. Using a virtual environment is recommended to isolate project dependencies.
+
+With uv (from the project root):
+
+```bash
+uv sync                        # create/sync the environment from pyproject.toml
+uv run tradingagents run --ticker AAPL
+```
+
+With pip (editable install, still supported):
 
 ```bash
 pip install -e .
 ```
 
-Using a virtual environment is recommended to isolate project dependencies.
+Optional dependencies for Anthropic and Google models:
+
+```bash
+uv sync --extra anthropic      # or: pip install -e ".[anthropic]"
+uv sync --extra google         # or: pip install -e ".[google]"
+```
+
+There is no `requirements.txt`; `pyproject.toml` is the single dependency source for both uv and pip. `uv sync` may generate a `uv.lock` lockfile in the project root. Commands in this README are written as `tradingagents ...`; if you use uv without activating `.venv`, prefix them with `uv run` (for example `uv run tradingagents run --ticker AAPL`).
 
 ## Quick Start
 
@@ -86,7 +102,12 @@ Using a virtual environment is recommended to isolate project dependencies.
 tradingagents run --ticker AAPL
 ```
 
-The default configuration is `config/default.yaml`. It uses `yfinance` for market, fundamental, and news data, `FRED` for macroeconomic indicators, and an OpenAI-compatible LLM provider for analysis. Before running, create a `.env` file in the project root and configure your API keys:
+The default configuration is `config/default.yaml`. It uses `yfinance` for market, fundamental, and news data, `FRED` for macroeconomic indicators, and an OpenAI-compatible LLM provider for analysis. Before running, copy `.env.example` to `.env` and fill in your API keys:
+
+```bash
+cp .env.example .env        # macOS/Linux
+Copy-Item .env.example .env # Windows PowerShell
+```
 
 ```dotenv
 # LLM (required)
@@ -102,6 +123,8 @@ TRADINGAGENTS_FRED_API_KEY=your-fred-api-key
 
 `TRADINGAGENTS_LLM_BASE_URL` is optional. Do not commit a `.env` file containing real credentials.
 
+`TRADINGAGENTS_LLM_API_KEY`, `TRADINGAGENTS_LLM_MODEL`, and `TRADINGAGENTS_LLM_BASE_URL` are fallbacks for the primary provider configured by `models.provider` (default `openai`). A tier that selects a different provider (for example `deep.provider: deepseek`) must set `model` in YAML and reads its key from `api_key_env` or the provider's standard environment variables (`DEEPSEEK_API_KEY` for `deepseek`, `ANTHROPIC_API_KEY` for `anthropic`, `GOOGLE_API_KEY` for `google`, and so on).
+
 For A-share analysis, use `config/default_cn.yaml`. It switches market, fundamental, news, and macro data to AKShare and does not require FRED:
 
 ```bash
@@ -109,6 +132,8 @@ tradingagents run --ticker 300432 --config ./config/default_cn.yaml
 ```
 
 The current AKShare plugin has no A-share social-sentiment providers, so the Sentiment Analyst will explicitly disclose that coverage gap.
+
+The A-share market snapshot is enriched with PE/PB, total/circulating market cap, industry, share counts, and listing date from Eastmoney when available. Disable this with `akshare_kline.enrich_valuation` / `enrich_company_info`.
 
 The `quick` and `deep` tiers can use different providers, models, endpoints, and key environment variables. API keys still come from `.env` or environment variables; `config/default.yaml` and user recipes only store endpoints and runtime parameters:
 
@@ -137,7 +162,19 @@ models:
       rpm: 20
 ```
 
-Built-in providers include the OpenAI-compatible family, `anthropic`, `google`, and `mock`. Anthropic and Google require optional dependencies: `pip install tradingagents[anthropic]` or `pip install tradingagents[google]`. When `api_key_env` is omitted, standard provider keys are used (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and so on).
+`deepseek` is a built-in OpenAI-compatible provider whose default `base_url` is `https://api.deepseek.com`, so the `base_url` line in the example can be omitted. Provider-level runtime parameters such as `rpm`, `tpm`, and `request_timeout` go under `models.provider_args.<provider>`; tier values override `provider_args`.
+
+Built-in providers include the OpenAI-compatible family (`openai`, `deepseek`, `qwen`, `qwen-cn`, `glm`, `glm-cn`, `minimax`, `minimax-cn`, `openrouter`, `mistral`, `kimi`, `groq`, `nvidia`, `ollama`, `xai`, `openai_compatible`), `anthropic`, `google`, and `mock`. Anthropic and Google require optional dependencies: `pip install tradingagents[anthropic]` / `pip install tradingagents[google]`, or with uv `uv sync --extra anthropic` / `uv sync --extra google` (in a checkout, `pip install -e ".[anthropic]"`). When `api_key_env` is omitted, standard provider keys are used (`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and so on).
+
+### Model Selection
+
+Long-form report generation and per-claim evidence citation put a premium on long-context capability, instruction following, and stable number copying. The `quick` tier can use a smaller model; for `deep` (research judge, risk judge, and Reporter), prefer a flagship or near-flagship general model such as the OpenAI GPT-5 series, Anthropic Claude Sonnet/Opus, Google Gemini Pro, DeepSeek V3/R1, or Qwen-Max. Exact model availability depends on your provider.
+
+Language also matters because the report is written in the target output language: English reports (`--lang en-US`) benefit from models with stronger English comprehension and writing (for example ChatGPT/GPT or Claude), while Chinese reports (`--lang zh-CN`, the default) benefit from models with stronger Chinese capability (for example Qwen or DeepSeek). Combine this with the long-context, instruction-following, and number-stability considerations above; no single model is best for every language or provider.
+
+**Recommended data source + report language combinations**: AKShare for A-shares with Chinese reports (`zh-CN`, the default of `config/default_cn.yaml`); Yahoo/yfinance + FRED for US stocks with English reports (`--lang en-US`). Cross-language reports (for example an English report on A-shares) are not recommended: unit, quantifier, and terminology conversions cannot be exhaustively covered and tend to introduce expression drift. See [`docs/configuration.zh-CN.md`](docs/configuration.zh-CN.md) §4.1 (Chinese).
+
+> **Testing note**: In this project's testing, NVIDIA `nemotron-3-ultra-550b-a55b` showed number magnification (for example 17.32 亿元 written as 173.2 亿元), unit/period copying drift, and shorthand citations such as `ev-0002/03` on long reports. This observation is specific to this project's long-report scenario and is not a general verdict on the model's capabilities. The platform's `data_refs`, `report_numeric_scale`, and citation checks catch these issues, but they increase manual review and correction effort. If you use this model or a similar one, prefer a stronger model for the `deep` tier, keep blocking validation enabled, and spot-check amounts, units, and citations in the final report.
 
 ### Custom Configuration and Plugins
 
@@ -147,7 +184,7 @@ Pass a YAML recipe with `--config` and load custom plugins with `--plugin-dir`:
 tradingagents run --ticker AAPL --config ./my_config/mock_test.yaml --plugin-dir=./my_plugins
 ```
 
-See the [Plugin Development Guide](docs/plugin-development.md) for complete provider, LLM, and role examples, Jinja2 templates, and a Mock recipe. The local `tests/` and `plugins/` example directories are not published to GitHub, so the guide includes examples that you can copy into your own directories.
+See the [Plugin Development Guide](docs/plugin-development.md) for complete provider, LLM, and role examples, Jinja2 templates, and a Mock recipe. The tracked `tests/` suite (excluded from the distributed package) and the `plugins/` example directory are not published inside the PyPI package, so the guide includes examples that you can copy into your own directories.
 
 See the [analysis roadmap](docs/analysis-roadmap.zh-CN.md) (Chinese) for the planned PM orchestration modes, Research Manager debate subgraph, and professional analyst expansion.
 
@@ -159,9 +196,11 @@ The default configuration is in `config/default.yaml`. A user recipe is merged w
 - `team`: Analyst roles and the final project manager role.
 - `data.provider_chain`: Ordered data providers for each evidence type.
 - `models.provider`: Default LLM provider ID; `models.quick` and `models.deep`: per-tier settings including `provider`, `model`, `base_url`, `api_key_env`, `temperature`, `max_tokens`, `timeout`, and `rpm`; `models.provider_args`: provider-specific advanced parameters, including the optional provider-level `tpm` quota.
-- Bounded analysis loops trim history with `langchain_core.messages.trim_messages` and truncate oversized tool results before each request. Optional per-tier controls are `max_context_tokens` (default `900000`), `max_tool_output_tokens` (default `30000`), and `max_context_retries` (default `3`). If a provider still reports a context-length error, the loop retries with a smaller budget.
+- Bounded analysis loops trim history with `langchain_core.messages.trim_messages` and truncate oversized tool results before each request. Optional per-tier controls are `max_context_tokens` (default `900000`), `max_tool_output_tokens` (default `30000`), and `max_context_retries` (default `3`); they can be set under `models.quick` / `models.deep` or `models.provider_args.<provider>`. If a provider still reports a context-length error, the loop retries with a smaller budget.
 - `output.lang`: Report language, such as `zh-CN` or `en-US`.
 - `prompt_persistence`: Prompt persistence strategy: `full`, `digest`, or `off`.
+
+When a tool result exceeds `max_tool_output_tokens`, the platform truncates it before sending it to the model and logs a message such as `research_manager_bear tool get_evidence_fields truncated from 94563 tokens to fit the model context window`. This is the normal bounded context budget at work, not a bug: the full evidence remains unchanged in `runs/<run_id>/raw/`, and the model can continue reading the fields it needs with `get_evidence_fields`. Adjust the limits with `models.quick.max_tool_output_tokens` / `models.deep.max_tool_output_tokens` (or `models.provider_args.<provider>.max_tool_output_tokens`) and the related `max_context_tokens` / `max_context_retries` keys.
 
 Configuration values can also be overridden from the command line:
 
@@ -269,8 +308,26 @@ tradingagents run (--ticker <symbol> | --resume <run_id>)
 
 tradingagents plan [--config <YAML path>] [--set KEY=VALUE ...] [--format table|json] [--output <path>]
 
+tradingagents status --run-id <run_id> [--format text|json] [--output <path>]
+
+tradingagents selftest --suite flow [--format markdown|json] [--output <path>] [--workdir <path>]
+
 tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-unread]
+
+tradingagents evidence {list,show,graph,verify,type-report} ... --task-id <run_id>
+
+tradingagents validation --run-id <run_id> [--role <role_id>] [--format text|json] [--attempt <n>] [--suggest-corrections <path>]
+
+tradingagents adjust --run-id <run_id> [--role <role_id> --ref-id <ref_id> --field <field> --new-value <value> --reason <text>] [--file <path>] [--allow-unverified] [--dry-run]
 ```
+
+See [`docs/user-guide.zh-CN.md`](docs/user-guide.zh-CN.md), [`docs/manual-review.zh-CN.md`](docs/manual-review.zh-CN.md), and [`docs/validation-guide.zh-CN.md`](docs/validation-guide.zh-CN.md) for validation, adjustment, and resume workflows.
+
+## Release Notes and Documentation
+
+- [Release notes index](docs/release-notes/README.md)
+- [v1.0.0 release notes](docs/release-notes/1.0.0.md)
+- [Documentation index](docs/README.md) (Chinese)
 
 ## Project Structure
 
@@ -278,9 +335,10 @@ tradingagents feedback [--runs-dir runs] [--since YYYY-MM-DD] [--until YYYY-MM-D
 config/          Default YAML configuration
 templates/       Built-in analyst and report templates
 i18n/            Domain-organized translations (zh-CN, en-US)
+skills/          Project-level skills for OpenCode agents
 tradingagents/   CLI, orchestration, configuration, roles, data, LLM, and reporting
-docs/            Plugin development guides
-examples/        Graded examples (01_minimal → 09_full_team) — docs + living tests
+docs/            User, development, validation, and release documentation
+examples/        Runnable provider / role / validation-rule / full-team examples
 tests/           Internal test suite + test plugins (excluded from distribution)
 ```
 
@@ -289,16 +347,19 @@ tests/           Internal test suite + test plugins (excluded from distribution)
 This project follows an **Examples-Driven Development** model:
 
 ```bash
-# 1. Mock test (logic verification, no network)
-tradingagents dev test --plugin-dir examples/01_minimal/plugins --ticker AAPL --mock
+# 1. Offline flow regression (no network or LLM)
+tradingagents selftest --suite flow
 
-# 2. Real run (end-to-end with real data/LLM)
-tradingagents run --ticker AAPL --config examples/01_minimal/recipe.yaml --plugin-dir examples/01_minimal/plugins
+# 2. Offline example smoke checks
+python examples/01_minimal_provider/smoke.py
+python examples/03_validation_rule/smoke.py
+
+# 3. Offline example runs (mock provider/LLM, no API key)
+tradingagents run --ticker DEMO --config examples/02_custom_role/config.yaml --plugin-dir examples/02_custom_role
+tradingagents run --ticker DEMO --config examples/04_full_team_simple/config.yaml --plugin-dir examples/04_full_team_simple
 ```
 
-See [Plugin Development Guide](docs/plugin-development.md#10-examples-driven-development-workflow) for the complete workflow, examples catalog, and mock vs real configuration mapping.
-
-## License
+See [`examples/README.md`](examples/README.md) and the [Plugin Development Guide](docs/plugin-development.md#8-runnable-examples) for the example catalog and mock vs real configuration mapping.
 
 ## License
 

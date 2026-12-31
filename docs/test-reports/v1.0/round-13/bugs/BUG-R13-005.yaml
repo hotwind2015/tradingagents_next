@@ -1,0 +1,151 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-005
+title: "Currency-prefixed unit labels ($ billion / $/share / $ million per quarter) are not normalised against evidence-extracted units (billion / per share / million), so direct references are rejected as value_not_found"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_133252_75532f"
+ticker: "JPM"
+lang: "en-US"
+preset: default
+phase: "sentiment_analyst / data_refs unit matching"
+symptom: |
+  JPM first run (en-US) sentiment_analyst rejected 10 direct references as
+  value_not_found although every value exists verbatim in the cited evidence:
+    r_exp_2027_low  116.0  unit "$ billion"               quote "$116 billion"
+    r_exp_2027_high 117.0  unit "$ billion"               quote "$117 billion"
+    r_exp_prior_oct 114.0  unit "$ billion"               quote "roughly $114 billion"
+    r_jpm_price     311.5  unit "$/share"                 quote "$311.50"
+    r_boa_lowbond   496.0  unit "$ billion"               quote "$496 billion"
+    r_jpm_lowbond   275.0  unit "$ billion"               quote "about $275 billion"
+    r_boa_cyber_cost 200.0 unit "$ million per quarter"   quote "$200 Million a Quarter"
+    r_pnc_nii_low   1.0    unit "$ billion"               quote "$1-$1.1 billion"
+    r_pnc_nii_high  1.1    unit "$ billion"               quote "$1-$1.1 billion"
+    r_hyperscaler_gap 595.0 unit "$ billion"              quote "$595 billion"
+    r_pltr_target   262.0  unit "$/share"                 quote "$262 target"
+
+  All closest_matches show relative_diff 0.0 (the value is present in
+  ev-0027); the rejection is a unit-match failure, not a missing value.
+expected: |
+  Unit labels with a currency prefix must normalise to the same unit key as
+  the evidence-extracted unit, so a direct reference verifies:
+    - "$ billion" == "USD billion" == "billion"  (units.yaml already has
+      usd billion / billion usd / billion, but no "$"-prefixed entries)
+    - "$/share"  == "USD/share" == "per share"  (no units.yaml entry)
+    - "$ million per quarter" == "USD million per quarter"
+  This is the same class as BUG-R13-001 (unit-label variants) and must be
+  handled as a family, not one spelling at a time. Where the report language
+  is en-US, "$ billion" is the natural spelling and should not force a
+  wording change that reduces report credibility.
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.data_refs import _unit_key; print(_unit_key('\$ billion'), '|', _unit_key('USD billion'), '|', _unit_key('billion'))"
+    -> $billion | usdbillion | billion
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "import json; d=json.load(open('runs/20261229_133252_75532f/raw/ev-0027.json',encoding='utf-8'))['raw_payload']['articles']; print(d[10]['summary'][:80])"
+    -> JPMorgan now expects 2027 expenses of $116 billion to $117 billion, ...
+evidence:
+  log: runs/20261229_133252_75532f/run.log
+  report: runs/20261229_133252_75532f/outputs/sentiment_analyst.json
+  raw: runs/20261229_133252_75532f/raw/ev-0027.json
+suspected_area: "tradingagents/evidence/data_refs.py::_unit_key / _raw_unit_key / _match_unit_suffix; config/validation/units.yaml"
+classification: validator_false_reject
+manual_adjustment_feasible: 'yes'
+impact: text_only
+owner: program
+created_at: '2026-12-29T23:10:00+08:00'
+notes: |
+  Found by the program session on 2026-12-29 while analysing the JPM run.
+
+  Root cause (verified with a probe): _unit_key("$ billion") == "$billion"
+  while the evidence "$116 billion" is parsed as unit "billion". The keys do
+  not match, so the direct-reference check raises value_not_found. The value
+  is present in the evidence (closest_matches relative_diff 0.0, in_art=True
+  for all 10 refs).
+
+  units.yaml has "usd billion" / "billion usd" / "billion" but NO
+  "$"-prefixed entries, and no "$/share" entry at all.
+
+  classification = validator_false_reject (candidate; pending main-session
+  confirmation): the values are correct and quoted verbatim from the
+  evidence; the failure is a unit-label expression gap on the validator side.
+
+  manual_adjustment_feasible = yes: the test session adjusted the units to
+  "USD billion" / "USD" / "USD million" and the refs verified afterwards
+  (r04/r05/r06/r09/r10/r14 now show unit "USD billion"). However, en-US
+  reports naturally write "$ billion", so forcing the change may reduce
+  credibility; the program-side fix is still warranted.
+
+  Test-session status: already worked around with adjust; the run passed
+  (data_refs 0 rejected across roles; PM attempt 1 with one bounded format
+  repair).
+
+  Deferred to the next bug-fix batch per main-session decision (2026-12-29):
+  do NOT modify tradingagents/ or templates/ while the current batch runs.
+  Verify after the fix that wrong units (e.g. "$ million" vs "$ billion",
+  or % vs ratio) are still rejected.
+
+  Program fix (2026-12-30, after formal unfreeze):
+    - data_refs._unit_key now rewrites a leading "$" to "usd" so
+      "$ billion" == "USD billion" == "billion" (same multiplier),
+      "$/share" == "USD/share", "$ million per quarter" ==
+      "USD million per quarter". Only the currency marker is rewritten; the
+      scale (million/billion) and the rest of the label are preserved, so a
+      wrong scale is still rejected.
+    - _scan_value_with_unit gained two narrow branches:
+      - per-share labels ("$/share" / "USD/share" / "per share") compare the
+        bare currency-prefixed amount ("$311.50") against the per-share label
+        using the prefix currency as the text unit; a scaled amount
+        ("$311.50 million") is not a per-share figure and does not match.
+      - compound period-qualified labels ("$ million per quarter") are compared
+        against the base label after stripping the cadence qualifier; a wrong
+        scale ("$ billion per quarter") still fails.
+    - Added tests/evidence/test_data_refs_currency_units_and_markers.py:
+      test_currency_prefix_units_normalize_to_evidence_units,
+      test_per_share_currency_prefix_matches_bare_price,
+      test_compound_period_qualifier_matches_base_unit (positive + negative:
+      wrong scale / wrong unit / wrong value rejected).
+    - Verification (2026-12-30): targeted tests pass; full pytest 633 passed;
+      selftest --suite flow 11/11 passed.
+    - Status: fixed (program fix landed; awaiting test-session re-verification
+      before fixed_verified).
+
+  Follow-up (2026-12-30, main-session review):
+    - data_refs._unit_key now also normalizes a leading "US$" / "us$" to "usd"
+      ("US$ billion" == "USD billion" == "$ billion", "US$/share" == "$/share");
+      "HK$" stays its own currency (not merged into usd).
+    - Added tests/evidence/test_data_refs_currency_units_and_markers.py::
+      test_us_dollar_prefix_normalizes_like_dollar (positive + negatives:
+      HK$ != USD, wrong scale US$ million vs $ billion rejected).
+    - Cross-currency observation (kept as-is, not a regression): a "$" prefix
+      matches a USD scale label; other currency symbols (€/¥/£) against
+      "USD billion" follow the pre-existing bare/scale matching behavior, not
+      introduced by this fix. Recorded as an observation, no code change.
+    - Verification (2026-12-30): targeted 20 passed; full pytest 635 passed;
+      selftest --suite flow 11/11 passed.
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 09:26] dev fix batch complete; no code/template/config/tests/.env
+  edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_fixes_20261230.py / .txt (114 checks PASS, 0 FAIL) at
+      data_refs.py 09:20 / derived_refs.py 08:52 / record_dates.py 09:19.
+    - Targeted pytest: tests/evidence/test_record_dates.py
+      tests/evidence/test_data_refs_currency_units_and_markers.py
+      tests/evidence/test_data_refs_direction_matrix.py
+      tests/run/test_adjust_multi_field.py tests/evidence/test_data_refs.py
+      -> 113 passed in 7.56s.
+    - JPM 11 first-run cases (values/units/quotes unchanged) all scan True:
+      $116/$117 billion, $114 billion, $311.50/share, $496B ($ billion),
+      $275 billion, $200 million per quarter, $1-$1.1 billion, $595 billion,
+      $262/share.
+    - US$ normalization: key US$ billion == USD billion == $ billion;
+      US$/share == $/share == USD/share; HK$ billion stays distinct (not usd).
+      Probes: US$ billion vs $116 text True; HK$ billion vs $116 text False.
+    - Negatives still rejected: $ million vs $116 billion; $ billion vs
+      $116 million; $/share vs $311.50 million; EUR billion vs $116 billion;
+      HK$ billion vs $116 billion; $/share vs HK$311.50; $/share vs bare
+      311.50; $ shares vs $116 million; 120 billion vs $116 billion.
+    - Observation (per main session, not a regression / no new BUG): "$ billion"
+      scale matching vs €/¥/£ follows pre-existing USD-billion behavior; recorded
+      in round-13 README observations.

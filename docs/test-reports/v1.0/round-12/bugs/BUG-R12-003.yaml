@@ -1,0 +1,62 @@
+# Bug report for docs/test-reports/v1.0/round-12/bugs/
+id: BUG-R12-003
+title: "profit_attribution rule false-positives on numeric substrings and ratio refs: R012 '1.5' matched inside 30637421.59; R110 ratio 2.32715 倍 treated as 2.3 亿"
+status: fixed
+severity: fixable
+run_id: "20261226_025245_bc818b"
+ticker: "002959"
+lang: "zh-CN"
+preset: default
+phase: "analysts"
+symptom: |
+  fundamentals_analyst rule_validation failed with 2 blocking profit_attribution issues and
+  blocked downstream (exit=1):
+  - "R012: narrative labels consolidated net profit 1.5 亿 as 归母净利润"
+  - "R110: narrative labels consolidated net profit 2.3 亿 as 归母净利润"
+  Both are false positives; the narrative is correct:
+  - R012 is data_ref metric "净利润" value 150289513.27 元 (consolidated net income, 1.50 亿).
+    check() formats candidate f"{value:.1f}" = "1.5" and _near_attributable() matches the
+    unbounded substring "归母净利润30637421.5" inside "...当季归母净利润30637421.59元（派生，ev-0002）..."
+    (i.e. "1.5" is part of 30637421.59, a different, attributable number already stated correctly).
+  - R110 is data_ref metric "经营活动净现金/归属母公司的净利润" value 2.32715 unit "倍"
+    (a ratio, basis=consolidated). check() selects refs by "净利润" in metric and _to_yi()
+    defaults unknown unit 倍 to multiplier 1.0 -> treats it as 2.32715 亿元, candidate "2.3",
+    matching the narrative ratio "经营活动净现金/归母净利润2.32715倍".
+expected: |
+  - Number matching must respect numeric token boundaries (do not match "1.5" inside
+    "30637421.59" / "2.3" inside "2.32715").
+  - profit_attribution must only consider profit amount metrics/units (元/万元/亿元/亿/cny...),
+    and must not treat ratio metrics such as "经营活动净现金/归属母公司的净利润" with unit 倍
+    as net profit amounts.
+  Narrative values are correct; rule should return no issues and fundamentals_analyst should not block.
+reproduction:
+  - ".venv/Scripts/python.exe -X utf8 -m tradingagents.cli.main --lang zh-CN validation --run-id 20261226_025245_bc818b"
+  - "fundamentals_analyst.json narrative: '当季归母净利润30637421.59元（派生，ev-0002）' and '经营活动净现金/归母净利润2.32715倍'"
+  - "config/validation_rules/profit_attribution.py: _near_attributable uses rf'归母(?:净利润|净利)?[^。；\\n]{{0,8}}{escaped}' without numeric boundaries; check() filters refs only by '净利润' in metric; _to_yi defaults unknown units to 1.0"
+evidence:
+  log: runs/20261226_025245_bc818b/run.log
+  report: runs/20261226_025245_bc818b/outputs/fundamentals_analyst.json
+  review: ""
+suspected_area: "validation rules (profit_attribution): numeric boundary + ratio/unit filtering"
+impact: text_only
+owner: program
+resolution: |
+  V-071 (implementation session ses_d81a1b762ffeNdb5lVCjGv44ws):
+  config/validation_rules/profit_attribution.py:
+  - _near_attributable applies numeric token boundaries (?<![\d.])... (?![\d.])
+    so "1.5" no longer matches inside "30637421.59" and "2.3" not inside "2.32715".
+  - _is_profit_amount_ref restricts consolidated/attributable refs to net-profit
+    amount metrics and amount units; ratio/rate metrics (slash, 率/同比/环比/增长/
+    增速/占比/倍/每股/ratio/margin/growth/yoy) and non-amount units are skipped.
+  - _to_yi returns None for unknown units (no default 1.0), normalizing unit keys.
+  No adjust or exemption applied; 002959 run can resume and re-validate cached outputs.
+verification: |
+  Implementation: direct rule check on runs/20261226_025245_bc818b cached
+  fundamentals_analyst output -> 0 issues (R012/R110 false positives gone);
+  read-only replay of fundamentals_analyst/research_manager for 600519, 300750,
+  600036, 601138, 300432 also 0 issues (no regression).
+  pytest -q tests/validation tests/evidence/test_data_refs.py
+  tests/cli/test_validation_command.py -> 104 passed; py_compile passed.
+  Test session: resume 20261226_025245_bc818b re-validates cached outputs (see matrix/README).
+created_at: "2026-12-26T11:08:00+08:00"
+resolved_at: "2026-12-26T11:09:08+08:00"

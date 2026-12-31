@@ -1,0 +1,78 @@
+# 多 Reporter 测试配置
+# 演示：单次运行生成多套不同风格的报告
+
+recipe:
+  id: "multi_reporter_test"
+  version: "1.0"
+  description: "测试多 Reporter 并行生成不同风格报告"
+
+team:
+  analysts:
+    - "market_analyst"
+    - "sentiment_analyst"
+    - "news_analyst"
+    - "fundamentals_analyst"
+    - "research_manager"
+    - "trader"
+    - "risk_manager"
+  project_manager: "project_manager"
+
+roles:
+  project_manager:
+    role_id: "project_manager"
+    consumes: []  # 自动消费所有 analyst
+    produces: ["final_report"]
+    template: "project_manager.j2"
+    args:
+      # 多 Reporter 配置：列表格式
+      reporter:
+        # 1. 美股专业版
+        - preset: "us-professional"
+          output_formats: ["md", "html"]
+        
+        # 2. A股专业版 (同数据出不同风格报告)
+        - preset: "cn-professional"
+          output_formats: ["md", "html"]
+        
+        # 3. 自定义精简版 (自定义模板目录)
+        - template_dir: "report/shared/professional"
+          output_suffix: "concise"  # 生成 complete_report.concise.zh-CN.md
+          output_formats: ["md"]
+          overrides:
+            sections:
+              - key: "header"
+                template: "sections/header"
+                required: true
+              - key: "executive_summary"
+                template: "sections/executive_summary"
+                required: true
+              - key: "analyst_views"
+                template: "sections/analyst_views"
+                required: true
+              - key: "risk_reward"
+                template: "sections/risk_reward"
+                required: true
+              - key: "action_plan"
+                template: "sections/action_plan"
+                required: true
+              - key: "evidence_chain"
+                template: "sections/evidence_chain"
+                required: true
+
+# 输出语言
+output:
+  lang: "zh-CN"
+
+# 数据源配置
+data:
+  provider_args:
+    yfinance:
+      timeout: 30
+
+# 模型配置
+models:
+  provider: "openai"
+  deep:
+    temperature: 0.2
+  quick:
+    temperature: 0.1

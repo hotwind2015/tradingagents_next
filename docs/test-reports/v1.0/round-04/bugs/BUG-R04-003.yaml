@@ -1,0 +1,87 @@
+id: BUG-R04-003
+title: "en-US finalize still blocked: analysis_issues gate ignores _issue_addressed, so 10 fully-fixed impact=analysis issues still fail finalize"
+status: fixed
+severity: fixable
+run_id: "20261217_063804_150769"
+ticker: "600036"
+lang: en-US
+preset: default
+phase: finalize
+related_bugs:
+  - BUG-R04-002
+symptom: |
+  After BUG-R04-002 was fixed (literal-replacement matcher now normalizes
+  U+202F/NBSP and Markdown emphasis), replaying the 7 persisted PM
+  literal_replacements against attempts/001/draft.md now applies 7/7 and every
+  10x unit error is corrected. However re-running finalize with the SAME
+  cached PM review still fails.
+
+  Deterministic simulation of finalize_report's gating logic with the real
+  cached review (tests/manual/round-04/xl02_finalize_gate_sim.txt):
+
+    total issues: 10
+    applied replacements: 7 / 7
+    unresolved_high: 0            <- all high issues addressed via _issue_addressed
+    analysis_issues: 10           <- UNCONDITIONAL, ignores _issue_addressed
+    all 10 analysis issues ARE in fixes_issues of applied replacements: True
+
+  In tradingagents/roles/project_manager.py finalize_report():
+
+    unresolved_high = [i for i in issues
+        if severity==high and not self._issue_addressed(...)]   # respects fixes
+    analysis_issues = [i for i in issues if impact=="analysis"]  # DOES NOT
+
+  With TRADINGAGENTS_VALIDATION_BLOCKING=1 (default), `if analysis_issues:`
+  appends "analysis-impacting review issues require user-initiated re-analysis"
+  to errors, so finalize fails even though all 10 issues are fully resolved by
+  the applied, evidence-backed literal replacements (fixes_issues).
+expected: |
+  A user-accepted, evidence-backed fix must be able to clear an impact=analysis
+  review issue. Two consistent options for the program:
+
+  1. Make the analysis_issues gate respect _issue_addressed (same as
+     unresolved_high), so issues fully resolved by applied literal_replacements
+     / section_patches no longer block. The 10 issues here are pure numeric
+     亿元->billion transcription errors already corrected via fixes_issues;
+     the narrative conclusions were not derived from the wrong figures.
+  2. Or provide an explicit sanctioned mechanism for the user to accept the
+     fixes to impact=analysis issues and proceed to finalize, without needing
+     the forbidden global TRADINGAGENTS_VALIDATION_BLOCKING=0 bypass.
+
+  Keep the gate for genuinely unresolved analysis issues.
+reproduction:
+  - "python -m tradingagents.cli.main --lang en-US run --resume 20261217_063804_150769 --config config/default_cn.yaml --set models.deep.request_timeout=600"
+  - "Deterministic: load outputs/project_manager.json fields.issues + literal_replacements, apply_literal_replacements(draft, repls), then compute analysis_issues=[i for i in issues if impact=='analysis'] -> 10 even though all 10 are in fixes_issues of applied replacements."
+evidence:
+  log: runs/20261217_063804_150769/run.log
+  stdout: tests/manual/round-04/R04-XL-02.resume.stdout.log
+  cached_review: runs/20261217_063804_150769/outputs/project_manager.json
+  review_audit: runs/20261217_063804_150769/report/attempts/001/review.json
+  gate_sim: tests/manual/round-04/xl02_finalize_gate_sim.txt
+  issue_replacements: tests/manual/round-04/xl02_issues_replacements.txt
+  matcher_replay: tests/manual/round-04/xl02_replay_fixed.txt
+suspected_area: report finalize gate (tradingagents/roles/project_manager.py finalize_report, analysis_issues)
+impact: analysis
+owner: program
+resolution: |
+  Made the impact=analysis gate in ProjectManager.finalize_report() respect
+  _issue_addressed(), consistent with unresolved_high: an analysis-impacting
+  issue that is covered by an applied section patch or applied literal
+  replacement (via fixes_issues or old text in the issue description) no longer
+  blocks finalize. Issues not covered by any applied fix still fail with the
+  "analysis-impacting review issues require user-initiated re-analysis" error,
+  and the original issues/impact remain recorded in the review audit.
+verification: |
+  - Deterministic replay against the cached review in
+    runs/20261217_063804_150769 (draft attempts/001/draft.md + outputs/project_manager.json):
+    10 issues, 7/7 literal replacements applied, unresolved_high=0,
+    unresolved_analysis=0 (all 10 issues i-0001..i-0010 addressed via fixes_issues),
+    final text no longer contains "230 billion CNY".
+  - Added regression tests: analysis-impact issue addressed by an applied
+    literal replacement finalizes successfully; unaddressed analysis-impact
+    issue still fails in blocking mode and is suppressed in validation-only mode.
+  - `.venv/Scripts/python.exe -m pytest -q tests/report/test_literal_replacements.py tests/report/test_adjustment_log.py tests/report/test_langgraph_generator.py tests/roles/test_pm_orchestration.py` -> 92 passed.
+  - py_compile passed for project_manager.py.
+  - No run outputs were hand-edited; run still needs test-session resume/finalize.
+created_at: "2026-12-17T15:55:00+08:00"
+resolved_at: "2026-12-17T16:30:00+08:00"

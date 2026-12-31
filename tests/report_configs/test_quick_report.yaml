@@ -1,0 +1,45 @@
+# 快速测试报告配置 - 仅运行 market_analyst（仅需技术指标数据）
+
+recipe:
+  id: "test_quick_report"
+  version: "1.0"
+  description: "快速测试报告生成 - 仅运行 market_analyst"
+
+team:
+  analysts:
+    - "market_analyst"
+  project_manager: "project_manager"
+
+roles:
+  project_manager:
+    role_id: "project_manager"
+    consumes: []
+    produces: ["final_report"]
+    template: "project_manager.j2"
+    args:
+      internal_report_generation: true
+      reporters:
+        - role_id: "report_generator"
+          preset: "us-simple"
+          template_dir: "templates/report/us/simple"
+          output_formats: ["md", "html"]
+
+  # report_generator 由 PM 内部处理，不再作为单独角色
+
+output:
+  lang: "zh-CN"
+
+data:
+  provider_args:
+    yfinance:
+      timeout: 30
+
+models:
+  provider: "openai"
+  deep:
+    temperature: 0.2
+  quick:
+    temperature: 0.1
+    timeout: 300
+  provider_args:
+    openai: {"request_timeout":300}  

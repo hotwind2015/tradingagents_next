@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from tradingagents.evidence.record_dates import records_date_span
+from tradingagents.utils import get_i18n
 from tradingagents.models.evidence import EvidenceItem, EvidenceManifest
 
 logger = logging.getLogger("tradingagents.evidence.indexer")
@@ -248,16 +250,22 @@ class EvidenceIndexer:
         raw_description = ""
 
         if not raw_file.is_file():
-            load_error = f"raw evidence file not found: {raw_ref}"
+            load_error = get_i18n().t(
+                    "evidence.indexer.raw_file_not_found", path=raw_ref
+                )
         else:
             try:
                 loaded = json.loads(raw_file.read_text(encoding="utf-8"))
                 if not isinstance(loaded, dict):
-                    raise ValueError("raw evidence file must contain a JSON object")
+                    raise ValueError(
+                        get_i18n().t("evidence.indexer.raw_object_required")
+                    )
                 raw_data = loaded
                 raw_payload = raw_data.get("raw_payload", raw_data)
                 if not isinstance(raw_payload, dict):
-                    raise ValueError("raw_payload must be a JSON object")
+                    raise ValueError(
+                        get_i18n().t("evidence.indexer.payload_object_required")
+                    )
                 payload = raw_payload
                 available_fields = list(payload)
                 csv_value = payload.get("csv")
@@ -276,8 +284,16 @@ class EvidenceIndexer:
                 if isinstance(description, str):
                     raw_description = description
             except (OSError, json.JSONDecodeError, ValueError) as exc:
-                load_error = f"failed to load {raw_ref}: {exc}"
-                logger.warning("Evidence %s could not be indexed: %s", item.evidence_id, exc)
+                load_error = get_i18n().t(
+                    "evidence.indexer.load_failed", path=raw_ref, error=exc
+                )
+                logger.warning(
+                    get_i18n().t(
+                        "evidence.indexer.index_failed",
+                        evidence_id=item.evidence_id,
+                        error=exc,
+                    )
+                )
 
         params = dict(item.params)
         coverage = _coverage(payload, params, csv_value=payload.get("csv"))
@@ -430,6 +446,27 @@ def _coverage(
                 start_date = start_date or first_row.get(date_column)
                 end_date = end_date or last_row.get(date_column)
             records = records if records is not None else row_count
+
+    # 顶层 JSON 记录列表（V-006 / V-014）：显式日期优先，仅填补空缺的覆盖元数据。
+    spans: list[tuple[str, str, Any, Any]] = []
+    record_count = 0
+    for value in payload.values():
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(item, dict) for item in value[:5])
+        ):
+            record_count += len(value)
+            span = records_date_span(value)
+            if span is not None:
+                spans.append(span)
+    if spans:
+        if not start_date:
+            start_date = min(spans, key=lambda item: item[0])[2]
+        if not end_date:
+            end_date = max(spans, key=lambda item: item[1])[3]
+    if records is None and record_count:
+        records = record_count
 
     return {
         "start_date": start_date,

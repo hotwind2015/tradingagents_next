@@ -8,17 +8,92 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
-_CITATION_PATTERN = re.compile(r"\b(ev-[A-Za-z0-9_-]+)\b")
-_CITATION_RANGE_PATTERN = re.compile(r"^ev-(\d+)-(\d+)$")
+from tradingagents.report.adjustment_log import strip_adjustment_log
+
+# 证据引用可能写成 ``ev-0001``、``ev-0008-14``（范围）或
+# ``ev-0002/03``（斜杠简写）。``\b`` 会把紧贴中文的 ``ev-0008-14仅...``
+# 截断成 ``ev-0008-``，因此改用显式边界：只排除 ASCII 字母数字和下划线。
+_CITATION_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(ev-[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*)(?![A-Za-z0-9])"
+)
+# 模型可能把证据引用的 ASCII 连字符输出为 Unicode 变体（如 U+2011
+# NON-BREAKING HYPHEN），导致全部 ev-XXXX 漏识别。只在引用解析时归一化，
+# 不改写报告正文。
+_CITATION_TEXT_TRANSLATION = str.maketrans(
+    {
+        "\u2010": "-",  # hyphen
+        "\u2011": "-",  # non-breaking hyphen
+        "\u2012": "-",  # figure dash
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2015": "-",  # horizontal bar
+        "\u2212": "-",  # minus sign
+        "\ufe63": "-",  # small hyphen-minus
+        "\uff0d": "-",  # fullwidth hyphen-minus
+        "\u202f": " ",  # narrow no-break space
+    }
+)
+# 报告正文中的 shorthand 会重复 ev- 前缀（ev-0001-ev-0003 / ev-0001/ev-0002）。
+_REPEATED_EV_PREFIX_PATTERN = re.compile(r"(?i)([/-])ev-")
+
+
+def _citation_tokens(text: str) -> list[str]:
+    """归一化 Unicode 连字符后提取引用 token，不修改原文。"""
+    normalized = (text or "").translate(_CITATION_TEXT_TRANSLATION)
+    return _CITATION_PATTERN.findall(normalized)
+
+
+def _strip_repeated_ev_prefixes(token: str) -> str:
+    """把 ``ev-0001-ev-0003`` 归一为 ``ev-0001-0003``，斜杠列表同理。"""
+    body = token[3:] if token.lower().startswith("ev-") else token
+    body = _REPEATED_EV_PREFIX_PATTERN.sub(r"\1", body)
+    return "ev-" + body
+
+
+_CITATION_ID_PATTERN = re.compile(r"^ev-\d+$")
+_CITATION_RANGE_PATTERN = re.compile(r"^(\d+)-(\d+)$")
+_PLACEHOLDER_SEGMENT_PATTERN = re.compile(
+    r"^(?:[Xx*?]{2,}|[Nn]{2,}|0+[Xx]+|[Xx]+0+)$"
+)
+_MAX_CITATION_RANGE = 200
 _HEADING_PATTERN = re.compile(r"(?m)^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _CLAUSE_SPLIT_PATTERN = re.compile(r"[。！？!?;；\n]")
 _SECTION_NUMBER_PATTERN = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)(?![\d.])")
 _HEADING_NUMBER_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)+)")
+_HEADING_SECTION_NUMBER_PATTERN = re.compile(
+    r"^\s*(\d+(?:\.\d+)*)(?:[.、:：)）\-\s]|$)"
+)
+_REQUIRED_SECTION_NUMBER_PATTERN = re.compile(r"^\d+(?:\.\d+)*$")
 
 _LITERAL_SCOPES = {"section", "context", "report"}
 _LITERAL_OCCURRENCES = {"all", "first"}
+_SECTION_PATCH_MIN_BODY_CHARS = 400
+_SECTION_PATCH_MIN_RETENTION = 0.5
+# Models often emit ASCII spaces or omit Markdown emphasis when quoting the
+# draft. Normalize these presentation-only differences while locating `old`,
+# then map matches back to the original text so replacements preserve the
+# report's actual characters.
+_LITERAL_SPACE_TRANSLATION = str.maketrans(
+    {
+        "\u00a0": " ",  # no-break space
+        "\u2000": " ",
+        "\u2001": " ",
+        "\u2002": " ",
+        "\u2003": " ",
+        "\u2004": " ",
+        "\u2005": " ",
+        "\u2006": " ",
+        "\u2007": " ",
+        "\u2008": " ",
+        "\u2009": " ",
+        "\u200a": " ",
+        "\u202f": " ",  # narrow no-break space
+        "\u205f": " ",
+        "\u3000": " ",
+    }
+)
 
 _NEGATION_MARKERS = (
     "不",
@@ -99,29 +174,184 @@ def find_forbidden_terms(
     return sorted(set(hits))
 
 
-def _expand_citation_token(token: str) -> list[str]:
-    """Expand a numeric range like ``ev-0014-0024`` into individual IDs."""
-    match = _CITATION_RANGE_PATTERN.match(token)
-    if not match:
-        return [token]
-    start_text, end_text = match.groups()
+def _expand_numeric_range(start_text: str, end_text: str) -> list[str]:
     start = int(start_text)
     end = int(end_text)
     if start > end:
         start, end = end, start
     width = max(len(start_text), len(end_text))
-    if end - start > 100:
-        return [f"ev-{start:0{width}d}", f"ev-{end:0{width}d}"]
+    if end - start > _MAX_CITATION_RANGE:
+        return []
     return [f"ev-{value:0{width}d}" for value in range(start, end + 1)]
+
+
+def _expand_citation_cluster(token: str) -> list[str]:
+    """Expand one citation token or shorthand cluster into evidence IDs.
+
+    Supported forms:
+
+    - ``ev-0001`` — a single ID.
+    - ``ev-0008-14`` / ``ev-0008-0014`` — a numeric range.
+    - ``ev-0002/03`` / ``ev-0015/16/17/24/25`` — slash shorthand, where the
+      first segment defines the ID width and the rest are relative numbers.
+    - ``ev-0001-ev-0003`` / ``ev-0001/ev-0002/ev-0003`` — repeated ``ev-``
+      prefixes (also after Unicode hyphen normalization) are stripped first.
+
+    Tokens that cannot be expanded are returned unchanged so that
+    ``validate_report`` reports them instead of silently dropping citations.
+    """
+    token = _strip_repeated_ev_prefixes(token)
+    body = token[3:]
+    head, _, tail = body.partition("/")
+    rest = tail.split("/") if tail else []
+
+    range_match = _CITATION_RANGE_PATTERN.fullmatch(head)
+    if range_match and not rest:
+        expanded = _expand_numeric_range(*range_match.groups())
+        return expanded or [token]
+
+    if not head.isdigit():
+        return [token]
+    width = len(head)
+    ids = [f"ev-{int(head):0{width}d}"]
+    for part in rest:
+        if not part.isdigit():
+            return [token]
+        ids.append(f"ev-{int(part):0{width}d}")
+    return ids
+
+
+def _is_citation_placeholder(token: str) -> bool:
+    """Return True for template placeholders such as ``ev-XXXX``.
+
+    Reports sometimes explain the citation convention with a literal
+    placeholder (``证据引用采用 ev-XXXX 逐条标注``). That is not a citation and
+    must not be reported as a malformed evidence ID.
+    """
+    body = token[3:] if token.startswith("ev-") else token
+    return any(
+        _PLACEHOLDER_SEGMENT_PATTERN.fullmatch(segment)
+        for segment in re.split(r"[/-]", body)
+        if segment
+    )
+
+
+def find_malformed_citation_tokens(text: str) -> list[str]:
+    """Return citation tokens that are neither ``ev-<digits>`` nor expandable."""
+    malformed: list[str] = []
+    for token in _citation_tokens(text):
+        if _is_citation_placeholder(token):
+            continue
+        expanded = _expand_citation_cluster(token)
+        if len(expanded) == 1 and expanded[0] == token and not _CITATION_ID_PATTERN.match(token):
+            if token not in malformed:
+                malformed.append(token)
+    return malformed
+
+
+def find_placeholder_citation_tokens(text: str) -> list[str]:
+    """Return template placeholders such as ``ev-XXXX`` used in writing notes.
+
+    These are not evidence IDs, but they are also not hard citation errors.
+    Callers surface them as manual-review notes so a human can confirm the
+    report is only explaining its citation convention.
+    """
+    return [
+        token
+        for token in _citation_tokens(text)
+        if _is_citation_placeholder(token)
+    ]
+
+
+def citation_review_notes(text: str) -> list[str]:
+    """Return non-blocking manual-review notes for citation placeholders."""
+    placeholders = sorted(
+        set(find_placeholder_citation_tokens(strip_adjustment_log(text)))
+    )
+    if not placeholders:
+        return []
+    return [
+        "manual review: template citation placeholder(s) "
+        + ", ".join(placeholders)
+        + " appear in the report; confirm they are writing notes rather than "
+        "missing evidence IDs"
+    ]
 
 
 def extract_citation_ids(text: str) -> list[str]:
     """Return evidence IDs cited in ``text``, in first-seen order."""
     seen: dict[str, None] = {}
-    for token in _CITATION_PATTERN.findall(text or ""):
-        for evidence_id in _expand_citation_token(token):
+    for token in _citation_tokens(text):
+        if _is_citation_placeholder(token):
+            continue
+        for evidence_id in _expand_citation_cluster(token):
             seen.setdefault(evidence_id, None)
     return list(seen)
+
+
+def report_fixes_from_rule_issues(
+    rule_validation: Mapping[str, Any] | None,
+    report_text: str | None = None,
+) -> list[dict[str, Any]]:
+    """Turn report-stage rule ``details`` into literal-replacement fixes.
+
+    The resulting records use the same schema as PM ``literal_replacements`` so
+    the CLI and a later UI can review or apply them without a second format.
+    When ``report_text`` is supplied, ``expected_occurrences`` is recomputed
+    against the actual text; a suggestion whose old value no longer exists is
+    skipped instead of asking the applier to fail.
+    """
+    fixes: list[dict[str, Any]] = []
+    for index, issue in enumerate(
+        (rule_validation or {}).get("issues") or [], start=1
+    ):
+        details = issue.get("details") or {}
+        old = str(details.get("old") or "")
+        new = str(details.get("new") or "")
+        if not old or not new or old == new:
+            continue
+        context_before = str(details.get("context_before") or "")
+        context_after = str(details.get("context_after") or "")
+        if context_before or context_after:
+            scope: dict[str, Any] = {
+                "mode": "context",
+                "context_before": context_before,
+                "context_after": context_after,
+                "occurrence": "all",
+            }
+        else:
+            scope = {"mode": "report", "occurrence": "all"}
+        expected = details.get("occurrences")
+        expected = int(expected) if expected else None
+        if report_text is not None:
+            matches = _find_scope_matches(report_text, old, scope)
+            if expected is None or len(matches) != expected:
+                # The stored context only covered part of the occurrences;
+                # fall back to a report-wide fix so every bad value is covered.
+                scope = {"mode": "report", "occurrence": "all"}
+                matches = _find_scope_matches(report_text, old, scope)
+            if not matches:
+                continue
+            expected = len(matches)
+        fixes.append(
+            {
+                "id": f"fix-report-{index:03d}",
+                "source_rule": issue.get("rule_id"),
+                "scope": scope,
+                "old": old,
+                "new": new,
+                "expected_occurrences": expected,
+                "evidence_ids": list(details.get("evidence_ids") or []),
+                "reason": issue.get("message"),
+                "fixes_issues": [],
+            }
+        )
+    return fixes
+
+
+def _heading_section_number_matches(required: str, heading: str) -> bool:
+    match = _HEADING_SECTION_NUMBER_PATTERN.match(heading or "")
+    return bool(match and match.group(1) == required)
 
 
 def validate_report(
@@ -133,15 +363,23 @@ def validate_report(
 ) -> list[str]:
     """Return deterministic validation errors for a report draft or final report."""
     errors: list[str] = []
-    text = report or ""
+    text = strip_adjustment_log(report or "")
     if not text.strip():
         return ["report is empty"]
 
-    headings = [
-        heading.strip().casefold()
-        for _, heading in _HEADING_PATTERN.findall(text)
+    heading_texts = [
+        heading.strip() for _, heading in _HEADING_PATTERN.findall(text)
     ]
+    headings = [heading.casefold() for heading in heading_texts]
     for title in required_sections:
+        required = str(title).strip()
+        if _REQUIRED_SECTION_NUMBER_PATTERN.fullmatch(required):
+            if not any(
+                _heading_section_number_matches(required, heading)
+                for heading in heading_texts
+            ):
+                errors.append(f"missing required section: {title}")
+            continue
         alternatives = [
             part.strip() for part in str(title).split("|") if part.strip()
         ]
@@ -154,10 +392,15 @@ def validate_report(
 
     valid_ids = set(evidence_ids)
     citations = set(extract_citation_ids(text))
-    invalid_citations = sorted(citations - valid_ids)
+    malformed = find_malformed_citation_tokens(text)
+    if malformed:
+        errors.append(
+            "unrecognized citation format: " + ", ".join(sorted(malformed))
+        )
+    invalid_citations = sorted(citations - valid_ids - set(malformed))
     if invalid_citations:
         errors.append("unknown evidence citations: " + ", ".join(invalid_citations))
-    if valid_ids and not citations:
+    if valid_ids and not (citations - set(malformed)):
         errors.append("report has no evidence citations")
 
     forbidden_hits = find_forbidden_terms(text, forbidden_terms)
@@ -238,11 +481,55 @@ def _section_bounds(
     return match.start(), end, match
 
 
+def _section_subheadings(text: str) -> set[str]:
+    """Return normalized heading titles inside a section body."""
+    return {
+        heading.strip().casefold()
+        for _, heading in _HEADING_PATTERN.findall(text or "")
+        if heading.strip()
+    }
+
+
+def _section_patch_destructive_reason(old_body: str, new_body: str) -> str:
+    """Explain why a section replacement would drop too much content.
+
+    A PM section patch replaces the whole body under a heading. Models sometimes
+    return only the subsection they meant to edit, which silently deletes the
+    rest of the section. Reject such patches so finalize cannot publish a
+    truncated report; the review must resend the full section or use a literal
+    replacement for a small edit.
+    """
+    old_text = (old_body or "").strip()
+    new_text = (new_body or "").strip()
+    old_length = len(old_text)
+    new_length = len(new_text)
+    if old_length >= _SECTION_PATCH_MIN_BODY_CHARS and (
+        new_length < old_length * _SECTION_PATCH_MIN_RETENTION
+    ):
+        return (
+            f"replacement keeps {new_length} of {old_length} characters "
+            f"(< {int(_SECTION_PATCH_MIN_RETENTION * 100)}%)"
+        )
+    lost = sorted(_section_subheadings(old_text) - _section_subheadings(new_text))
+    if len(lost) >= 2:
+        return "replacement drops subsections: " + ", ".join(lost[:5])
+    return ""
+
+
 def apply_section_patches_detailed(
     report: str,
     patches: Sequence[Mapping[str, object]],
+    *,
+    strict: bool = True,
 ) -> tuple[str, list[dict[str, object]]]:
-    """Apply section patches and return per-patch audit details."""
+    """Apply section patches and return per-patch audit details.
+
+    In strict mode a destructive patch raises ``ValueError`` so a caller cannot
+    publish a truncated section. With ``strict=False`` the patch is recorded as
+    ``rejected`` and the section is left unchanged, which lets finalize keep the
+    audit trail and fail with a normal validation error instead of aborting
+    before attempt history is written.
+    """
     updated = report or ""
     results: list[dict[str, object]] = []
     for patch in patches:
@@ -269,6 +556,8 @@ def apply_section_patches_detailed(
                 {
                     "section": section,
                     "status": "appended",
+                    "old_excerpt": "",
+                    "new_excerpt": replacement.strip()[:200],
                     "before_sha256": before_digest,
                     "after_sha256": _sha256(updated),
                 }
@@ -276,6 +565,28 @@ def apply_section_patches_detailed(
             continue
 
         _, end, match = bounds
+        old_body = updated[match.end() : end].strip()
+        destructive = _section_patch_destructive_reason(old_body, replacement)
+        if destructive:
+            message = (
+                f"section patch for {section!r} is too destructive: {destructive}. "
+                "Return the complete corrected section body, or use a literal "
+                "replacement for a small edit."
+            )
+            if strict:
+                raise ValueError(message)
+            results.append(
+                {
+                    "section": section,
+                    "status": "rejected",
+                    "error": message,
+                    "old_excerpt": old_body[:200],
+                    "new_excerpt": replacement.strip()[:200],
+                    "before_sha256": before_digest,
+                    "after_sha256": before_digest,
+                }
+            )
+            continue
         updated = (
             updated[: match.end()]
             + "\n\n"
@@ -287,6 +598,8 @@ def apply_section_patches_detailed(
             {
                 "section": section,
                 "status": "applied",
+                "old_excerpt": old_body[:200],
+                "new_excerpt": replacement.strip()[:200],
                 "before_sha256": before_digest,
                 "after_sha256": _sha256(updated),
             }
@@ -335,6 +648,11 @@ def normalize_literal_replacements(
         if old == new:
             raise ValueError(
                 f"literal replacement #{index} has identical old and new text"
+            )
+        if old in new:
+            raise ValueError(
+                f"literal replacement #{index} new text contains the old text; "
+                "replace the old line instead of duplicating it"
             )
 
         scope_raw = item.get("scope")
@@ -444,23 +762,121 @@ def _replacement_scope(replacement: Mapping[str, object]) -> dict[str, object]:
     return {"mode": "report", "occurrence": "all"}
 
 
+class _LiteralMatch:
+    """Match span mapped back to the original report text."""
+
+    __slots__ = ("_start", "_end", "norm_start", "norm_end")
+
+    def __init__(
+        self,
+        start: int,
+        end: int,
+        norm_start: int,
+        norm_end: int,
+    ) -> None:
+        self._start = start
+        self._end = end
+        self.norm_start = norm_start
+        self.norm_end = norm_end
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+
+def _is_literal_emphasis_marker(text: str, index: int) -> bool:
+    char = text[index]
+    if char == "*":
+        return True
+    if char != "_":
+        return False
+    previous = text[index - 1] if index > 0 else ""
+    following = text[index + 1] if index + 1 < len(text) else ""
+    if previous == "_" or following == "_":
+        return True
+    # Preserve underscores inside identifiers such as ``foo_bar``.
+    return not (previous.isalnum() and following.isalnum())
+
+
+def _normalize_literal_match_text(
+    text: str,
+) -> tuple[str, list[int], set[int]]:
+    """Normalize presentation-only differences for literal matching.
+
+    Returns the normalized text, a mapping from normalized character index to
+    original character index, and the original indices dropped as Markdown
+    emphasis markers. Spaces are translated one-to-one, so their indices stay
+    aligned.
+    """
+    translated = text.translate(_LITERAL_SPACE_TRANSLATION)
+    chars: list[str] = []
+    positions: list[int] = []
+    dropped: set[int] = set()
+    for index, char in enumerate(translated):
+        if char in {"*", "_"} and _is_literal_emphasis_marker(text, index):
+            dropped.add(index)
+            continue
+        chars.append(char)
+        positions.append(index)
+    return "".join(chars), positions, dropped
+
+
+def _find_literal_matches(text: str, old: str) -> list[_LiteralMatch]:
+    """Find ``old`` in ``text`` ignoring Unicode spaces and Markdown emphasis."""
+    if not text or not old:
+        return []
+    normalized_text, positions, dropped = _normalize_literal_match_text(text)
+    normalized_old, _, _ = _normalize_literal_match_text(old)
+    if not normalized_old:
+        return []
+    matches: list[_LiteralMatch] = []
+    for match in re.finditer(re.escape(normalized_old), normalized_text):
+        norm_start, norm_end = match.start(), match.end()
+        if norm_end <= norm_start:
+            continue
+        start = positions[norm_start]
+        end = positions[norm_end - 1] + 1
+        # Include emphasis markers immediately wrapping the matched span so a
+        # replacement does not leave unbalanced ``**`` markers behind.
+        while start > 0 and (start - 1) in dropped:
+            start -= 1
+        while end < len(text) and end in dropped:
+            end += 1
+        matches.append(_LiteralMatch(start, end, norm_start, norm_end))
+    return matches
+
+
+def literal_text_contains(text: str, old: str) -> bool:
+    """Return whether ``old`` occurs in ``text`` under literal-match rules."""
+    return bool(_find_literal_matches(text or "", old or ""))
+
+
 def _find_scope_matches(
     text: str,
     old: str,
     scope: Mapping[str, object],
-) -> list[re.Match[str]]:
-    matches = list(re.finditer(re.escape(old), text))
+) -> list[_LiteralMatch]:
+    matches = _find_literal_matches(text, old)
     if str(scope.get("mode") or "report") != "context":
         return matches
-    before = str(scope.get("context_before") or "")
-    after = str(scope.get("context_after") or "")
-    filtered: list[re.Match[str]] = []
+    normalized_text, _, _ = _normalize_literal_match_text(text)
+    before = _normalize_literal_match_text(
+        str(scope.get("context_before") or "")
+    )[0]
+    after = _normalize_literal_match_text(
+        str(scope.get("context_after") or "")
+    )[0]
+    filtered: list[_LiteralMatch] = []
     for match in matches:
-        if before and not text[max(0, match.start() - len(before)) : match.start()].endswith(
-            before
-        ):
+        if before and not normalized_text[
+            max(0, match.norm_start - len(before)) : match.norm_start
+        ].endswith(before):
             continue
-        if after and not text[match.end() : match.end() + len(after)].startswith(after):
+        if after and not normalized_text[
+            match.norm_end : match.norm_end + len(after)
+        ].startswith(after):
             continue
         filtered.append(match)
     return filtered
@@ -492,6 +908,16 @@ def apply_literal_replacements(
     for index, replacement in enumerate(replacements, start=1):
         updated, result = _apply_literal_replacement(updated, replacement, index)
         results.append(result)
+    # ``occurrence="all"`` leftovers must be judged on the final report after
+    # every replacement has been applied: a PM review may cover the same old
+    # text with one section-scoped replacement per containing section, and an
+    # earlier step must not be failed for copies a later step removes.
+    for result in results:
+        if result.get("status") == "applied" and result.get("occurrence") == "all":
+            old = str(result.get("old") or "")
+            result["remaining_outside_scope"] = len(
+                _find_literal_matches(updated, old)
+            )
     return updated, results
 
 
@@ -565,6 +991,7 @@ def _apply_literal_replacement(
     result["status"] = "applied"
     if occurrence == "all":
         result["remaining_outside_scope"] = max(
-            0, updated.count(old) - remaining
+            0,
+            len(_find_literal_matches(updated, old)) - remaining,
         )
     return updated, result

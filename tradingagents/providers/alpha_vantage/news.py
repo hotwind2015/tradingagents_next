@@ -68,13 +68,18 @@ class AlphaVantageNewsProvider:
             articles = self._parse_news_response(response, symbol)
 
             if not articles:
-                summary = f"No news found for {symbol} between {start_date} and {end_date}"
-            else:
-                summary = i18n.t(
-                    "providers.alpha_vantage.news.news_summary",
-                    ticker=symbol,
-                    count=len(articles),
+                logger.info(
+                    "No Alpha Vantage news found for %s between %s and %s; skipping evidence",
+                    symbol,
+                    start_date,
+                    end_date,
                 )
+                return results
+            summary = i18n.t(
+                "providers.alpha_vantage.news.news_summary",
+                ticker=symbol,
+                count=len(articles),
+            )
 
             return [RawEvidence(
                 evidence_type="news_raw",
@@ -116,14 +121,18 @@ class AlphaVantageNewsProvider:
             articles = self._parse_news_response(response, "GLOBAL")
 
             if not articles:
-                summary = f"No global news found between {start_date} and {as_of_date}"
-            else:
-                summary = i18n.t(
-                    "providers.alpha_vantage.news.global_news_summary",
-                    start_date=start_date,
-                    end_date=as_of_date,
-                    count=len(articles),
+                logger.info(
+                    "No Alpha Vantage global news found between %s and %s; skipping evidence",
+                    start_date,
+                    as_of_date,
                 )
+                return results
+            summary = i18n.t(
+                "providers.alpha_vantage.news.global_news_summary",
+                start_date=start_date,
+                end_date=as_of_date,
+                count=len(articles),
+            )
 
             return [RawEvidence(
                 evidence_type="global_news_raw",

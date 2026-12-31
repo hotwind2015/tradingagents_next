@@ -1,0 +1,98 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-019
+title: "adjust --file cannot clear formula/inputs: multi-field list values are str()-ified ('[]') and empty inputs raise errors.adjust.inputs_empty, so a model_error derived count ref cannot be corrected into a direct count reference"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_053534_37df35"
+ticker: "600276"
+lang: "zh-CN"
+preset: default
+phase: "sentiment_analyst / adjust tool (manual correction)"
+symptom: |
+  600276 sentiment_analyst ref_news_sample_size was rejected as
+  derived_unverified / dimension_mismatch:
+      value 20, unit "条", formula "20", inputs ["n_articles=20"],
+      source_path "articles", evidence_ids ["ev-0028"], quote ""
+  Classification is model_error: the ref is a manual count of the articles
+  array length and should not carry a derived formula. The correct manual fix
+  is to delete formula/inputs and keep value/unit/source_path/basis, which
+  validate_data_refs accepts as partial + warning warn_count_array_length.
+  The test session tried adjust --file with fields {"formula": "", "inputs": []}
+  and it failed:
+    - apply_adjustment_file line 561 converted every multi-field value with
+      str(value), so [] became the string "[]";
+    - _coerce_new_value("inputs", ...) split "[]" into ["[]"] (non-empty),
+      and an empty string raised errors.adjust.inputs_empty;
+    - the ref ended up as formula="" + inputs=["[]"] -> missing_formula.
+expected: |
+  adjust --file should be able to clear formula and inputs: inputs may be
+  given as an empty string, blank text, an empty list/tuple or null and is
+  stored as [], while non-empty list/tuple items are kept as text. A ref with
+  formula "" and inputs [] normalizes to a direct count ref and validates as
+  partial (not rejected). A non-empty formula with empty/missing inputs must
+  still be rejected by derived validation (no relaxation of derived checks).
+reproduction:
+  - "adjust --file with fields {\"formula\": \"\", \"inputs\": []} for sentiment_analyst ref_news_sample_size (600276 run 20261230_053534_37df35)"
+  - "multi-field path str()-ifies list values -> inputs=[\"[]\"] -> missing_formula"
+evidence:
+  log: runs/20261230_053534_37df35/run.log
+  report: runs/20261230_053534_37df35/outputs/sentiment_analyst.json
+suspected_area: "tradingagents/run/adjustments.py::_coerce_new_value + apply_adjustment_file multi-field conversion"
+classification: adjust_tool_defect
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+resolution: |
+  Only the adjust tool changed (data_refs validation untouched):
+  - _coerce_new_value(field, new_value) now accepts Any. For "inputs":
+    None / empty string / blank text / empty list or tuple return [];
+    non-empty list or tuple items are stripped and blank items dropped;
+    non-empty strings are still split on comma/semicolon/whitespace.
+  - apply_adjustment_file passes the raw value for "inputs" list/tuple/None
+    instead of str()-ifying it, so [] stays [] (other fields unchanged).
+  - "value" and "evidence_ids" now also str()-convert defensively, keeping
+    single-field CLI behavior unchanged. errors.adjust.inputs_empty key is
+    kept in i18n (no longer raised for empty inputs).
+  A cleared ref (formula "", inputs []) is normalized to a direct count ref
+  and validates as partial + warn_count_array_length.
+verification: |
+  Dev verification 2026-12-30:
+  targeted pytest tests/run/test_adjust_multi_field.py -> 12 passed;
+  full pytest -> 650 passed; selftest --suite flow -> 11/11 passed.
+  Positive test: adjust --file with fields {"formula": "", "inputs": []}
+  on a 20-article count ref -> status applied, fields_applied [formula,
+  inputs], ref_after formula "" / inputs [], validation.status partial,
+  rejected [].
+  Negative test: fields {"formula": "n_articles", "inputs": []} still raises
+  rejected (derived validation not relaxed).
+  Read-only probe on 600276 run 20261230_053534_37df35 (in-memory only, no
+  runs/ write): sentiment_analyst refs with ref_news_sample_size formula=""
+  and inputs=[] -> status partial, rejected [], warning
+  "计数由证据数组长度确认（非逐字数值），已按 partial 处理并记录 warning".
+  Awaiting test session adjust on 600276 ref_news_sample_size + re-validation
+  before status moves to fixed_verified.
+created_at: "2026-12-30T14:10:00+08:00"
+notes: |
+  classification adjust_tool_defect (new category confirmed by the main
+  session for this single case): the failure is in the adjust tool's
+  value coercion, not in data_refs validation. manual_adjustment_feasible
+  is 'no' for the pre-fix tool (adjust could not express "clear"); after the
+  fix the test session performs the adjust and records fixed_verified.
+
+test_session_retest: |
+  Test session re-verification on 2026-12-30 (after dev handoff
+  ho-20261230-145656; no code/template/config/tests/.env edits, no runs/
+  hand-edits, no --allow-unverified):
+    - adjust --file .planning/archive/round-13-test-artifacts-20261230/
+      600276_adjust_sentiment.json --dry-run -> exit 0, preview 1 item:
+      formula '20' -> '', inputs ['n_articles=20'] -> [].
+    - adjust --file (apply) -> exit 0, adj-0001 applied:
+      formula '' / inputs [].
+    - sentiment_analyst re-validation: partial, verified 4 / partial 3 /
+      rejected 0 / exempted 0; ref_news_sample_size partial + warning
+      "计数由证据数组长度确认（非逐字数值），已按 partial 处理并记录 warning；
+      错误长度仍会被拒绝"; rules warning 3 issues, downstream_allowed true.
+    - Note: main session pre-check expected 5/2/0/0, actual is 4/3/0/0
+      (7 refs total: 4 verified + 2 pre-existing threshold-anchor partial
+      ref_sector_outflow_threshold_1229 / ref_margin_buy_threshold_1225 +
+      newly partial ref_news_sample_size); no other ref changed status.

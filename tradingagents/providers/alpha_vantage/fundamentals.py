@@ -171,15 +171,11 @@ class AlphaVantageFundamentalsProvider:
             transactions = data.get("data", []) if isinstance(data, dict) else []
 
             if not transactions:
-                summary = f"No insider transactions reported for symbol '{symbol}'"
-                return [RawEvidence(
-                    evidence_type="insider_raw",
-                    provider=self.provider_id,
-                    method="alpha_vantage_insider_transactions",
-                    params=params,
-                    summary=summary,
-                    raw_payload={"insider_transactions": []}
-                )]
+                logger.info(
+                    "No insider transactions reported for symbol '%s'; skipping evidence",
+                    symbol,
+                )
+                return []
 
             # Convert timestamps for JSON serialization
             for txn in transactions:

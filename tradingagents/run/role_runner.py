@@ -6,6 +6,7 @@ import inspect
 import threading
 from typing import Any
 
+from tradingagents.config.languages import language_prompt_word
 from tradingagents.logging import mark_error_logged
 from tradingagents.models.recipe import RoleSpec
 from tradingagents.roles.base import RoleOutput
@@ -13,6 +14,7 @@ from tradingagents.run.analyst_context import AnalystContext
 from tradingagents.run.context import RunContext
 from tradingagents.run.language_check import warn_if_language_drift
 from tradingagents.validation import run_validation_rules
+from tradingagents.utils import get_i18n
 
 _OUTPUT_LOCK = threading.RLock()
 _BASE_ANALYST_ROLES = {
@@ -164,7 +166,9 @@ class RoleRunner:
     ) -> str:
         """Validate, render, and persist the prompt for a role."""
         prompt_ctx = self.prepare_context(role, role_ctx)
-        prompt_ctx["output_language"] = output_language or self.output_language
+        prompt_ctx["output_language"] = language_prompt_word(
+            output_language or self.output_language
+        )
         prompt_ctx["ticker"] = self.ticker
         try:
             self.renderer.validate_variables(
@@ -234,7 +238,10 @@ class RoleRunner:
                 ),
             )
         raise TypeError(
-            f"Unsupported prepare_context signature: {signature}"
+            get_i18n().t(
+                "errors.unsupported_prepare_context_signature",
+                signature=signature,
+            )
         )
 
     @staticmethod

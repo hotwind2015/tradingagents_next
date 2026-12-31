@@ -22,12 +22,17 @@ def collect_citation_records(
     valid_evidence_ids: set[str],
     logger,
     i18n,
+    final_report: str | None = None,
 ) -> list[tuple[str, str]]:
     """Collect validated ``(evidence_id, section)`` citations.
 
     PM review citations are recorded under ``conclusion``. Each reporter's
     draft-report citations are recorded under that reporter's role ID.
-    Unknown evidence IDs are removed and reported as warnings.
+    When ``final_report`` is supplied, reporter citations are extracted from
+    the final report text (after PM section patches / literal replacements)
+    instead of the draft-stage cached ``report_validation`` so manifest
+    citations stay consistent with the delivered report. Unknown evidence IDs
+    are removed and reported as warnings.
     """
     citations: list[tuple[str, str]] = []
     if pm_output and pm_output.cited_evidence:
@@ -48,20 +53,25 @@ def collect_citation_records(
         )
 
     for reporter_output in reporter_outputs:
-        report_metadata = reporter_output.fields.get("report_metadata") or {}
-        if not isinstance(report_metadata, dict):
-            raise TypeError("Reporter report_metadata must be a mapping")
-        validation = report_metadata.get("report_validation")
-        if validation is None:
-            continue
-        if not isinstance(validation, dict):
-            raise TypeError("Reporter report_validation must be a mapping")
-        cited_ids = validation.get("cited_evidence_ids", [])
-        if not isinstance(cited_ids, list) or not all(
-            isinstance(evidence_id, str) for evidence_id in cited_ids
-        ):
-            raise TypeError("Reporter cited_evidence_ids must be a list of strings")
-        cited_ids = _expand_evidence_ids(cited_ids)
+        if final_report is not None:
+            cited_ids = extract_citation_ids(final_report)
+        else:
+            report_metadata = reporter_output.fields.get("report_metadata") or {}
+            if not isinstance(report_metadata, dict):
+                raise TypeError("Reporter report_metadata must be a mapping")
+            validation = report_metadata.get("report_validation")
+            if validation is None:
+                continue
+            if not isinstance(validation, dict):
+                raise TypeError("Reporter report_validation must be a mapping")
+            cited_ids = validation.get("cited_evidence_ids", [])
+            if not isinstance(cited_ids, list) or not all(
+                isinstance(evidence_id, str) for evidence_id in cited_ids
+            ):
+                raise TypeError(
+                    "Reporter cited_evidence_ids must be a list of strings"
+                )
+            cited_ids = _expand_evidence_ids(cited_ids)
 
         valid_citations = [
             evidence_id

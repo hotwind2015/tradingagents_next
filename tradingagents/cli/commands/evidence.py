@@ -78,10 +78,10 @@ def _load_manifest(runs_dir: str, task_id: str):
     return EvidenceManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
 
 
-def _print_table(headers: list[str], rows: list[list[str]]) -> None:
+def _print_table(headers: list[str], rows: list[list[str]], i18n: I18n) -> None:
     """简单的表格打印"""
     if not rows:
-        print("(empty)")
+        print(i18n.t("cli.subcommands.evidence.empty"))
         return
     col_widths = [len(h) for h in headers]
     for row in rows:
@@ -167,7 +167,8 @@ def run_evidence_command(args: argparse.Namespace, i18n: I18n) -> int:
                 [i18n.t("cli.subcommands.evidence.col_id"), i18n.t("cli.subcommands.evidence.col_type"),
                  i18n.t("cli.subcommands.evidence.col_provider"), i18n.t("cli.subcommands.evidence.col_level"),
                  i18n.t("cli.subcommands.evidence.col_ancestors"), i18n.t("cli.subcommands.evidence.col_summary")],
-                rows
+                rows,
+                i18n,
             )
         return 0
 

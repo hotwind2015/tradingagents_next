@@ -1,0 +1,80 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-014
+title: "Macro series refs with a separate-header unit label ('Index 1982-1984=100', 'Index Jan 2006=100') are rejected as value_not_found because the unit is not adjacent to the quoted number"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_013855_26e948"
+ticker: "KO"
+lang: "en-US"
+preset: default
+phase: "news_analyst / data_refs direct unit matching"
+symptom: |
+  KO news_analyst refs were rejected as value_not_found although the value
+  is verbatim in the quote and the unit label is in the evidence text:
+      macro_cpi_level_337_196:
+        value 337.196, unit "Index 1982-1984=100", period 2026-11-01
+        quote "**Latest:** 337.196 (2026-11-01) | **Change from ...**"
+        evidence ev-0007 ("- Units: Index 1982-1984=100")
+      macro_dollar_index_125_3748:
+        value 125.3748, unit "Index Jan 2006=100", period 2026-12-24
+        quote "**Latest:** 125.3748 (2026-12-24) | ..."
+        evidence ev-0013 ("- Units: Index Jan 2006=100")
+  The unit is registered as a non-adjacent macro header line, not next to the
+  number, so the literal number+unit scan fails.
+expected: |
+  When the ref unit is an unregistered unit label that can be located in the
+  evidence text (normalized case/space), the value appears verbatim as a
+  standalone number in the quote, and the ref period matches the quote date,
+  accept the direct reference as verified. A fabricated unit label, wrong
+  value, wrong period, or a prefix number inside a longer number (337 in
+  337.196) must still be rejected.
+reproduction:
+  - "news_analyst macro_cpi_level_337_196: value 337.196 unit Index 1982-1984=100 quote '**Latest:** 337.196 (2026-11-01) ...'"
+  - "news_analyst macro_dollar_index_125_3748: value 125.3748 unit Index Jan 2006=100 quote '**Latest:** 125.3748 (2026-12-24) ...'"
+evidence:
+  log: runs/20261230_013855_26e948/run.log
+  report: runs/20261230_013855_26e948/outputs/news_analyst.json
+  raw: runs/20261230_013855_26e948/raw/ev-0007.json
+  raw2: runs/20261230_013855_26e948/raw/ev-0013.json
+suspected_area: "tradingagents/evidence/data_refs.py::validate_data_refs direct fallback (_unit_label_in_texts / _value_verbatim_in_quote / _period_matches_quote_dates)"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+resolution: |
+  Added a direct-reference fallback in validate_data_refs: when the normal
+  quote match fails, the unit is NOT a registered unit, the unit label is
+  locatable in the evidence texts (normalized comparison, _unit_label_in_texts),
+  the value appears verbatim in the quote as a standalone number
+  (_value_verbatim_in_quote, digit boundaries so 337 does not match 337.196;
+  thousands separators tolerated), and the ref period matches an explicit
+  date in the quote (_period_matches_quote_dates), the ref is verified.
+  Registered units do not take this fallback.
+verification: |
+  probe 2026-12-30 (KO read-only): macro_cpi_level_337_196 and
+  macro_dollar_index_125_3748 verified; news_analyst 21 verified / 0 rejected.
+  Negative probes: Index 1990=100 not in ev-0007 -> rejected; value 337.476 ->
+  rejected; period 2026-10-01 vs quote 2026-11-01 -> rejected; value 337.0
+  against 337.196 -> rejected.
+  Targeted tests added in tests/evidence/test_data_refs_direct_units_and_counts.py.
+created_at: "2026-12-30T11:20:00+08:00"
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 11:29] second dev fix batch complete; no code/template/config/
+  tests/.env edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_batch2_fixes_20261230.py / .txt -> PASS=48 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_derived_zero_and_basis.py,
+      test_data_refs_direct_units_and_counts.py, test_data_refs_basis_and_per_share.py,
+      test_data_refs_currency_units_and_markers.py, test_data_refs_direction_matrix.py,
+      test_record_dates.py, tests/run/test_adjust_multi_field.py
+      -> 82 passed in 19.00s.
+    - KO run 20261230_013855_26e948 read-only re-validation before adjust:
+      fundamentals 72 verified / 140 partial / 0 rejected (S26 partial +
+      warn_count_array_length); market 51/0/0; news 21/0/0;
+      sentiment 15/0/1 (only ref_001 model_error, Chinese unit 次).
+    - 014 specific: KO macro_cpi_level_337_196 and
+      macro_dollar_index_125_3748 verified; negatives fake unit
+      Index 1990=100, wrong value 337.476, wrong period 2026-10-01, prefix
+      value 337.0 all rejected (value_not_found).

@@ -39,7 +39,15 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
         report = item.get("report") or {}
         metric = report.get("metric")
         label = f"{item.get('ref_id')} {metric}" if metric else str(item.get("ref_id"))
-        message = f"{label}: {item.get('failure_kind') or item.get('reason')}"
+        failure_kind = item.get("failure_kind") or item.get("reason")
+        reason_code = item.get("reason_code")
+        if reason_code and reason_code != failure_kind:
+            message = f"{label}: {failure_kind} [{reason_code}]"
+        else:
+            message = f"{label}: {failure_kind}"
+        reason = item.get("reason")
+        if reason and reason != failure_kind:
+            message += f" ({reason})"
         if item.get("suggestion"):
             message += f" | {item['suggestion']}"
         issues.append(

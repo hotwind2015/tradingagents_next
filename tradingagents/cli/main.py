@@ -12,10 +12,19 @@ from tradingagents.cli.commands.feedback import (
 )
 from tradingagents.cli.commands.plan import add_plan_subparser, run_plan_command
 from tradingagents.cli.commands.run import add_run_subparser, run_run_command
+from tradingagents.cli.commands.selftest import (
+    add_selftest_subparser,
+    run_selftest_command,
+)
+from tradingagents.cli.commands.status import (
+    add_status_subparser,
+    run_status_command,
+)
 from tradingagents.cli.commands.validation import (
     add_validation_subparser,
     run_validation_command,
 )
+from tradingagents.config.languages import normalize_language
 from tradingagents.config.settings import get_env_settings
 from tradingagents.run.orchestrator import Orchestrator
 from tradingagents.utils import I18n, get_i18n, set_i18n
@@ -23,12 +32,13 @@ from tradingagents.utils.debug import set_debug, is_debug
 
 
 def _requested_language(argv: list[str]) -> str:
+    """解析 CLI/环境变量中的语言参数，归一为 canonical 码；未知语言显式报错。"""
     for index, item in enumerate(argv):
         if item == "--lang" and index + 1 < len(argv):
-            return argv[index + 1]
+            return normalize_language(argv[index + 1])
         if item.startswith("--lang="):
-            return item.partition("=")[2]
-    return get_env_settings().lang
+            return normalize_language(item.partition("=")[2])
+    return normalize_language(get_env_settings().lang)
 
 
 def _build_parser(i18n: I18n) -> argparse.ArgumentParser:
@@ -59,12 +69,24 @@ def _build_parser(i18n: I18n) -> argparse.ArgumentParser:
     # 校验结果汇总与修正建议
     add_validation_subparser(subparsers, i18n)
 
+    # 只读流程状态
+    add_status_subparser(subparsers, i18n)
+
+    # 离线流程回归
+    add_selftest_subparser(subparsers, i18n)
+
     return parser
 
 
 def main():
     argv = sys.argv[1:]
-    set_i18n(_requested_language(argv))
+    try:
+        requested_lang = _requested_language(argv)
+    except ValueError as exc:
+        # 与 argparse 参数错误一致的退出码（2），未知语言不静默回退。
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    set_i18n(requested_lang)
     i18n = get_i18n()
     parser = _build_parser(i18n)
     args = parser.parse_args(argv)
@@ -84,6 +106,10 @@ def main():
         sys.exit(run_adjust_command(args, i18n))
     elif args.command == "validation":
         sys.exit(run_validation_command(args, i18n))
+    elif args.command == "status":
+        sys.exit(run_status_command(args, i18n))
+    elif args.command == "selftest":
+        sys.exit(run_selftest_command(args, i18n))
 
 
 if __name__ == "__main__":

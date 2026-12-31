@@ -43,19 +43,58 @@ def _to_float(value):
         return None
 
 
+_RATIO_METRIC_MARKERS = (
+    "/",
+    "／",
+    "率",
+    "同比",
+    "环比",
+    "增长",
+    "增速",
+    "占比",
+    "倍",
+    "每股",
+    "ratio",
+    "margin",
+    "growth",
+    "yoy",
+)
+
+
+def _unit_key(unit) -> str:
+    return re.sub(r"[\s_]+", "", str(unit or "").strip().casefold())
+
+
+_UNIT_TO_YI_KEYS = {_unit_key(key): value for key, value in _UNIT_TO_YI.items()}
+
+
+def _is_profit_amount_ref(ref) -> bool:
+    """Return True only for net-profit amount refs (not ratios/rates)."""
+    metric = str(ref.get("metric") or "").casefold()
+    if any(marker in metric for marker in _RATIO_METRIC_MARKERS):
+        return False
+    unit = _unit_key(ref.get("unit"))
+    return bool(unit) and unit in _UNIT_TO_YI_KEYS
+
+
 def _to_yi(ref):
     value = _to_float(ref.get("value"))
     if value is None:
         return None
-    multiplier = _UNIT_TO_YI.get(str(ref.get("unit") or "").strip().casefold(), 1.0)
+    multiplier = _UNIT_TO_YI_KEYS.get(_unit_key(ref.get("unit")))
+    if multiplier is None:
+        return None
     return value * multiplier
 
 
 def _near_attributable(text: str, number_text: str) -> bool:
     escaped = re.escape(number_text)
+    # Respect numeric token boundaries so "1.5" does not match inside
+    # "30637421.59" and "2.3" does not match inside "2.32715".
+    number = rf"(?<![\d.]){escaped}(?![\d.])"
     patterns = (
-        rf"归母(?:净利润|净利)?[^。；\n]{{0,8}}{escaped}",
-        rf"归属于母公司[^。；\n]{{0,12}}{escaped}",
+        rf"归母(?:净利润|净利)?[^。；\n]{{0,8}}{number}",
+        rf"归属于母公司[^。；\n]{{0,12}}{number}",
     )
     return any(re.search(pattern, text) for pattern in patterns)
 
@@ -73,6 +112,8 @@ def check(ctx: RuleContext) -> list[ValidationIssue]:
         metric = str(ref.get("metric") or "")
         basis = str(ref.get("basis") or "")
         if "净利润" not in metric:
+            continue
+        if not _is_profit_amount_ref(ref):
             continue
         if basis == "consolidated" and "归母" not in metric:
             consolidated.append(ref)

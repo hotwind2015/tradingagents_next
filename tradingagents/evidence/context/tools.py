@@ -15,6 +15,16 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
 from tradingagents.evidence.indexer import EvidenceIndexer, create_indexer
+from tradingagents.evidence.record_dates import (
+    TIME_SERIES_KEYS,
+    is_time_series_records,
+    normalize_date,
+    record_date_key,
+    records_date_range,
+    sort_payload_record_lists,
+    sorted_records_desc,
+)
+from tradingagents.utils import get_i18n
 from tradingagents.models.evidence import EvidenceManifest
 
 
@@ -61,12 +71,12 @@ class GetEvidenceFieldsInput(BaseModel):
     def check_target(self):
         if not self.evidence_id and not self.evidence_ids and not self.evidence_type:
             raise ValueError(
-                "必须提供 evidence_id、evidence_ids 或 evidence_type 之一"
+                get_i18n().t("evidence.tools.target_required")
             )
         if self.evidence_ids and any(
             not item.strip() for item in self.evidence_ids
         ):
-            raise ValueError("evidence_ids 不能包含空字符串")
+            raise ValueError(get_i18n().t("evidence.tools.evidence_ids_empty"))
         return self
 
 
@@ -82,7 +92,7 @@ class GetAnalystOutputInput(BaseModel):
     @model_validator(mode="after")
     def check_role(self):
         if not self.role and not self.role_id:
-            raise ValueError("必须提供 role 或 role_id 参数")
+            raise ValueError(get_i18n().t("evidence.tools.role_required"))
         return self
 
 
@@ -184,8 +194,13 @@ class EvidenceToolContext:
             if len(matching_definitions) > 1:
                 canonical_types = ", ".join(sorted(matching_definitions))
                 raise ValueError(
-                    f"Ambiguous evidence-type aliases for {entry.evidence_type} "
-                    f"from {entry.provider}/{entry.method}: {canonical_types}"
+                    get_i18n().t(
+                        "evidence.tools.ambiguous_aliases",
+                        evidence_type=entry.evidence_type,
+                        provider=entry.provider,
+                        method=entry.method,
+                        canonical_types=canonical_types,
+                    )
                 )
             return list(matching_definitions.values())
         direct_matches = [
@@ -431,15 +446,48 @@ class EvidenceToolContext:
         limit: int,
     ) -> dict[str, Any]:
         requested = {name.casefold() for name in fields}
-        result = {
-            key: value
-            for key, value in payload.items()
-            if key.casefold() in requested and key != "csv"
-        }
+        result: dict[str, Any] = {}
+        record_selections: dict[str, str] = {}
+        record_ranges: dict[str, dict[str, Any]] = {}
+        for key, value in payload.items():
+            if key == "csv" or key.casefold() not in requested:
+                continue
+            if (
+                isinstance(value, list)
+                and value
+                and all(isinstance(item, dict) for item in value[:5])
+                and _is_time_series_records(value)
+            ):
+                rows, selection = _latest_records(value, limit)
+                result[key] = rows
+                record_selections[key] = selection
+                date_range = records_date_range(rows)
+                if date_range is not None:
+                    record_ranges[key] = date_range
+            else:
+                result[key] = value
+        if record_selections:
+            result["records_row_selection"] = (
+                next(iter(set(record_selections.values())))
+                if len(set(record_selections.values())) == 1
+                else "mixed"
+            )
+            result["records_row_selection_by_field"] = record_selections
+        if record_ranges:
+            result["records_date_range_by_field"] = record_ranges
+            distinct = {json.dumps(value, sort_keys=True) for value in record_ranges.values()}
+            if len(distinct) == 1:
+                result["records_date_range"] = next(iter(record_ranges.values()))
         include_all_csv = "csv" in requested
         csv_data = payload.get("csv")
         if isinstance(csv_data, str):
-            columns, rows, total_rows = _parse_csv(csv_data, limit)
+            (
+                columns,
+                rows,
+                total_rows,
+                period_column,
+                row_selection,
+            ) = _parse_csv(csv_data, limit)
             display_names = {
                 column: ("line_item" if column == "" else column)
                 for column in columns
@@ -467,7 +515,9 @@ class EvidenceToolContext:
                 ]
                 result["csv_total_records"] = total_rows
                 result["csv_truncated"] = total_rows > limit
-                result["csv_row_selection"] = "latest"
+                result["csv_row_selection"] = row_selection
+                if period_column:
+                    result["csv_period_column"] = period_column
 
         matched_top_level = {
             key.casefold() for key in payload if key.casefold() in requested
@@ -477,7 +527,7 @@ class EvidenceToolContext:
         unmatched = requested - matched_top_level
         if unmatched:
             nested: dict[str, Any] = {}
-            selected_latest = False
+            nested_selections: dict[str, str] = {}
             for key, value in payload.items():
                 if key == "csv":
                     continue
@@ -493,10 +543,11 @@ class EvidenceToolContext:
                     if not matched:
                         continue
                     if _is_time_series_records(value):
-                        rows = value[-limit:]
-                        selected_latest = True
+                        rows, selection = _latest_records(value, limit)
                     else:
                         rows = value[:limit]
+                        selection = "head"
+                    nested_selections[key] = selection
                     nested[key] = [
                         _select_record_fields(item, matched) for item in rows
                     ]
@@ -510,8 +561,12 @@ class EvidenceToolContext:
                         }
             if nested:
                 result["nested_fields"] = nested
-                if selected_latest:
-                    result["nested_row_selection"] = "latest"
+                if nested_selections:
+                    values = set(nested_selections.values())
+                    result["nested_row_selection"] = (
+                        next(iter(values)) if len(values) == 1 else "mixed"
+                    )
+                    result["nested_row_selection_by_field"] = nested_selections
             if not result or set(result) == {"nested_fields"}:
                 result["available_fields"] = list(payload.keys())
         return result
@@ -524,7 +579,13 @@ class EvidenceToolContext:
         if error:
             return error
         _, payload = entry_payload
-        return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        # 读取时按日期降序返回记录列表（最新在前）；raw 文件与原 payload 不改写。
+        return json.dumps(
+            sort_payload_record_lists(payload),
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
 
     def get_evidence_fields(
         self,
@@ -874,7 +935,11 @@ def create_evidence_tool_context(
     run_path = Path(run_dir)
     manifest_path = run_path / "evidence_manifest.json"
     if not manifest_path.is_file():
-        raise FileNotFoundError(f"Evidence manifest not found: {manifest_path}")
+        raise FileNotFoundError(
+            get_i18n().t(
+                "errors.evidence_manifest_not_found", path=manifest_path
+            )
+        )
     manifest = EvidenceManifest.model_validate_json(
         manifest_path.read_text(encoding="utf-8")
     )
@@ -951,10 +1016,11 @@ def create_evidence_tools(
                 func=context.get_evidence,
                 name="get_evidence",
                 description=(
-                    "Return the complete raw_payload object unchanged from the current run's raw "
+                    "Return the complete raw_payload object from the current run's raw "
                     "directory by evidence_id. No provider is called and the payload is not "
-                    "normalized or truncated; use get_evidence_fields only when selective "
-                    "extraction is desired."
+                    "normalized or truncated. Top-level record lists with a recognizable "
+                    "date column are returned newest-first; the raw file is never modified. "
+                    "Use get_evidence_fields only when selective extraction is desired."
                 ),
                 args_schema=GetEvidenceInput,
             ),
@@ -968,7 +1034,9 @@ def create_evidence_tools(
                     "evidence_type. Use evidence_type plus fields (for example indicator values) "
                     "to retrieve a whole evidence family in one call instead of one call per "
                     "record. Include the literal field 'csv' to return all CSV columns for the "
-                    "latest rows. Results are capped by max_records and CSV rows by limit."
+                    "latest rows. Results are capped by max_records and CSV rows by limit. "
+                    "Date-sorted record lists also report records_date_range (min..max of "
+                    "returned rows), newest-first."
                 ),
                 args_schema=GetEvidenceFieldsInput,
             ),
@@ -1041,27 +1109,50 @@ def load_evidence_type_definitions(
         try:
             data = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
         except yaml.YAMLError as exc:
-            raise ValueError(f"Invalid evidence-type YAML {config_file}: {exc}") from exc
+            raise ValueError(
+                get_i18n().t(
+                    "evidence.tools.invalid_yaml", path=config_file, error=exc
+                )
+            ) from exc
         if not isinstance(data, dict):
-            raise ValueError(f"Evidence-type config must be a mapping: {config_file}")
+            raise ValueError(
+                get_i18n().t(
+                    "evidence.tools.config_mapping", path=config_file
+                )
+            )
         type_data = data.get("evidence_types", {})
         if not isinstance(type_data, dict):
-            raise ValueError(f"evidence_types must be a mapping: {config_file}")
+            raise ValueError(
+                get_i18n().t(
+                    "evidence.tools.types_mapping", path=config_file
+                )
+            )
 
         for canonical_type, item in type_data.items():
             if canonical_type in seen_types:
                 raise ValueError(
-                    f"Duplicate canonical evidence type {canonical_type!r} in {config_file}"
+                    get_i18n().t(
+                        "evidence.tools.duplicate_type",
+                        canonical_type=canonical_type,
+                        path=config_file,
+                    )
                 )
             if not isinstance(item, dict):
                 raise ValueError(
-                    f"evidence_types.{canonical_type} must be a mapping: {config_file}"
+                    get_i18n().t(
+                        "evidence.tools.type_mapping",
+                        canonical_type=canonical_type,
+                        path=config_file,
+                    )
                 )
             fields = item.get("fields", {})
             if not isinstance(fields, dict):
                 raise ValueError(
-                    f"evidence_types.{canonical_type}.fields must be a mapping: "
-                    f"{config_file}"
+                    get_i18n().t(
+                        "evidence.tools.fields_mapping",
+                        canonical_type=canonical_type,
+                        path=config_file,
+                    )
                 )
             aliases = _parse_evidence_aliases(
                 canonical_type,
@@ -1089,7 +1180,11 @@ def _parse_evidence_aliases(
         return []
     if not isinstance(value, list):
         raise ValueError(
-            f"evidence_types.{canonical_type}.aliases must be a list: {config_file}"
+            get_i18n().t(
+                "evidence.tools.aliases_list",
+                canonical_type=canonical_type,
+                path=config_file,
+            )
         )
 
     aliases = []
@@ -1104,13 +1199,20 @@ def _parse_evidence_aliases(
             continue
         if not isinstance(selector, dict):
             raise ValueError(
-                f"Invalid alias for {canonical_type!r} in {config_file}; "
-                "expected evidence_type or selector mapping"
+                get_i18n().t(
+                    "evidence.tools.invalid_alias",
+                    canonical_type=canonical_type,
+                    path=config_file,
+                )
             )
         source_type = selector.get("evidence_type")
         if not source_type:
             raise ValueError(
-                f"Alias for {canonical_type!r} must include evidence_type: {config_file}"
+                get_i18n().t(
+                    "evidence.tools.alias_missing_evidence_type",
+                    canonical_type=canonical_type,
+                    path=config_file,
+                )
             )
         aliases.append(
             EvidenceAlias(
@@ -1129,15 +1231,42 @@ def _optional_string(value: Any) -> str | None:
     return str(value)
 
 
-_TIME_SERIES_KEYS = {"date", "datetime", "time", "timestamp", "日期", "时间"}
+# 日期键与解析统一走共享模块（与 indexer 共用同一份候选表）。
+_TIME_SERIES_KEYS = TIME_SERIES_KEYS
+_record_date_key = record_date_key
+_is_time_series_records = is_time_series_records
+_csv_date_key = normalize_date
 
 
-def _is_time_series_records(rows: list[dict[str, Any]]) -> bool:
-    if not rows:
-        return False
-    return any(
-        str(key).strip().casefold() in _TIME_SERIES_KEYS for key in rows[0]
-    )
+def _latest_records(
+    rows: list[dict[str, Any]],
+    limit: int,
+) -> tuple[list[dict[str, Any]], str]:
+    """Select the latest records by date-like key without trusting file order.
+
+    Selected rows are returned newest-first (descending date); raw order is
+    never mutated. Lists without a usable date key keep the legacy tail behavior.
+    """
+    if limit <= 0:
+        return [], "empty"
+    date_key = record_date_key(rows)
+    if date_key:
+        dated: list[tuple[str, int]] = []
+        for index, row in enumerate(rows):
+            key = normalize_date(row.get(date_key))
+            if key is None:
+                dated = []
+                break
+            dated.append((key, index))
+        if dated:
+            latest_indices = {index for _, index in sorted(dated)[-limit:]}
+            selected = [
+                row
+                for index, row in enumerate(rows)
+                if index in latest_indices
+            ]
+            return sorted_records_desc(selected), "latest_by_date"
+    return list(rows[-limit:]), "tail"
 
 
 def _select_record_fields(
@@ -1152,23 +1281,67 @@ def _select_record_fields(
     }
 
 
+_CSV_PERIOD_COLUMNS = (
+    "report_date",
+    "REPORT_DATE",
+    "报表日期",
+    "报告日",
+    "报告日期",
+    "报告期",
+    "日期",
+    "date",
+    "period",
+    "trade_date",
+)
+
+
+def _csv_period_column(columns: list[str]) -> str:
+    """Return the first column that looks like a reporting-date column."""
+    normalized = {column.strip().casefold(): column for column in columns}
+    for candidate in _CSV_PERIOD_COLUMNS:
+        column = normalized.get(candidate.casefold())
+        if column is not None:
+            return column
+    return ""
+
+
 def _parse_csv(
     value: str,
     limit: int,
-) -> tuple[list[str], list[dict[str, str]], int]:
+) -> tuple[list[str], list[dict[str, str]], int, str, str]:
     lines = [
         line
         for line in value.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
     if not lines:
-        return [], [], 0
+        return [], [], 0, "", "empty"
     reader = csv.DictReader(io.StringIO("\n".join(lines)))
     columns = list(reader.fieldnames or [])
     all_rows = list(reader)
     total_rows = len(all_rows)
+    period_column = _csv_period_column(columns)
+    if period_column and limit > 0:
+        dated: list[tuple[str, int]] = []
+        for index, row in enumerate(all_rows):
+            key = _csv_date_key(row.get(period_column))
+            if key is None:
+                dated = []
+                break
+            dated.append((key, index))
+        if dated:
+            latest_indices = {
+                index for _, index in sorted(dated)[-limit:]
+            }
+            # Preserve the provider's row order inside the selected window.
+            rows = [
+                row
+                for index, row in enumerate(all_rows)
+                if index in latest_indices
+            ]
+            return columns, rows, total_rows, period_column, "latest_by_period"
     rows = all_rows[-limit:] if limit > 0 else []
-    return columns, rows, total_rows
+    return columns, rows, total_rows, period_column, "tail"
 
 
 def _entry_metadata(entry) -> dict[str, Any]:

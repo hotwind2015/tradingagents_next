@@ -1,0 +1,61 @@
+id: BUG-DRD-007
+title: basis=attributable falsely rejects per-share and deducted-profit labels without explicit 归母 marker
+status: fixed_verified
+severity: blocker
+run_id: 20261228_143906_3cbadf
+ticker: 600392
+lang: zh-CN
+preset: default
+phase: analyst_output validation
+symptom: |
+  全新 600392 运行完成证据采集与四位分析师，fundamentals_analyst 在 data_refs 校验阶段
+  以 6 条 rejected 阻断下游。其中 5 条为 basis_mismatch：
+  1) r_ded_ni_2026q3：metric 扣非净利润，value 1120878037.06 元，period 2026Q3，
+     basis attributable，source_path fields[4]["20260930"]，ev-0004 中字段标签
+     「扣非净利润」且值精确一致。
+  2) r_eps_2026q3：基本每股收益 0.6423 元/股，basis attributable，
+     source_path fields[8]["20260930"]，ev-0004 标签「基本每股收益」值一致。
+  3) r_bvps_2026q3：每股净资产 7.324567 元/股，basis attributable，
+     source_path fields[9]["20260930"]，ev-0004 标签「每股净资产」值一致。
+  4) r_eps_2025fy：基本每股收益 0.4787 元/股，basis attributable，
+     source_path fields[8]["20251231"]。
+  5) r_bvps_2025fy：每股净资产 7.235774 元/股，basis attributable，
+     source_path fields[9]["20251231"]。
+  报错均为：`source_path 字段标签与 metric/basis 不一致：<label>`。
+  单条复验：同一 ref 仅把 basis 从 attributable 改为 consolidated（或 derived）即 verified；
+  attributable 保持时 5 条全部 rejected。
+expected: |
+  `_label_matches_basis(label, metric, basis)` 对 basis=attributable 不应只接受包含
+  「归母/归属于母公司/attributable」的标签。以下字段按会计准则/数据口径本身即归属于
+  母公司普通股股东或由归母口径计算，应接受 basis=attributable（并保持值与 source_path 校验）：
+  - 扣非净利润 / 扣除非经常性损益后的净利润；
+  - 基本每股收益 / 稀释每股收益 / EPS；
+  - 每股净资产 / 归属于母公司股东的每股净资产 / BVPS。
+  同时保留真错误拦截：普通「净利润」标 attributable（无归母标记）仍应拒绝，显式
+  「归母净利润」标 consolidated 仍应拒绝。
+reproduction:
+- 'runs/20261228_143906_3cbadf（全新 600392 运行，22:39–22:50，fundamentals_analyst 校验失败停止下游）'
+- 'read-only 单条复验：tests/manual/data-refs-direction/out/_600392_new_reject_probe.txt
+  显示 r_ded_ni_2026q3/r_eps_2026q3/r_bvps_2026q3/r_eps_2025fy/r_bvps_2025fy 在
+  basis=attributable 时 rejected basis_mismatch，改为 consolidated/derived 后 verified。'
+- 'ev-0004 raw payload fields[4]/fields[8]/fields[9] 的「指标」分别为 扣非净利润/基本每股收益/每股净资产。'
+evidence:
+  log: runs/20261228_143906_3cbadf/run.log
+  report: runs/20261228_143906_3cbadf/outputs/fundamentals_analyst.json
+  review: tests/manual/data-refs-direction/out/_600392_new_reject_probe.txt
+suspected_area: |
+  tradingagents/evidence/data_refs.py::_label_matches_basis；
+  当前 attributable 分支仅匹配 归母/归属于母公司/attributable，未覆盖扣非/每股收益/每股净资产等
+  天然归母口径标签。
+impact: analysis
+owner: program
+created_at: '2026-12-28T22:55:00+08:00'
+notes: |
+  该 run 的 fundamentals_analyst 其余 66 条 refs verified；market_analyst 29 verified；
+  sentiment_analyst 11 verified / 5 partial / 0 rejected；news_analyst 22 verified / 6 partial / 0 rejected。
+  本 run 另 1 条 derived_unverified [period_mismatch]（r_top3_concentration）见 BUG-DRD-008。
+verified_at: '2026-12-29'
+verification: 复测通过：[PROGRAM_FIXED] ho-20261228-2258 后，_label_matches_basis attributable 分支已覆盖
+  扣非/扣除非经常性损益/每股收益/EPS/每股净资产/BVPS；只读复验 runs/20261228_143906_3cbadf fundamentals_analyst
+  72/72 verified、0 rejected（r_ded_ni_2026q3/r_eps_2026q3/r_bvps_2026q3/r_eps_2025fy/r_bvps_2025fy 全部 verified）；
+  普通净利润标 attributable 与归母净利润标 consolidated 仍拒绝；44/44 反例矩阵与 selftest flow 11/11 通过。

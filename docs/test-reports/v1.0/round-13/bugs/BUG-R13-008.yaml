@@ -1,0 +1,90 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-008
+title: "Evidence text that itself carries a derived marker ('（计算值）' / '计算方式') is misrouted to the derived path by _quote_has_derived_marker and rejected as formula_invalid / missing_formula"
+status: fixed_verified
+severity: fixable
+run_id: "20261229_122126_557ce9"
+ticker: "600036"
+lang: "zh-CN"
+preset: default
+phase: "news_analyst + sentiment_analyst / data_refs quote routing"
+symptom: |
+  600036 news_analyst ref-019 and sentiment_analyst r20 were rejected as
+  derived_unverified [formula_invalid] (missing_formula) even though they are
+  direct references to a value already stated by the source:
+      ev-0028 verbatim fragment:
+      "撤标规模相当于发行金额的2%（计算值）"
+  The "（计算值）" marker inside the evidence quote matched
+  _quote_has_derived_marker and routed the ref to the derived path, which
+  then failed with formula_invalid / missing_formula.
+expected: |
+  A direct reference to a value the source itself presents (even with an
+  inline "（计算值）" annotation) must not be misrouted to the derived path.
+  Options: exclude "source-marked 计算值/计算方式" from
+  _quote_has_derived_marker, or narrow the marker so it only matches the
+  model's own derived notation ("Derived:" / "计算方式" when the ref carries
+  formula+inputs). Keep genuinely derived refs (formula present) on the
+  derived path and keep wrong values rejected.
+reproduction:
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence.data_refs import _quote_has_derived_marker; print(_quote_has_derived_marker('撤标规模相当于发行金额的2%（计算值）'))"
+    -> True (before fix)
+  - |
+    .venv/Scripts/python.exe -X utf8 -c "import json; d=json.load(open('runs/20261229_122126_557ce9/raw/ev-0028.json',encoding='utf-8')); print(d['raw_payload'].get('content','')[:200])"
+    -> evidence text containing "（计算值）"
+evidence:
+  log: runs/20261229_122126_557ce9/run.log
+  report: runs/20261229_122126_557ce9/outputs/news_analyst.json
+  raw: runs/20261229_122126_557ce9/raw/ev-0028.json
+suspected_area: "tradingagents/evidence/data_refs.py::_quote_has_derived_marker"
+classification: validator_false_reject
+manual_adjustment_feasible: 'yes'
+impact: text_only
+owner: program
+created_at: '2026-12-29T23:10:00+08:00'
+notes: |
+  Recorded in docs/test-reports/v1.0/round-13/README.md §5.1 item 2 (2026-12-29
+  600036) and confirmed by the program session.
+
+  classification = validator_false_reject: the source already computed the
+  value and the quote is verbatim; the "（计算值）" annotation is part of the
+  evidence text, not a model derivation. The test session adjusted the quote
+  to the verbatim substring "撤标规模相当于发行金额的2%" (dropping the
+  parenthetical) and the ref verified without changing value/unit or
+  waiving. Same family as the known observation "计算方式" derived marker.
+
+  manual_adjustment_feasible = yes (quote trimming), but the program-side fix
+  is still warranted to avoid repeated manual edits.
+
+  Deferred to the next bug-fix batch per main-session decision (2026-12-29):
+  do NOT modify tradingagents/ while the current batch runs.
+
+  Program fix (2026-12-30, after formal unfreeze):
+    - data_refs._quote_has_derived_marker now strips parenthetical annotations
+      before checking the generic 计算/公式/推算/推导 markers, so a source-side
+      "（计算值）" / "（推算）" annotation no longer routes a direct reference
+      to the derived path. Inline markers ("计算方式：A/B", "计算公式：...",
+      "Derived: ...", "推算得出 ...") still route to the derived path.
+    - Added tests/evidence/test_data_refs_currency_units_and_markers.py::
+      test_source_side_derived_annotation_not_routed_to_derived_path
+      (positive + negative).
+    - Verification (2026-12-30): targeted tests pass; full pytest 633 passed;
+      selftest --suite flow 11/11 passed.
+    - Status: fixed (program fix landed; awaiting test-session re-verification
+      before fixed_verified).
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 (after main-session
+  [2026-12-30 09:26] dev fix batch complete; no code/template/config/tests/.env
+  edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_fixes_20261230.py / .txt (114 checks PASS, 0 FAIL) at
+      data_refs.py 09:20 / derived_refs.py 08:52 / record_dates.py 09:19.
+    - Targeted pytest: tests/evidence/test_record_dates.py
+      tests/evidence/test_data_refs_currency_units_and_markers.py
+      tests/evidence/test_data_refs_direction_matrix.py
+      tests/run/test_adjust_multi_field.py tests/evidence/test_data_refs.py
+      -> 113 passed in 7.56s.
+    - _quote_has_derived_marker False for 撤标…的2%（计算值）/ (计算值) / （推算）/
+      plain; True for 计算方式：营收/净利, 计算公式：rev/rev*100, Derived:
+      revenue/profit, 推算得出 12.3; 按证据计算 False.

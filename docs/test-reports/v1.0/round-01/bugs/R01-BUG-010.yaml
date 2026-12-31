@@ -1,0 +1,68 @@
+id: R01-BUG-010
+title: "PM section patch silently replaced a whole section with one subsection"
+status: fixed
+severity: blocker
+run_id: "20261215_013345_ba318f"
+ticker: "TSLA"
+lang: en-US
+preset: default
+phase: finalize
+symptom: |
+  PM review returned a "section patch" for "3. Technicals & Price Structure" whose
+  replacement_markdown contained only the "### Volume Participation" subsection.
+  apply_section_patches() replaced the entire section body with that fragment, so
+  Trend & Moving Averages, Momentum, Volatility & Range, Key Levels and
+  Invalidation/Confirmation subsections disappeared from the final report.
+
+  Evidence from the run:
+  - report/attempts/006/review.json section patch for
+    "Technicals & Price Structure" keeps 280 of 1763 characters.
+  - Draft section 3: 1801 chars with 6 subsections.
+  - Final report section 3: 319 chars, single subsection "Volume Participation".
+  - The two referenced values in the deleted text (10 EMA 372.82, 50 SMA 382.03,
+    200 SMA 379.81, MACD -5.61, RSI 38.61, ATR 17.58, Bollinger 435.58/383.74/
+    331.91) are all evidence-backed and should not have been dropped.
+expected: |
+  A section patch replaces the entire body under a heading, so the model must send
+  the complete corrected section. A replacement that drops most of the body must be
+  rejected with an explicit error (and a bounded format repair at review time)
+  instead of silently deleting content.
+reproduction:
+  - "Run a report whose PM review returns a partial section patch"
+  - "Observe finalize replacing the full section with the fragment"
+evidence:
+  log: runs/20261215_013345_ba318f/run.log
+  draft: runs/20261215_013345_ba318f/report/attempts/006/draft.md
+  review: runs/20261215_013345_ba318f/report/attempts/006/review.json
+  report: runs/20261215_013345_ba318f/report/TSLA_default_en-US_20261215_013345_ba318f.md
+suspected_area: report validation / section patch application
+impact: analysis
+owner: program
+resolution: |
+  - apply_section_patches_detailed() now rejects destructive patches: when the
+    existing body is >= 400 chars, the replacement must keep >= 50% of its length
+    and may not drop 2+ subheadings (_section_patch_destructive_reason).
+  - Review-time (_parse_and_check_review) runs the same check on the draft with
+    strict=False and raises ValueError so the existing bounded format repair
+    resends a complete section.
+  - Finalize applies patches with strict=False; a rejected patch is recorded as
+    status=rejected in the attempt audit, the original section is preserved, and
+    the run fails with a normal validation error instead of publishing a truncated
+    report.
+  - templates/review/pm_review_spec.yaml now states that replacement_markdown must
+    be the complete corrected section body and that a one-line fix must use
+    literal_replacements.
+verification: |
+  The guard blocks the real TSLA patch:
+  "section patch for 'Technicals & Price Structure' is too destructive:
+  replacement keeps 280 of 1763 characters (< 50%)".
+
+  Tests added in tests/report/test_literal_replacements.py
+  (destructive patch rejected in strict and non-strict mode, normal full
+  replacement still allowed, _parse_and_check_review rejects destructive patch,
+  finalize records rejected patch and preserves the attempt).
+  `.venv/Scripts/python.exe -m pytest -q tests/report/test_literal_replacements.py
+  tests/report/test_langgraph_generator.py tests/roles/test_pm_orchestration.py`
+  -> 78 passed.
+created_at: "2026-12-15T12:16:00+08:00"
+resolved_at: "2026-12-15T12:16:00+08:00"

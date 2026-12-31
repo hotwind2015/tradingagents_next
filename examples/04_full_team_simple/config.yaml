@@ -1,0 +1,71 @@
+id: simple_full_team
+version: "1.0"
+target_profile: "DEMO"
+evidence_schema: v1
+prompt_persistence: full
+
+roles:
+  simple_market:
+    role_id: simple_market
+    display_name_key: "report.analyst_views.market_analyst"
+    consumes: ["market_raw_kline"]
+    produces: ["market_outlook"]
+    template: "analysts/simple_market.j2"
+    model_tier: quick
+    args: {}
+
+  simple_news:
+    role_id: simple_news
+    display_name_key: "report.analyst_views.news_analyst"
+    consumes: ["news_raw"]
+    produces: ["news_outlook"]
+    template: "analysts/simple_news.j2"
+    model_tier: quick
+    args: {}
+
+  simple_fundamentals:
+    role_id: simple_fundamentals
+    display_name_key: "report.analyst_views.fundamentals_analyst"
+    consumes: ["fundamentals_raw"]
+    produces: ["fundamental_score"]
+    template: "analysts/simple_fundamentals.j2"
+    model_tier: quick
+    args: {}
+
+  simple_pm:
+    role_id: simple_pm
+    display_name_key: "report.analyst_views.research_manager"
+    consumes: ["market_outlook", "news_outlook", "fundamental_score"]
+    produces: ["final_report"]
+    template: "simple_pm.j2"
+    model_tier: quick
+    args: {}
+
+team:
+  analysts: ["simple_market", "simple_news", "simple_fundamentals"]
+  project_manager: "simple_pm"
+
+data:
+  provider_chain:
+    market_raw_kline: ["static_team"]
+    news_raw: ["static_team"]
+    fundamentals_raw: ["static_team"]
+  provider_args:
+    static_team: {}
+
+models:
+  provider: mock
+  quick:
+    temperature: 0.1
+  deep:
+    temperature: 0.1
+  provider_args:
+    mock:
+      responses:
+        - '{"market_outlook": "neutral", "news_outlook": "neutral", "fundamental_score": 0.6, "narrative": "Static example analyst summary.", "cited_evidence": ["ev-0001", "ev-0002", "ev-0003"], "data_suggestions": [], "final_report": "# DEMO Full Team Report\n\nThis report was produced by three simple RoleBase analysts and a simple PM.\n"}'
+
+logging:
+  level: INFO
+
+output:
+  lang: zh-CN

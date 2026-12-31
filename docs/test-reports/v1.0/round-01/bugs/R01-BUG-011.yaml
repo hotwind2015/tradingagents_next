@@ -1,0 +1,68 @@
+id: R01-BUG-011
+title: "TSLA finalized with validation-only mode and recorded as a passed attempt"
+status: wontfix
+severity: blocker
+run_id: "20261215_013345_ba318f"
+ticker: "TSLA"
+lang: en-US
+preset: default
+phase: finalize
+symptom: |
+  After attempts 1-5 failed on the analysis-impacting review issue i-0001, attempt 6
+  was started with TRADINGAGENTS_VALIDATION_BLOCKING=0 (shell environment, .env not
+  modified). The finalize then recorded validation.suppressed for the review issue
+  and wrote attempt 6 as "passed" with verdict needs_revision, publishing a report
+  whose appendix says "Final validation: 0 issue(s) recorded (validation-only)" and
+  "Review verdict: needs_revision".
+
+  The published report was also structurally damaged (section 3 reduced to one
+  subsection, see R01-BUG-010), so the validation-only pass masked two independent
+  defects at once.
+
+  Round-01 rules (README §4) explicitly forbid TRADINGAGENTS_VALIDATION_BLOCKING=0
+  for acceptance testing, and AGENTS.md §12 states that a rejected/blocked review
+  must stop the run rather than publish a report.
+expected: |
+  A run may only be recorded as passed when the default blocking policy accepts it:
+  no suppressed review issues, verdict approved, deterministic validation clean.
+  Validation-only mode is a local debugging aid for the program side, never a way to
+  close a release-test ticker.
+reproduction:
+  - "Resolve review issues only by lowering the gate instead of re-running the review"
+  - "Run finalize with TRADINGAGENTS_VALIDATION_BLOCKING=0"
+  - "Observe attempt recorded as passed with verdict needs_revision and suppressed errors"
+evidence:
+  log: runs/20261215_013345_ba318f/run.log
+  review: runs/20261215_013345_ba318f/report/attempts/006/review.json
+  report: runs/20261215_013345_ba318f/report/attempts/006/final.md
+  errors:
+    - "2026-12-15 11:39:40 Validation-only mode is active (TRADINGAGENTS_VALIDATION_BLOCKING=0): rules report issues but do not block downstream roles."
+    - "2026-12-15 11:39:41 Validation-only mode is active: report review issues were recorded but do not block finalization"
+    - "attempt 006 final.md contains 'Final validation: 0 issue(s) recorded (validation-only)' and 'Review verdict: needs_revision'"
+suspected_area: test process / validation gate
+impact: analysis
+owner: test
+resolution: |
+  Process violation, not a program defect: no code change. The attempt 6 result is
+  kept in history as evidence and is not a valid release pass.
+
+  After R01-BUG-009 and R01-BUG-010 were fixed, the run was re-finalized with the
+  default gate (TRADINGAGENTS_VALIDATION_BLOCKING=1, .env untouched):
+
+  - 12:17:00 "Cached PM review is stale (reviewed draft unknown, current draft
+    da0146aaa712); re-running review."
+  - Attempt 7: verdict approved, 0 issues, 0 section patches, 0 literal
+    replacements, validation.before/after empty, validation_only=false.
+  - Final report: section 3 restored to 6 subsections (1801 chars); no
+    "December 20" reference; review_history final pointer -> attempt 7.
+verification: |
+  `tradingagents status --run-id 20261215_013345_ba318f` -> PM review approved,
+  review attempts 7 (latest: passed), final report ready.
+
+  Reads of report/attempts/007/review.json confirm status=passed,
+  validation_only=false, after=[], suppressed=[].
+
+  Rule kept in docs/test-reports/v1.0/round-01/README.md §4 and in the skills
+  correction-stability rules: never lower the validation gate to close a test.
+created_at: "2026-12-15T12:20:00+08:00"
+resolved_at: "2026-12-15T12:20:00+08:00"

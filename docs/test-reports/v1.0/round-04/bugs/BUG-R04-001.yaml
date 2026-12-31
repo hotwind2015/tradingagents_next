@@ -1,0 +1,71 @@
+id: BUG-R04-001
+title: "en-US missing translation keys providers.akshare.news.news_summary / global_news_summary -> raw key shown as evidence summary"
+status: fixed
+severity: fixable
+run_id: "20261217_063804_150769"
+ticker: "600036"
+lang: en-US
+preset: default
+phase: analysts
+symptom: |
+  R04-XL-02 (600036, config/default_cn.yaml, --lang en-US) emitted two i18n
+  warnings during evidence collection and stored the raw translation key as the
+  evidence summary for ev-0005 and ev-0028:
+
+    14:38:29 [WARNING] tradingagents.i18n: Missing translation key
+      'providers.akshare.news.global_news_summary' for locale 'en-US'
+    14:38:29 [INFO] tradingagents.data: Fetched evidence from [akshare_news]
+      ev-0005: providers.akshare.news.global_news_summary
+    14:39:09 [WARNING] tradingagents.i18n: Missing translation key
+      'providers.akshare.news.news_summary' for locale 'en-US'
+    14:39:09 [INFO] tradingagents.data: Fetched evidence from [akshare_news]
+      ev-0028: providers.akshare.news.news_summary
+
+  Because the summary is a raw key rather than English prose, the analyst's
+  evidence index shows `providers.akshare.news.news_summary` instead of an
+  English summary for the two AKShare news records. This is a cross-language
+  defect: the same run in zh-CN renders these summaries correctly.
+expected: |
+  For --lang en-US, i18n/en-US.yaml should define the same
+  providers.akshare.news.* keys that i18n/zh-CN.yaml defines (lines 581-583):
+
+    providers:
+      akshare:
+        news:
+          news_summary: "Recent news for {ticker}: {count} article(s)"
+          global_news_summary: "Global macro news ({start_date} to {end_date}): {count} article(s)"
+
+  Then ev-0005 / ev-0028 summaries render as English prose, not raw keys.
+  Note: en-US.yaml lines 572-573 already define analogous yfinance keys
+  (providers.yfinance.news.news_summary / global_news_summary); only the
+  akshare news subsection is missing, so this is a one-section config gap.
+reproduction:
+  - "python -m tradingagents.cli.main --lang en-US run --ticker 600036 --config config/default_cn.yaml --set models.deep.request_timeout=600"
+  - "Any en-US run using AKShare news providers (default_cn preset) reproduces the two missing-key warnings and raw-key summaries for the global/news records."
+evidence:
+  log: runs/20261217_063804_150769/run.log
+  stdout: tests/manual/round-04/R04-XL-02.stdout.log
+  config_missing: i18n/en-US.yaml (providers.akshare has kline + index only; no news subsection)
+  config_present: i18n/zh-CN.yaml lines 581-583 (providers.akshare.news.news_summary / global_news_summary)
+suspected_area: i18n config
+impact: text_only
+owner: program
+resolution: |
+  Added the missing providers.akshare.news section (news_summary,
+  global_news_summary) to i18n/en-US.yaml, mirroring i18n/zh-CN.yaml and the
+  existing yfinance news keys. Also added the missing
+  providers.akshare.fundamentals keys found by the zh/en key parity check
+  (fundamentals_summary, balance_sheet, cash_flow, income_statement,
+  insider_transactions) to prevent the same raw-key fallback in en-US A-share
+  runs.
+verification: |
+  - Key parity check: all providers.akshare.* keys present in zh-CN.yaml now
+    exist in en-US.yaml.
+  - I18n("en-US") resolves providers.akshare.news.news_summary and
+    providers.akshare.news.global_news_summary to English prose.
+  - `.venv/Scripts/python.exe -m pytest -q tests/providers` -> 28 passed.
+  - YAML parse check passed for both i18n/zh-CN.yaml and i18n/en-US.yaml.
+  - Note: R04-XL-02 evidence already collected with raw keys cannot be changed
+    retroactively; the fix applies to new evidence collection/retests.
+created_at: "2026-12-17T14:39:09+08:00"
+resolved_at: "2026-12-17T14:50:00+08:00"

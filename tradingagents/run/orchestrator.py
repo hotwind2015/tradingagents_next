@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 from omegaconf import OmegaConf
 
+from tradingagents.config.languages import normalize_language
 from tradingagents.config.loader import flatten
 from tradingagents.config.settings import get_env_settings
 from tradingagents.config.snapshot import write_snapshot
@@ -25,10 +26,16 @@ from tradingagents.prompt.renderer import PromptRenderer
 
 # 引入重构后的组件
 from tradingagents.run.analyst_context import AnalystContext
+from tradingagents.run.adjustments import _downstream_roles
 from tradingagents.run.data_router import DataFetchError, DataRouter
 from tradingagents.run.plugin_manager import PluginManager
 from tradingagents.run.role_contracts import fill_role_contracts
 from tradingagents.run.role_runner import RoleRunner
+from tradingagents.run.run_lock import (
+    RunLock,
+    RunLockedError,
+    append_run_log,
+)
 from tradingagents.run.state_manager import StateManager
 from tradingagents.utils import get_i18n, set_i18n
 
@@ -95,6 +102,41 @@ def _required_provider_evidence_types(recipe: Recipe) -> set[str]:
     return required
 
 
+def _invalidate_roles_for_new_evidence(
+    run_dir: Path,
+    recipe: Recipe,
+    new_evidence_types: set[str],
+) -> list[str]:
+    """resume 补齐新证据类型时，失效 consumes 含该类型的角色及下游缓存。
+
+    V-018 / V-026: 首次 run 因 provider 失败/空结果跳过的证据类型，在 resume
+    时可能成功采集并写入 manifest。若仍复用首次 run 缓存的角色输出，这些角色
+    会写"无记录/单源"并支撑过期结论。这里按依赖图级联失效，避免无关角色被无
+    差别清空。返回被删除缓存的角色 ID（排序）。
+    """
+    if not new_evidence_types:
+        return []
+    affected: list[str] = []
+    for role_id, role_spec in recipe.roles.items():
+        consumes = set(getattr(role_spec, "consumes", None) or [])
+        if consumes & new_evidence_types:
+            affected.append(role_id)
+    removed: set[str] = set()
+    for role_id in affected:
+        own = run_dir / "outputs" / f"{role_id}.json"
+        if own.exists():
+            own.unlink()
+            removed.add(role_id)
+        for downstream in _downstream_roles(run_dir, role_id):
+            if downstream == role_id:
+                continue
+            path = run_dir / "outputs" / f"{downstream}.json"
+            if path.exists():
+                path.unlink()
+                removed.add(downstream)
+    return sorted(removed)
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -118,6 +160,16 @@ class Orchestrator:
         else:
             self.run_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_") + str(uuid.uuid4())[:6]
         self.run_dir = env.runs_dir / self.run_id
+        self._lock: RunLock | None = None
+
+    def _append_run_log(self, message: str) -> None:
+        """在日志系统初始化前把并发错误写入 run.log。"""
+        append_run_log(self.run_dir, message, create=True)
+
+    def release_lock(self) -> None:
+        """释放 run 目录进程锁；未获取时安全无操作。"""
+        if self._lock is not None:
+            self._lock.release()
 
     def _manifest_ticker(self) -> str:
         """Return the ticker recorded in an existing run, if available."""
@@ -177,11 +229,31 @@ class Orchestrator:
             evidence_schema=self.recipe.evidence_schema,
         )
 
-        final_lang = effective_cfg.get("output.lang") or get_env_settings().lang
+        # canonical 码贯穿下游：output.lang / 提示词 / 文件名均使用同一规范码。
+        final_lang = normalize_language(
+            effective_cfg.get("output.lang") or get_env_settings().lang
+        )
+        # 持久化快照也使用 canonical 码，避免 en_US 出现在 effective_config.yaml。
+        lang_field = effective_cfg.fields.get("output.lang")
+        if lang_field is not None:
+            lang_field.value = final_lang
         set_i18n(final_lang)
         i18n = get_i18n()
 
         self.ticker = self._resolve_ticker(i18n)
+
+        # 同一 run 目录只允许一个活动进程；锁由操作系统在进程退出时自动释放。
+        self._lock = RunLock(self.run_dir, create=True)
+        try:
+            self._lock.acquire()
+        except RunLockedError as exc:
+            message = i18n.t(
+                "run.locked",
+                run_id=self.run_id,
+                holder=exc.describe_holder() or "-",
+            )
+            self._append_run_log(message)
+            raise RuntimeError(message) from exc
 
         logger = setup_logging(self.run_dir, get_env_settings().log_level)
         if self.resume_run_id:
@@ -204,12 +276,6 @@ class Orchestrator:
             ticker=self.ticker,
         )
         state_mgr = StateManager(self.run_dir)
-
-        lang_name_map = {
-            "zh-CN": i18n.t("languages.zh_cn"),
-            "en-US": i18n.t("languages.en_us"),
-        }
-        output_language = lang_name_map.get(final_lang, i18n.t("languages.en_us"))
 
         # 插件目录解析与加载
         if self.cli_plugin_dirs:
@@ -285,6 +351,7 @@ class Orchestrator:
             logger.error(error_message)
             raise mark_error_logged(ValueError(error_message))
         # 3. 数据层：加载已有 manifest，并补齐缺失的证据类型。
+        evidence_types_before: set[str] = set()
         if store.manifest_path.exists():
             logger.info(i18n.t("run.evidence_manifest_loaded"))
             store.manifest = EvidenceManifest.model_validate_json(
@@ -292,6 +359,9 @@ class Orchestrator:
             )
             # Backfill legacy manifests so later resumes keep the original symbol.
             store.set_ticker(self.ticker)
+            evidence_types_before = {
+                item.evidence_type for item in store.manifest.items
+            }
         else:
             logger.info(i18n.t("run.fetching_evidence"))
 
@@ -329,6 +399,26 @@ class Orchestrator:
                     mark_error_logged(e)
                     raise
 
+        # V-018 / V-026: resume 补齐了首次 run 缺失的证据类型时，
+        # consumes 含该类型的角色缓存已过期（可能写"无记录/单源"结论），
+        # 需按依赖图级联失效，避免用过期结论写报告。
+        if self.resume_run_id:
+            evidence_types_after = {
+                item.evidence_type for item in store.manifest.items
+            }
+            new_evidence_types = evidence_types_after - evidence_types_before
+            removed = _invalidate_roles_for_new_evidence(
+                self.run_dir, self.recipe, new_evidence_types
+            )
+            if removed:
+                logger.info(
+                    i18n.t(
+                        "run.resume_evidence_cache_invalidated",
+                        types=", ".join(sorted(new_evidence_types)),
+                        roles=", ".join(removed),
+                    )
+                )
+
         # 传递 raw_dir 给 EvidenceView 以支持 get_raw()
         evidence_view = EvidenceView(store.manifest.items, store._raw_dir)
 
@@ -355,7 +445,7 @@ class Orchestrator:
             renderer=renderer,
             persister=persister,
             llm_service=llm_service,
-            output_language=output_language,
+            output_language=final_lang,
             ticker=self.ticker,
             i18n=i18n,
             logger=logger,
@@ -424,7 +514,7 @@ class Orchestrator:
         report = final_state["final_report"]
         citation_candidates = report.fields.get("citations", [])
         if not isinstance(citation_candidates, list):
-            raise TypeError("PM citations must be a list")
+            raise TypeError(get_i18n().t("errors.pm_citations_not_list"))
 
         existing_citations = {
             (citation.evidence_id, citation.section)

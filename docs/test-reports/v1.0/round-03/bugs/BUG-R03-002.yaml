@@ -1,0 +1,85 @@
+id: BUG-R03-002
+title: "holder_concentration_method false-positives on 永续债前5大票面利率 (top-5 perpetual-bond coupon rates), blocking research_manager"
+status: fixed
+severity: fixable
+run_id: "20261217_021702_4c3791"
+ticker: "600036"
+lang: zh-CN
+preset: default
+phase: analysts
+symptom: |
+  Run 20261217_021702_4c3791 (600036, zh-CN) completed all 4 base analysts and
+  the research_manager debate, but research_manager was rejected at validation
+  by the holder_concentration_method rule on a data_ref that is NOT an
+  ownership-concentration metric:
+
+    ref_id: perpetual_bond_coupon
+    metric: 永续债前5大票面利率
+    value: 1.9
+    unit: "%"
+    period: 2026-12-07
+    quote: 前5大票面利率1.90%
+    source_path: ""
+    formula: ""
+    evidence_ids: [ev-0028]
+
+  Log excerpt (tests/manual/round-03/R03-CN-01-resume3.stdout.log):
+    11:33:18 [WARNING] tradingagents.validation.engine: research_manager validation rejected:
+      - holder_concentration_method: perpetual_bond_coupon: top-N ownership
+        concentration must divide summed hold_shares by total shares; do not add
+        hold_ratio percentages or omit the division; provide share-count inputs
+        and total shares
+    11:33:18 [ERROR] tradingagents: 该角色节点被拒绝并终止工作流执行
+
+  Root cause: config/validation_rules/holder_concentration.py line 21-24 matches
+  _METRIC_PATTERN = r"(top[_\s-]*(5|10)|concentration|前五|前5|前十大|集中度)".
+  The bare token 前5 matches "前5大票面利率" (top-5 coupon rates) even though it
+  has nothing to do with shareholder/ownership concentration. The ref is a
+  legitimate direct-evidence field (coupon rate from ev-0028) with a verbatim
+  quote and no derived formula; it should validate normally.
+expected: |
+  holder_concentration_method should only flag refs whose metric genuinely
+  denotes shareholder/ownership concentration (e.g. 前五大股东/前十大股东持股,
+  ownership/top-N shareholder concentration), not any metric that merely
+  contains 前5 / 前十大 / concentration. A ref like 永续债前5大票面利率 with a
+  verbatim quote, unit "%" and empty formula/source_path is a direct evidence
+  field and must NOT be rejected by this rule.
+
+  IMPORTANT: the genuine detection must be preserved. In the same run the
+  fundamentals_analyst top10_concentration ref (value 63.45, formula
+  sum(hold_shares)/total_shares*100) is correctly accepted; and the original
+  bad ref (value 65.5, formula sum(hold_ratio)) was correctly rejected before
+  adjustment. Both behaviours must remain intact after the fix.
+
+  After the fix, research_manager should validate without this blocking issue
+  and the workflow should proceed to trader/risk_manager/reporter/finalize.
+reproduction:
+  - "python -m tradingagents.cli.main --lang zh-CN run --resume 20261217_021702_4c3791 --config config/default_cn.yaml --set models.deep.request_timeout=600"
+  - "Any zh-CN run where a data_ref metric contains 前5/前十大 but is not shareholder concentration (e.g. 永续债前5大票面利率) triggers the false rejection."
+evidence:
+  log: runs/20261217_021702_4c3791/run.log
+  stdout: tests/manual/round-03/R03-CN-01-resume3.stdout.log
+  role_output: runs/20261217_021702_4c3791/outputs/research_manager.json
+  rule: config/validation_rules/holder_concentration.py
+suspected_area: validation
+impact: analysis
+owner: program
+resolution: |
+  Program session ses_d81a1b762ffeNdb5lVCjGv44ws fixed
+  config/validation_rules/holder_concentration.py: replaced the bare-token
+  _METRIC_PATTERN with an ownership-context check
+  (_is_ownership_concentration_metric): a metric must contain an ownership token
+  (股东/持股/股权/持有人/shareholder/holder/ownership/stake) AND a concentration
+  or top-N token (or the legacy topN_concentration form). Added
+  tests/validation/test_holder_concentration_rule.py (8 tests). Handoff
+  ho-20261217-113613.
+verification: |
+  Independently verified in the test session: read the updated rule file;
+  re-ran `validation --run-id 20261217_021702_4c3791 --format json` and confirmed
+  research_manager now has 0 blocking issues (27 warnings, down from 28 with 1
+  blocker); the genuine top10_concentration ref (63.45%,
+  sum(hold_shares)/total_shares*100) is still accepted and the false-positive
+  perpetual_bond_coupon ref (永续债前5大票面利率) is no longer flagged.
+  Awaiting end-to-end confirmation by resuming the run.
+created_at: "2026-12-17T11:33:18+08:00"
+resolved_at: "2026-12-17T11:36:13+08:00"

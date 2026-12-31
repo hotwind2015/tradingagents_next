@@ -1,0 +1,52 @@
+id: BUG-DRD-001
+title: _label_matches_basis rejects consolidated basis for every non-net-profit field
+  label
+status: fixed_verified
+severity: blocker
+run_id: 20261226_131233_8781b7 / 20261226_121526_669300
+ticker: 002011 / 300308
+lang: zh-CN
+preset: default
+phase: analysts / validation
+symptom: "When a fundamentals data_ref uses source_path into an akshare financial-abstract\n\
+  record such as `fields[1][\"20260930\"]` and basis=\"consolidated\" (the normal\n\
+  basis for 营业总收入, 毛利率, ROE, 资产负债率, 经营现金流量净额, 商誉, EPS, etc.),\n`_label_matches_basis(label,\
+  \ metric, basis)` requires the parent label to contain\n\"净利润/net income/net profit\"\
+  . Therefore every non-net-profit label is rejected\nwith failure_kind=basis_mismatch.\n\
+  Revalidating old outputs with current code:\n- 002011 fundamentals_analyst: 27 rejected,\
+  \ all basis_mismatch\n  (r_rev_2026Q3 营业总收入, r_gm_* 毛利率, r_roe_* ROE, r_debt_ratio_*\
+  \ 资产负债率,\n  r_ocf_* 经营现金流量净额, r_goodwill_* 商誉 ...).\n- 300308 fundamentals_analyst:\
+  \ 31 rejected as basis_mismatch with the same pattern\n  (R_REV_2024 营业总收入, R_GROSS_*\
+  \ 毛利率, R_NETMARGIN_* 销售净利率,\n  R_EXPRATIO_* 期间费用率, R_ROE_* / R_ROA_*, R_OCF_*, R_EPS_*,\
+  \ R_BVPS_* ...).\nDirect check:\n  d._label_matches_basis(\"营业总收入\", \"营业总收入\",\
+  \ \"consolidated\") -> False\nThe parent record's label matches the ref metric;\
+  \ basis consolidated should only\nbe rejected when the label indicates attributable\
+  \ (归母/归属于母公司/attributable).\n"
+expected: 'For basis="consolidated", `_label_matches_basis` returns True for all non-attributable
+
+  labels (including 营业总收入/毛利率/ROE/资产负债率/经营现金流量净额/商誉/EPS etc.),
+
+  and returns False only when the label contains attributable markers (归母/归属于母公司/attributable).
+
+  Existing net-profit checks (consolidated label vs attributable basis, attributable
+  label vs
+
+  consolidated basis) must keep rejecting.
+
+  '
+reproduction:
+- Open tradingagents/evidence/data_refs.py lines 2807-2826 (_label_matches_basis).
+- .venv/Scripts/python.exe -X utf8 -c "from tradingagents.evidence import data_refs
+  as d; print(d._label_matches_basis('营业总收入','营业总收入','consolidated'))" -> False
+- Revalidate runs/20261226_131233_8781b7 outputs/fundamentals_analyst.json (read-only)
+  -> 27 basis_mismatch rejects.
+evidence:
+  log: ''
+  report: runs/20261226_131233_8781b7/outputs/fundamentals_analyst.json
+  review: tests/manual/data-refs-direction/out/_revalidate_old_details.txt
+suspected_area: tradingagents/evidence/data_refs.py::_label_matches_basis
+impact: analysis
+owner: program
+created_at: '2026-12-28T16:19:22+08:00'
+verified_at: '2026-12-28'
+verification: 复测通过：44/44 反例矩阵；旧 run 只读回放误拒消除；C1/C2/C3/C4/C5 通过（详见 docs/test-reports/v1.0/data-refs-direction/README.md）

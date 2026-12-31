@@ -11,6 +11,8 @@ from typing import Any, Optional
 
 from pydantic import Field
 
+from tradingagents.utils import get_i18n
+
 logger = logging.getLogger("tradingagents.llm")
 
 
@@ -36,7 +38,7 @@ class RPMLimiter:
 
     def __init__(self, rpm: int = 30, tpm: int | None = None):
         if rpm <= 0:
-            raise ValueError("rpm 必须 > 0")
+            raise ValueError(get_i18n().t("llm.rpm_positive"))
         if tpm is not None and tpm <= 0:
             tpm = None
         self.rpm = rpm
@@ -64,10 +66,11 @@ class RPMLimiter:
             if self.tpm and tokens > 0:
                 if tokens > self.tpm:
                     logger.warning(
-                        "LLM request estimated at %s tokens exceeds TPM=%s; "
-                        "waiting for the full TPM window",
-                        tokens,
-                        self.tpm,
+                        get_i18n().t(
+                            "llm.tpm_window_wait",
+                            tokens=tokens,
+                            tpm=self.tpm,
+                        )
                     )
                 tokens = min(tokens, self.tpm)
                 while True:
@@ -116,10 +119,12 @@ def get_limiter(
         else:
             if limiter.rpm != rpm:
                 logger.warning(
-                    "Rate limiter %r already exists with rpm=%s; ignoring rpm=%s",
-                    key,
-                    limiter.rpm,
-                    rpm,
+                    get_i18n().t(
+                        "llm.limiter_rpm_exists",
+                        limiter_key=key,
+                        existing=limiter.rpm,
+                        requested=rpm,
+                    )
                 )
             if tpm is not None:
                 with limiter._lock:
@@ -127,10 +132,12 @@ def get_limiter(
                         limiter.tpm = tpm
                     elif limiter.tpm != tpm:
                         logger.warning(
-                            "Rate limiter %r already has tpm=%s; ignoring tpm=%s",
-                            key,
-                            limiter.tpm,
-                            tpm,
+                            get_i18n().t(
+                                "llm.limiter_tpm_exists",
+                                limiter_key=key,
+                                existing=limiter.tpm,
+                                requested=tpm,
+                            )
                         )
         return limiter
 
@@ -231,12 +238,14 @@ def _generate_with_retry(owner, fn, messages, *, stop=None, run_manager=None, **
                 raise
             wait_time = owner.rate_limit_retry_delay * (2**attempt)
             logger.warning(
-                "%s LLM request rate-limited; retrying in %.0fs (attempt %d/%d): %s",
-                owner.__class__.__name__,
-                wait_time,
-                attempt + 1,
-                owner.rate_limit_retries,
-                exc,
+                get_i18n().t(
+                    "llm.owner_rate_limited_retry",
+                    owner=owner.__class__.__name__,
+                    wait=wait_time,
+                    attempt=attempt + 1,
+                    total=owner.rate_limit_retries,
+                    error=exc,
+                )
             )
             time.sleep(wait_time)
 
@@ -273,13 +282,14 @@ async def _agenerate_with_retry(
                 raise
             wait_time = owner.rate_limit_retry_delay * (2**attempt)
             logger.warning(
-                "%s async LLM request rate-limited; retrying in %.0fs "
-                "(attempt %d/%d): %s",
-                owner.__class__.__name__,
-                wait_time,
-                attempt + 1,
-                owner.rate_limit_retries,
-                exc,
+                get_i18n().t(
+                    "llm.owner_async_rate_limited_retry",
+                    owner=owner.__class__.__name__,
+                    wait=wait_time,
+                    attempt=attempt + 1,
+                    total=owner.rate_limit_retries,
+                    error=exc,
+                )
             )
             await asyncio.sleep(wait_time)
 

@@ -1,0 +1,123 @@
+# Bug report for docs/test-reports/v1.0/round-13/bugs/
+id: BUG-R13-020
+title: "English number word + count noun ('among six oil and fuel companies') is rejected as value_not_found for value 6 unit 'companies' because direct matching only accepts digits"
+status: fixed_verified
+severity: fixable
+run_id: "20261230_093350_000030"
+ticker: "XOM"
+lang: "en-US"
+preset: default
+phase: "sentiment_analyst / data_refs direct unit matching"
+symptom: |
+  XOM sentiment_analyst ref r12 was rejected as value_not_found:
+      value 6, unit "companies", period "2026-12-23",
+      metric "Number of oil and fuel companies in Trefis earnings-valuation comparison",
+      quote "ExxonMobil stock has slipped since its late-October high, yet among six
+             oil and fuel companies it still costs the most for its earnings.",
+      evidence_ids ["ev-0027"] (articles[19].summary, Trefis 2026-12-23).
+  The quote is verbatim from ev-0027 and the source writes the number as the
+  English word "six" with no digit "6" next to the noun. The existing
+  _english_number_word_unit_match only accepts duration units
+  (year(s)/month(s)/day(s)/quarter(s)), and _modifier_separated_count_match
+  for unregistered count nouns (e.g. "companies") only matches digit forms.
+  The ref cannot be adjusted to a verified state: changing unit to "count"
+  only reaches the whole-evidence bare-number fallback (partial +
+  warn_period_basis, not verified), no digit "6" exists in the quote/article,
+  and adjust cannot delete a ref.
+expected: |
+  A direct reference whose value is an English number word (one..twenty)
+  followed by an unregistered literal count noun (e.g. "six oil and fuel
+  companies", with up to 3 modifier words as in
+  _modifier_separated_count_match) should match when the word equals the
+  reported positive integer value and the unit matches the noun. A wrong
+  number word ("seven ... companies" for 6), wrong noun ("six oil and fuel
+  firms" for unit companies), an intervening digit, a non-integer value, or
+  a word-boundary false positive ("sixth") must still be rejected.
+reproduction:
+  - "sentiment_analyst r12: value 6 unit companies quote '...yet among six oil and fuel companies it still costs the most for its earnings.' evidence ev-0027"
+  - "read-only probe: validate_data_refs([r12]) -> rejected value_not_found; with unit=count -> partial + warn_period_basis via whole-evidence bare-number fallback only"
+evidence:
+  log: runs/20261230_093350_000030/run.log
+  report: runs/20261230_093350_000030/outputs/sentiment_analyst.json
+  probe: .planning/archive/round-13-test-artifacts-20261230/probe_XOM_rejected.py and probe_XOM_focus.py
+suspected_area: "tradingagents/evidence/data_refs.py::_scan_value_with_unit + _modifier_separated_count_match / _english_number_word_unit_match"
+classification: validator_false_reject
+manual_adjustment_feasible: 'no'
+impact: text_only
+owner: program
+created_at: "2026-12-30T18:12:00+08:00"
+notes: |
+  Classification: validator_false_reject. The quote is verbatim, the value 6
+  is the exact count of the Trefis peer group ("among six oil and fuel
+  companies"), and unit "companies" matches the source noun. This is the same
+  family as BUG-R13-017 (English number word "ten-year high" for value 10
+  unit years), extended from duration units to unregistered count nouns.
+  manual_adjustment_feasible = no because adjust cannot delete a ref, the
+  quote has no digit, and unit=count only yields a weak partial via the
+  whole-evidence bare-number fallback (warn_period_basis) rather than a
+  verified direct match. XOM run 20261230_093350_000030 is blocked on this
+  ref (sentiment_analyst rejected, downstream_allowed=false); all other 8
+  XOM rejected refs were unit-label model_error adjustments applied with
+  adjust --file (0 exemptions, no --allow-unverified).
+
+  Program session fix (2026-12-30 18:20):
+    - Added `_english_number_word_count_noun_match(value, unit_text, text)`
+      in tradingagents/evidence/data_refs.py (next to
+      `_english_number_word_unit_match`). It only applies when
+      `_is_unregistered_count_noun(unit_text)` is true, requires a positive
+      integer value equal to the English number word (one..twenty), and
+      matches `<word> + 0-3 modifier words + <noun>` with a trailing
+      `(?![A-Za-z])` word boundary. It is called from
+      `_literal_number_unit_match` after `_modifier_separated_count_match`,
+      only for unregistered count nouns; registered units, duration units
+      (existing `_english_number_word_unit_match` path), derived refs and
+      unit equivalence are untouched.
+    - Regression tests added in
+      tests/evidence/test_data_refs_direct_units_and_counts.py
+      (`test_english_number_word_unregistered_count_noun`).
+    - Verification: targeted 7 passed; full pytest 651 passed;
+      `selftest --suite flow` 11/11 passed; py_compile OK.
+    - Read-only revalidation of XOM sentiment_analyst.fields.data_refs with
+      the fixed code: verified 11 / partial 1 / rejected 0 / exempted 0
+      (r12 now verified; r2 remains partial approximate anchor). Run is not
+      hand-edited; the test session will resume XOM per protocol.
+
+resolution: |
+  English number words + unregistered count nouns are now matched in
+  `_literal_number_unit_match` via the new
+  `_english_number_word_count_noun_match` helper. The match is strict:
+  positive integer value equal to the number word, unregistered count noun
+  unit only, 0-3 modifier words between word and noun, word-boundary guard
+  (so "sixth" does not match). No existing matching path (digit counts,
+  duration number words, Roman numerals, registered units) was relaxed.
+  Test session to re-verify read-only and mark `fixed_verified`.
+
+verification: |
+  Program-side verification (2026-12-30 18:20):
+    - `python -m py_compile tradingagents/evidence/data_refs.py tests/evidence/test_data_refs_direct_units_and_counts.py` OK
+    - `pytest -q tests/evidence/test_data_refs_direct_units_and_counts.py` 7 passed
+    - `pytest -q` 651 passed
+    - `selftest --suite flow` 11/11 passed
+    - Read-only revalidation of runs/20261230_093350_000030 sentiment_analyst
+      data_refs: 11 verified / 1 partial / 0 rejected / 0 exempted
+      (r12 "among six oil and fuel companies" now verified).
+  Test-session verification pending (to be appended).
+
+test_session_retest: |
+  Test session read-only re-verification on 2026-12-30 18:25 (after main-session
+  [PROGRAM_FIXED] handoff ho-20261230-182246; no code/template/config/tests/.env
+  edits, no runs/ hand-edits, no --allow-unverified):
+    - Probe: .planning/archive/round-13-test-artifacts-20261230/
+      verify_r13_bug020_20261230.py / .txt -> PASS=17 FAIL=0.
+    - Targeted pytest: tests/evidence/test_data_refs_direct_units_and_counts.py
+      -> 7 passed in 11.18s.
+    - XOM run 20261230_093350_000030 read-only revalidation (current code,
+      outputs unchanged): market_analyst 59/0/0/0; sentiment_analyst
+      11/1/0/0 (r12 now verified; r2 partial approximate anchor);
+      news_analyst 25/2/0/0; fundamentals_analyst 47/142/0/0.
+    - 020 specific: _literal_number_unit_match(6, "companies", "...among
+      six oil and fuel companies...") True; negatives seven/six firms/sixth/
+      6.5/"six 2026 ... companies"/singular company all False; digit form
+      "among 6 oil and fuel companies" True; duration word regression
+      _english_number_word_unit_match(10, "years", "ten-year high") True,
+      (5, ...) False.

@@ -1,0 +1,46 @@
+id: mock_test
+version: "0.1"
+target_profile: equity
+evidence_schema: v1
+prompt_persistence: full
+
+roles:
+  mock_fundamentals:
+    role_id: mock_fundamentals
+    display_name_key: role.mock_a
+    consumes: [fundamentals]
+    produces: [fundamental_score]
+    template: analysts/mock.j2
+    model_tier: quick
+    args: {}
+  mock_pm:
+    role_id: mock_pm
+    display_name_key: role.mock_pm
+    consumes: [fundamental_score]
+    produces: [final_report]
+    template: project_manager.j2
+    model_tier: deep
+    args: {}
+
+team:
+  analysts: [mock_fundamentals]
+  project_manager: mock_pm
+
+data:
+  required: [fundamentals]
+  provider_chain:
+    fundamentals: [mock]
+  provider_args:
+    mock: {}
+
+models:
+  provider: mock
+  quick: {temperature: 0.1}
+  deep: {temperature: 0.2}
+  provider_args:
+    mock: {}
+
+logging:
+  level: INFO
+output:
+  lang: zh-CN

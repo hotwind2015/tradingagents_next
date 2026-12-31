@@ -231,6 +231,13 @@ class YFinanceNewsProvider:
             end_dt = datetime.strptime(end_date, "%Y-%m-%d")
             
             in_range = [a for a in articles if _in_window(a["pub_date"], start_dt, end_dt)]
+            payload_articles = in_range if in_range else articles
+            if not payload_articles:
+                logger.info(
+                    "No Yahoo Finance news articles available for %s; skipping evidence",
+                    req.ticker,
+                )
+                return results
             
             if in_range:
                 summary = i18n.t(
@@ -251,7 +258,7 @@ class YFinanceNewsProvider:
                 params={"start_date": start_date, "end_date": end_date, "canonical": canonical},
                 summary=summary,
                 raw_payload={
-                    "articles": in_range if in_range else articles,
+                    "articles": payload_articles,
                     "canonical": canonical,
                     "resolved": resolved,
                 }
@@ -289,14 +296,18 @@ class YFinanceNewsProvider:
                     break
             
             if not in_window_news:
-                summary = f"No global news found between {start_date} and {as_of_date}"
-            else:
-                summary = i18n.t(
-                    "providers.yfinance.news.global_news_summary",
-                    start_date=start_date,
-                    end_date=as_of_date,
-                    count=len(in_window_news),
+                logger.info(
+                    "No global Yahoo Finance news found between %s and %s; skipping evidence",
+                    start_date,
+                    as_of_date,
                 )
+                return results
+            summary = i18n.t(
+                "providers.yfinance.news.global_news_summary",
+                start_date=start_date,
+                end_date=as_of_date,
+                count=len(in_window_news),
+            )
             
             results.append(RawEvidence(
                 evidence_type="global_news_raw",
