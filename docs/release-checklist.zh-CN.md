@@ -95,7 +95,7 @@
 - [x] 明确预览版/正式版状态（正式发布 `1.0.0`；tag 与 GitHub Release 待用户确认后创建）
 - [x] 已知限制与 roadmap 延后项一致（HK unsupported、`narrative_amount_scale` 启发式、metric-aware、V-004 区间 schema、period 绑定缺口、§6.7 报告数值审核、§6.9 发版后校验机制重构、§6.8.9 非阻断观察项、AKShare 备用源、A 股数据覆盖、流式传输与超时默认值、`tests/` 纳入 Git 的边界等）
 - [x] 迁移/配置变更说明完整（如 V-005 `confirmed` + `allow_unverified`、RM `max_rounds` 默认 1→2、修订记录默认开启、run 锁、日志本地化、uv/pip 安装）
-- [x] release body 使用英文，附中文说明链接（英文版顶部已提供中文导航链接；GitHub Release body 使用 `docs/release-notes/1.0.0.md` 全文）
+- [x] release body 使用英文，附中文说明链接（英文版顶部中文导航与文内链接使用 GitHub 绝对 URL；GitHub Release body 使用 `docs/release-notes/1.0.0.md` 全文，已修正相对链接 404）
 
 ## 5. 发布流程
 
