@@ -632,7 +632,7 @@ evidence_types:
 | 不译内容 | 命令、CLI 参数、配置键、文件路径、evidence ID、角色 ID、数字与统计口径一律保留原样 |
 | Stats 对齐 | 提交数、文件数、增删行数、模块数、命令数在两版中必须完全一致 |
 | 状态声明 | 预览版必须显式标注 preview / pre-release 及不建议生产使用；正式版标注正式发布 |
-| 导航 | 英文版顶部提供中文导航链接（`**中文版**：[…](<version>.zh-CN.md)`）；中文版可选提供反向链接 |
+| 导航 | 英文版顶部提供中文导航链接（仓库内写 `**中文版**：[…](https://github.com/<owner>/<repo>/blob/main/docs/release-notes/<version>.zh-CN.md)` 绝对链接；GitHub Release body 中相对链接无法解析，必须使用绝对 URL）；中文版可选提供反向链接 |
 
 ### 内容结构
 
@@ -651,7 +651,7 @@ evidence_types:
 ### 发布流程
 
 - 顺序固定为：**文件落盘 → 人工预览确认 → 打 tag → 建 Release**；不得先发 Release 再补文件。
-- Release body 直接使用英文全文，顶部保留中文导航；仓库不可公开访问时，改为 `<details>` 折叠中文全文，内容必须与 `.zh-CN.md` 完全一致。
+- Release body 直接使用英文全文，顶部保留中文导航；Release body 内所有链接（中文导航、证据/文档引用）必须使用 `https://github.com/<owner>/<repo>/blob/main/...` 绝对 URL（GitHub Release 页面无法解析相对路径）；仓库不可公开访问时，改为 `<details>` 折叠中文全文，内容必须与 `.zh-CN.md` 完全一致。
 - 预览版：tag 带 `-preview` 后缀，创建 Release 时必须加 `--prerelease`，避免占用 `Latest`；正式版不得复用预览版 tag。
 - 建议先 `gh release create <tag> --draft [--prerelease] --notes-file <file>` 检查排版，确认后再 `gh release edit <tag> --draft=false`。
 - 未安装 `gh` 或需要脚本化时，可通过 GitHub API 创建 Release；同一 tag 只能有一个 Release，禁止用新 Release 覆盖历史说明。
